@@ -359,12 +359,12 @@ html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-regi
   /* 真描边：-webkit-text-stroke 画在字形轮廓上，比 text-shadow 更贴边。
      paint-order: stroke fill 是关键 —— 它让描边画在字的**后面**，
      否则描边会吃掉笔画本身，字会变细变糊。 */
-  -webkit-text-stroke: 0.25px rgba(255, 255, 255, .68);
+  -webkit-text-stroke: 0.18px rgba(255, 255, 255, .62);
   paint-order: stroke fill;
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  -webkit-text-stroke: 0.22px rgba(255, 255, 255, .64);
+  -webkit-text-stroke: 0.16px rgba(255, 255, 255, .58);
   paint-order: stroke fill;
 }
 /* 深色方案反过来：深色柔光 */

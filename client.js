@@ -356,19 +356,21 @@ html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-regi
   /* 收到极限：全部 1px，只靠密度不靠扩散。
      3px 那层会往笔画外渗一圈，读起来还是偏软；
      1px 贴边只补笔画轮廓，字本身是宿主原本的深色，所以不会糊。 */
+  /* 加密到接近实心：五个方向都 .96，中心那层纯白。
+     半径仍然全是 1px，所以只在笔画边缘补一圈，不会往外糊。 */
   text-shadow:
     0 0 1px rgba(255, 255, 255, 1),
-    0 1px 1px rgba(255, 255, 255, .92),
-    0 -1px 1px rgba(255, 255, 255, .80),
-    1px 0 1px rgba(255, 255, 255, .80),
-    -1px 0 1px rgba(255, 255, 255, .80);
+    0 1px 1px rgba(255, 255, 255, .96),
+    0 -1px 1px rgba(255, 255, 255, .96),
+    1px 0 1px rgba(255, 255, 255, .96),
+    -1px 0 1px rgba(255, 255, 255, .96);
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   text-shadow:
     0 0 1px rgba(255, 255, 255, 1),
-    0 1px 1px rgba(255, 255, 255, .88),
-    0 -1px 1px rgba(255, 255, 255, .76);
+    0 1px 1px rgba(255, 255, 255, .94),
+    0 -1px 1px rgba(255, 255, 255, .90);
 }
 /* 深色方案反过来：深色柔光 */
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),

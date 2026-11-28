@@ -363,6 +363,16 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(spa
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   color: rgba(255, 255, 255, .93) !important;
 }
+/* 消息气泡在视频下改成深底。
+   官方用 --dsw-specific-bubble 这一个 token 管气泡底色，覆盖它就行。
+   否则用户自己发的那条是浅底，被上面的白字规则刷成白字 —— 白底白字看不见。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] {
+  --dsw-specific-bubble: rgba(28, 33, 44, .72);
+}
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
+  --dsw-specific-bubble: rgba(28, 33, 44, .72);
+}
+
 /* 浮层、输入框、我们自己的面板恢复常规字色：
    它们自带浅色底，白字压上去会整块看不见。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
@@ -948,7 +958,7 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       if (!node) return
       if (wallVideoShouldPause()) {
         if (!node.paused) node.pause()
-        noteWallPause('壁纸已暂停')
+        // 角标已停用：电池暂停那条规则删掉之后，插件这边不会再主动暂停壁纸。
       } else if (node.paused) {
         noteWallPause('')
         const played = node.play()
@@ -964,6 +974,7 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       if (wallPauseNote === reason) return
       wallPauseNote = reason
       if (typeof document === 'undefined' || !document.body) return
+      return
       let node = document.getElementById('dsh-concierge-wall-note')
       if (!reason) {
         if (node) node.remove()

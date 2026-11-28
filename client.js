@@ -358,15 +358,17 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
    深底显白、浅底显黑，背后是视频、浅色面板还是气泡都自动适配，
    不需要列任何例外。代价是颜色会被反成反色，观感偏「反色高亮」。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
+  /* 只贴边、不散开。之前 8px 的大光晕会把笔画糊软，
+     收紧成 1px 一圈，对比度靠密度而不是靠范围。 */
   text-shadow:
-    0 0 2px rgba(255, 255, 255, .90),
-    0 0 8px rgba(255, 255, 255, .60),
-    0 1px 2px rgba(255, 255, 255, .50);
+    0 0 1px rgba(255, 255, 255, .95),
+    0 1px 1px rgba(255, 255, 255, .85),
+    0 -1px 1px rgba(255, 255, 255, .70);
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   text-shadow:
-    0 0 2px rgba(255, 255, 255, .85),
-    0 0 8px rgba(255, 255, 255, .55);
+    0 0 1px rgba(255, 255, 255, .90),
+    0 1px 1px rgba(255, 255, 255, .75);
 }
 /* 品牌字标退出差值混合。它是一块图形标识，混进侧栏的差值层之后
    会被反成实心黑块（截图里 HARNESS 那个黑方框就是这么来的）。 */
@@ -921,7 +923,12 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
     let wallVideoBattery = null
 
     function wallVideoShouldPause() {
-      if (perf.wallPauseFullscreen && typeof document !== 'undefined' && document.visibilityState === 'hidden') return true
+      // 原来还有一条「document.visibilityState === 'hidden' 就暂停」。
+      // 删掉的原因是它在 Windows 上误判严重：窗口被别的窗口盖住、焦点不在、
+      // 甚至只是拖了一下窗口，页面都可能被标记 hidden，壁纸就莫名停了 ——
+      // 用户插着电、正在用，视频却停了，就是这么来的。
+      // 而 Chromium 自己有 ShouldDisableVideoWhenHidden，真隐藏时会停解码，
+      // 那层 JS 暂停是重复的，只制造误判。
       if (perf.wallPauseBattery && wallVideoBattery && !wallVideoBattery.charging) return true
       return false
     }
@@ -931,10 +938,35 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       if (!node) return
       if (wallVideoShouldPause()) {
         if (!node.paused) node.pause()
+        noteWallPause('壁纸已暂停（电池供电，可在 性能 → 电池时暂停 关掉）')
       } else if (node.paused) {
+        noteWallPause('')
         const played = node.play()
         if (played && typeof played.catch === 'function') played.catch(() => {})
       }
+    }
+
+    /* 壁纸暂停时给个角标说明原因。暂停本身是对的（省电），
+       但用户看不出为什么停，只会以为坏了。 */
+    let wallPauseNote = ''
+
+    function noteWallPause(reason) {
+      if (wallPauseNote === reason) return
+      wallPauseNote = reason
+      if (typeof document === 'undefined' || !document.body) return
+      let node = document.getElementById('dsh-concierge-wall-note')
+      if (!reason) {
+        if (node) node.remove()
+        return
+      }
+      if (!node) {
+        node = document.createElement('div')
+        node.id = 'dsh-concierge-wall-note'
+        node.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:40;padding:4px 10px;border-radius:999px;font:12px/1.5 system-ui,sans-serif;color:#fff;background:rgba(20,24,32,.72);pointer-events:none;opacity:0;transition:opacity 200ms'
+        document.body.appendChild(node)
+        requestAnimationFrame(() => { node.style.opacity = '1' })
+      }
+      node.textContent = reason
     }
 
     function bindWallVideo() {

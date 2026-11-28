@@ -348,6 +348,26 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
 /* 视频壁纸下正文转白。
    前面试过柔光、差值混合、浅色板，都不如直接转白干净：
    柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
+/* 视频壁纸下给文字垫一层浅色半透板。
+   黑字直接压在视频上看不清，白字又会被宿主的浅底面板（气泡、弹窗、徽标）吃掉，
+   两条路各有一半是坏的。唯一两边都成立的做法是不动文字、垫一层浅底：
+   壁纸仍然透出来（约 35%），深色字压在上面天然清晰，也不用碰任何浮层。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region],
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] {
+  background-color: rgba(250, 251, 253, .62) !important;
+  background-image: none !important;
+}
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"],
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] {
+  background-color: rgba(250, 251, 253, .55) !important;
+}
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] {
+  background-color: rgba(16, 19, 24, .58) !important;
+}
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] {
+  background-color: rgba(16, 19, 24, .52) !important;
+}
+
 /* 视频壁纸下不改文字颜色。
    七天前 tooltip 那个 bug 是同一个成因：容器刷成浅色实底，字还是纯白，
    白字压浅底整块看不见。当时的修法是「保持深底白字」——底色和字色必须配套。

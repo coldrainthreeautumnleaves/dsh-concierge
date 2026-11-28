@@ -348,17 +348,11 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
 /* 视频壁纸下正文转白。
    前面试过柔光、差值混合、浅色板，都不如直接转白干净：
    柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
-/* 白字有两条触发条件，取并集：
-   ① html 上的 data-dsh-wall-video 标记（applyWallpaper 打的）；
-   ② :has() 直接看 DOM 里有没有 <video>。
-
-   只靠 ① 不够：视频要加载几秒，那几秒里标记可能还没打上，
-   加载画面就还是默认黑字。② 不依赖任何 JS 时序，
-   只要壁纸层里出现了 video 元素就立刻转白。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
-  color: var(--dsw-alias-label-on-color, #ffffff) !important;
-}
+/* 视频壁纸下不改文字颜色。
+   七天前 tooltip 那个 bug 是同一个成因：容器刷成浅色实底，字还是纯白，
+   白字压浅底整块看不见。当时的修法是「保持深底白字」——底色和字色必须配套。
+   现在气泡、刷新弹窗、品牌徽标的底色都在宿主手里，没有稳定选择器能一起改，
+   所以这里不单方面改字色，交回宿主自己的配色（浅底深字）。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   color: var(--dsw-alias-label-on-color, #ffffff) !important;

@@ -932,13 +932,14 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
     let wallVideoBattery = null
 
     function wallVideoShouldPause() {
-      // 原来还有一条「document.visibilityState === 'hidden' 就暂停」。
-      // 删掉的原因是它在 Windows 上误判严重：窗口被别的窗口盖住、焦点不在、
-      // 甚至只是拖了一下窗口，页面都可能被标记 hidden，壁纸就莫名停了 ——
-      // 用户插着电、正在用，视频却停了，就是这么来的。
-      // 而 Chromium 自己有 ShouldDisableVideoWhenHidden，真隐藏时会停解码，
-      // 那层 JS 暂停是重复的，只制造误判。
-      if (perf.wallPauseBattery && wallVideoBattery && !wallVideoBattery.charging) return true
+      // 壁纸不再因为「电池」暂停。
+      //
+      // 之前用的是 navigator.getBattery().charging，但它判断的是「电池正在充电」，
+      // 不是「有没有插电」。笔记本普遍有电池保护模式（充到 60~80% 就停充），
+      // 这时 Windows 报 charging: false —— 插着电也被当成在用电池，壁纸就停了。
+      // 用户插着电、正在用，视频却莫名暂停，就是这么来的。
+      //
+      // 真要省电，用户可以直接把壁纸切成预设渐变或图片，比这条不可靠的判断靠谱。
       return false
     }
 
@@ -947,7 +948,7 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       if (!node) return
       if (wallVideoShouldPause()) {
         if (!node.paused) node.pause()
-        noteWallPause('壁纸已暂停（电池供电，可在 性能 → 电池时暂停 关掉）')
+        noteWallPause('壁纸已暂停')
       } else if (node.paused) {
         noteWallPause('')
         const played = node.play()

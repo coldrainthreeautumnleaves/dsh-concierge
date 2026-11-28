@@ -348,10 +348,19 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
 /* 视频壁纸下正文转白。
    前面试过柔光、差值混合、浅色板，都不如直接转白干净：
    柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
+/* 白字有两条触发条件，取并集：
+   ① html 上的 data-dsh-wall-video 标记（applyWallpaper 打的）；
+   ② :has() 直接看 DOM 里有没有 <video>。
+
+   只靠 ① 不够：视频要加载几秒，那几秒里标记可能还没打上，
+   加载画面就还是默认黑字。② 不依赖任何 JS 时序，
+   只要壁纸层里出现了 video 元素就立刻转白。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
   color: rgba(255, 255, 255, .97) !important;
 }
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   color: rgba(255, 255, 255, .93) !important;
 }
 /* 浮层、输入框、我们自己的面板恢复常规字色：

@@ -1034,7 +1034,13 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         if (on) document.documentElement.dataset.dshWall = 'custom'
         else delete document.documentElement.dataset.dshWall
       }
-      if (typeof document !== 'undefined') delete document.documentElement.dataset.dshWallVideo
+      // 标记要在这里就按模式定下来，不能等视频元素建好再打：
+      // 236MB 的视频要加载几秒，那几秒里白字规则必须已经生效，
+      // 否则加载画面（预览图）上还是默认的黑字。
+      if (typeof document !== 'undefined') {
+        if (look.wall && look.wall.mode === 'video') document.documentElement.dataset.dshWallVideo = '1'
+        else delete document.documentElement.dataset.dshWallVideo
+      }
       if (!look.enabled || look.skin !== 'glass') { markCustom(false); return }
       const mode = look.wall && look.wall.mode
       const url = wallpaperUrl(look.wall && look.wall.src)

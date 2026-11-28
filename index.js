@@ -588,6 +588,40 @@ export function apply(ctx) {
 
   // CSP 探针：只用来回答一个问题 —— 应用页允不允许同源 iframe。
   // 通过就说明 webwallgl 可以按调研给的 iframe 方案接；不通过就得改成主页面挂 canvas。
+  /* 关掉窗口的后台节流。
+     Chromium 会主动停掉「不可见」视频的解码（Optimize background video
+     playback / ShouldDisableVideoWhenHidden），而 Windows 上的遮挡判定不可靠：
+     窗口被盖住、焦点不在，都可能被标记不可见，壁纸视频就停了。
+     渲染进程没有任何 API 能关掉这个行为，唯一真正的开关在主进程 ——
+     webContents.setBackgroundThrottling(false)。
+     插件的宿主半边就跑在主进程里，所以这里能直接设。
+     只影响 DSH 自己的窗口，不动别的进程。 */
+  ctx.effect(() => {
+    let cancelled = false
+    const apply = async () => {
+      if (cancelled) return
+      try {
+        const electron = await import('electron')
+        const { BrowserWindow } = electron.default || electron
+        if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') return
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (win && win.webContents && typeof win.webContents.setBackgroundThrottling === 'function') {
+            win.webContents.setBackgroundThrottling(false)
+          }
+        }
+      } catch {
+        /* 非 Electron 环境（Web）没有这个能力，忽略 */
+      }
+    }
+    // 插件加载时窗口可能还没建好，延迟补一次
+    const timer = setTimeout(apply, 3000)
+    void apply()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, 'dsh-concierge: disable background throttling')
+
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',

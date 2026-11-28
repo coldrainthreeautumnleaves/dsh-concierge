@@ -348,43 +348,14 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
 /* 视频壁纸下正文转白。
    前面试过柔光、差值混合、浅色板，都不如直接转白干净：
    柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
-/* 白字有两条触发条件，取并集：
-   ① html 上的 data-dsh-wall-video 标记（applyWallpaper 打的）；
-   ② :has() 直接看 DOM 里有没有 <video>。
+/* 视频壁纸下不改任何文字颜色。
+   试过的方案全部失败，原因都是同一个：白字只适合暗背景，
+   而 DSH 的界面里斜杠菜单、消息气泡、加载期间的预览图**全是浅底**。
+   白字压上去就是看不见；加投影会发虚；差值混合会强制灰度抗锯齿也发虚；
+   铺暗化板会挡掉壁纸。四类方案各有各的坏处，没有一个是干净的解。
 
-   只靠 ① 不够：视频要加载几秒，那几秒里标记可能还没打上，
-   加载画面就还是默认黑字。② 不依赖任何 JS 时序，
-   只要壁纸层里出现了 video 元素就立刻转白。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
-  color: rgba(255, 255, 255, .97) !important;
-}
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  color: rgba(255, 255, 255, .93) !important;
-}
-/* 消息气泡在视频下改成深底。
-   官方用 --dsw-specific-bubble 这一个 token 管气泡底色，覆盖它就行。
-   否则用户自己发的那条是浅底，被上面的白字规则刷成白字 —— 白底白字看不见。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] {
-  --dsw-specific-bubble: rgba(28, 33, 44, .72);
-}
-/* 视频壁纸下 tooltip 改成浅色胶囊。
-   全局那条把 tooltip 固定成 rgba(26,28,32,.94) 的深色小浮条，
-   压在视频上就是一块突兀的黑块。这里在视频下换成浅底 + 深字，
-   和界面上其余部分的处理一致。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [role="tooltip"] {
-  background-color: rgba(252, 253, 255, .94) !important;
-  color: var(--dsw-alias-label-primary) !important;
-  border-color: rgba(0, 0, 0, .10) !important;
-  box-shadow: 0 6px 20px rgba(16, 24, 40, .18) !important;
-}
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [role="tooltip"] * {
-  color: var(--dsw-alias-label-primary) !important;
-}
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
-  --dsw-specific-bubble: rgba(28, 33, 44, .72);
-}
+   所以这一块保持 DSH 原本的字色，不动。
+   壁纸完整可见，文字在宿主自己有底的地方照样清楚。 */
 
 /* 浮层、输入框、我们自己的面板恢复常规字色：
    它们自带浅色底，白字压上去会整块看不见。 */

@@ -358,12 +358,15 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
    深底显白、浅底显黑，背后是视频、浅色面板还是气泡都自动适配，
    不需要列任何例外。代价是颜色会被反成反色，观感偏「反色高亮」。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
-  color: #ffffff;
-  mix-blend-mode: difference;
+  text-shadow:
+    0 0 2px rgba(255, 255, 255, .90),
+    0 0 8px rgba(255, 255, 255, .60),
+    0 1px 2px rgba(255, 255, 255, .50);
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  color: #ffffff;
-  mix-blend-mode: difference;
+  text-shadow:
+    0 0 2px rgba(255, 255, 255, .85),
+    0 0 8px rgba(255, 255, 255, .55);
 }
 /* 品牌字标退出差值混合。它是一块图形标识，混进侧栏的差值层之后
    会被反成实心黑块（截图里 HARNESS 那个黑方框就是这么来的）。 */
@@ -385,6 +388,12 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
   [class*="_logo"], [class*="_Logo"], [class*="_wordmark"], [class*="_appTitle"], [class*="_brand"]
 ) * {
   mix-blend-mode: normal !important;
+}
+
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
+  color: rgba(255, 255, 255, .97) !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .70), 0 0 10px rgba(0, 0, 0, .45);
 }
 
 /* 顶栏在视频下用常规深色字（那块底是浅的），但次要标签原本用的是

@@ -353,16 +353,18 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
    text-shadow 不创建合成层，所以不会像差值混合那样把抗锯齿降成灰度。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
+  /* 收紧一档：半径从 6px 收到 3px，去掉最外层。
+     半径越小，笔画边缘越不容易被糊开。 */
   text-shadow:
-    0 0 2px rgba(255, 255, 255, .92),
-    0 0 6px rgba(255, 255, 255, .70),
-    0 1px 2px rgba(255, 255, 255, .55);
+    0 0 1px rgba(255, 255, 255, .95),
+    0 0 3px rgba(255, 255, 255, .78),
+    0 1px 1px rgba(255, 255, 255, .60);
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   text-shadow:
-    0 0 2px rgba(255, 255, 255, .88),
-    0 0 6px rgba(255, 255, 255, .62);
+    0 0 1px rgba(255, 255, 255, .92),
+    0 0 3px rgba(255, 255, 255, .70);
 }
 /* 深色方案反过来：深色柔光 */
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),

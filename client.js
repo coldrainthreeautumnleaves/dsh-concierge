@@ -1151,7 +1151,14 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
           media.style.removeProperty('background-size')
           media.style.removeProperty('background-position')
         }
-        node.addEventListener('canplay', reveal, { once: true })
+        // canplay 不一定会触发（大文件、或浏览器挂起解码），所以多留几条路：
+        // loadeddata（有第一帧了）、playing、以及 3 秒兜底。
+        // 之前只挂 canplay，一旦它不触发，视频就永远停在 opacity 0，
+        // 表现就是「一直加载」。
+        node.addEventListener('loadeddata', reveal, { once: true })
+        node.addEventListener('canplay', reveal, { once: true })
+        node.addEventListener('playing', reveal, { once: true })
+        setTimeout(reveal, 3000)
         node.addEventListener('playing', reveal, { once: true })
         // 加载失败就保持原样，别留一块黑的
         node.addEventListener('error', () => {

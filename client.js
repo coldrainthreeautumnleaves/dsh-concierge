@@ -357,11 +357,11 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
    只要壁纸层里出现了 video 元素就立刻转白。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
-  color: rgba(255, 255, 255, .97) !important;
+  color: var(--dsw-alias-label-on-color, #ffffff) !important;
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  color: rgba(255, 255, 255, .93) !important;
+  color: var(--dsw-alias-label-on-color, #ffffff) !important;
 }
 /* 消息气泡在视频下改成深底。
    官方用 --dsw-specific-bubble 这一个 token 管气泡底色，覆盖它就行。
@@ -426,7 +426,7 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
 
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  color: rgba(255, 255, 255, .97) !important;
+  color: var(--dsw-alias-label-on-color, #ffffff) !important;
   text-shadow: 0 1px 3px rgba(0, 0, 0, .70), 0 0 10px rgba(0, 0, 0, .45);
 }
 

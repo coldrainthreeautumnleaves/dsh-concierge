@@ -972,6 +972,11 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       // 注意：`style.backgroundImage = ''` 不会清掉内联属性（CSSOM 会忽略空值），
       // 必须用 removeProperty。否则上一次写进去的 url(...) 会一直盖住样式表里的
       // 渐变——壁纸文件失效时，那一层就什么都不画，整页露出窗口底色。
+      // 视频要加载一会儿，这两三百 MB 的文件尤其明显。先记下当前壁纸，
+      // 加载期间继续显示它，能播了再切过去 —— 不然会先露出一段空白/渐变。
+      const previousBg = media.style.backgroundImage
+      const previousSize = media.style.backgroundSize
+      const previousPos = media.style.backgroundPosition
       media.style.removeProperty('background-image')
       media.style.removeProperty('background-size')
       media.style.removeProperty('background-position')
@@ -1016,6 +1021,28 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         node.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;contain:strict;transform:translateZ(0)'
         node.preload = 'auto'
         node.disablePictureInPicture = true
+        // 加载期间保持透明，并让上一张壁纸继续铺着
+        node.style.opacity = '0'
+        node.style.transition = 'opacity 240ms ease-out'
+        if (previousBg && previousBg !== 'none') {
+          media.style.backgroundImage = previousBg
+          if (previousSize) media.style.backgroundSize = previousSize
+          if (previousPos) media.style.backgroundPosition = previousPos
+        }
+        const reveal = () => {
+          node.style.opacity = '1'
+          // 视频接管画面之后再把旧壁纸撤掉，避免两层同时画
+          media.style.removeProperty('background-image')
+          media.style.removeProperty('background-size')
+          media.style.removeProperty('background-position')
+        }
+        node.addEventListener('canplay', reveal, { once: true })
+        node.addEventListener('playing', reveal, { once: true })
+        // 加载失败就保持原样，别留一块黑的
+        node.addEventListener('error', () => {
+          node.remove()
+          if (previousBg && previousBg !== 'none') media.style.backgroundImage = previousBg
+        }, { once: true })
         media.appendChild(node)
         bindWallVideo(node)
         // 视频在动，叠在它上面的半透明面板每帧都要重新混合。

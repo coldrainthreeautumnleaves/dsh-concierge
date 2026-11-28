@@ -991,8 +991,14 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       syncWallVideo()
     }
 
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-      document.addEventListener('visibilitychange', syncWallVideo)
+    /* 补播看门狗。
+       Chromium 有 WebMediaPlayerImpl::ShouldDisableVideoWhenHidden：它认为页面
+       隐藏时会主动停掉视频解码。而 Windows 上的遮挡判定并不可靠 —— 窗口被别的
+       窗口盖住、焦点不在、甚至拖了一下都可能被标记 hidden，视频就停了。
+       这一层 JS 拦不住它，但可以定期检查：该播却在暂停状态就重新 play()。
+       两秒一次，开销可以忽略。 */
+    if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+      window.setInterval(syncWallVideo, 2000)
     }
 
     /* 全屏 / 最大化切换都会走 resize。跳变后的 260ms 内打一个 settle 标记，

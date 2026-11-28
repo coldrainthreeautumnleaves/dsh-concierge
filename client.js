@@ -369,6 +369,19 @@ html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] 
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] {
   --dsw-specific-bubble: rgba(28, 33, 44, .72);
 }
+/* 视频壁纸下 tooltip 改成浅色胶囊。
+   全局那条把 tooltip 固定成 rgba(26,28,32,.94) 的深色小浮条，
+   压在视频上就是一块突兀的黑块。这里在视频下换成浅底 + 深字，
+   和界面上其余部分的处理一致。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [role="tooltip"] {
+  background-color: rgba(252, 253, 255, .94) !important;
+  color: var(--dsw-alias-label-primary) !important;
+  border-color: rgba(0, 0, 0, .10) !important;
+  box-shadow: 0 6px 20px rgba(16, 24, 40, .18) !important;
+}
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [role="tooltip"] * {
+  color: var(--dsw-alias-label-primary) !important;
+}
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
   --dsw-specific-bubble: rgba(28, 33, 44, .72);
 }

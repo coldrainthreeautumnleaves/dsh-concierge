@@ -348,6 +348,28 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
 /* 视频壁纸下正文转白。
    前面试过柔光、差值混合、浅色板，都不如直接转白干净：
    柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
+/* 视频壁纸下给文字加一层柔光（只加投影，不改字色、不碰底色）。
+   字色仍然是宿主自己的深色；后面一层白色柔光把字从画面上托起来。
+   text-shadow 不创建合成层，所以不会像差值混合那样把抗锯齿降成灰度。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
+  text-shadow:
+    0 0 2px rgba(255, 255, 255, .92),
+    0 0 6px rgba(255, 255, 255, .70),
+    0 1px 2px rgba(255, 255, 255, .55);
+}
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
+  text-shadow:
+    0 0 2px rgba(255, 255, 255, .88),
+    0 0 6px rgba(255, 255, 255, .62);
+}
+/* 深色方案反过来：深色柔光 */
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .72), 0 0 8px rgba(0, 0, 0, .48);
+}
+
 /* 视频壁纸下不改文字颜色。
    七天前 tooltip 那个 bug 是同一个成因：容器刷成浅色实底，字还是纯白，
    白字压浅底整块看不见。当时的修法是「保持深底白字」——底色和字色必须配套。

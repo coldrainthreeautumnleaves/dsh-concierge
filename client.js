@@ -345,30 +345,30 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
   display: none !important;
 }
 
-/* 视频壁纸下的文字对比度 —— 用差值混合，让文字自己适配背后的明暗。
-
-   试过的三条路都不行：
-   ① 白字：DSH 的界面底色是浅的，弹层/输入框/设置页/气泡都是浅底，
-      白字压上去整块消失；而且白字必须带 !important 才压得过 DSH 自己的
-      文字色，一带上就穿透所有子元素，只能不断加例外，堵不完。
-   ② 暗化板：整列发灰，挡掉壁纸。
-   ③ 白色柔光：安全，但不够亮眼。
-
-   差值混合是唯一在数学上正确的做法：文字取反背景。
-   深底显白、浅底显黑，背后是视频、浅色面板还是气泡都自动适配，
-   不需要列任何例外。代价是颜色会被反成反色，观感偏「反色高亮」。 */
+/* 视频壁纸下正文转白。
+   前面试过柔光、差值混合、浅色板，都不如直接转白干净：
+   柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
-  /* 只贴边、不散开。之前 8px 的大光晕会把笔画糊软，
-     收紧成 1px 一圈，对比度靠密度而不是靠范围。 */
-  text-shadow:
-    0 0 1px rgba(255, 255, 255, .95),
-    0 1px 1px rgba(255, 255, 255, .85),
-    0 -1px 1px rgba(255, 255, 255, .70);
+  color: rgba(255, 255, 255, .97) !important;
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  text-shadow:
-    0 0 1px rgba(255, 255, 255, .90),
-    0 1px 1px rgba(255, 255, 255, .75);
+  color: rgba(255, 255, 255, .93) !important;
+}
+/* 浮层、输入框、我们自己的面板恢复常规字色：
+   它们自带浅色底，白字压上去会整块看不见。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
+  [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"],
+  [class*="_composerSeat"], [class*="_composerStack"], [class*="_composer"],
+  [class*="_popover"], [class*="_hovercard"], [class*="_portal"], [class*="_menu"],
+  .uc-root, .uc-card, .uc-banner, #dsh-concierge-top
+),
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
+  [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"],
+  [class*="_composerSeat"], [class*="_composerStack"], [class*="_composer"],
+  [class*="_popover"], [class*="_hovercard"], [class*="_portal"], [class*="_menu"],
+  .uc-root, .uc-card, .uc-banner, #dsh-concierge-top
+) :is(p, li, span, div, h1, h2, h3, h4, h5, h6, label, button, a, td, th, dd, dt, strong, em, small, time) {
+  color: var(--dsw-alias-label-primary) !important;
 }
 /* 品牌字标退出差值混合。它是一块图形标识，混进侧栏的差值层之后
    会被反成实心黑块（截图里 HARNESS 那个黑方框就是这么来的）。 */
@@ -1009,7 +1009,15 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       const media = root && root.firstElementChild
       if (!media) return
       const video = media.querySelector('video')
-      if (video) video.remove()
+      // applyLook / applyWallpaper 会被反复调用（外观改动、尺寸变化、状态刷新）。
+      // 每次重建 <video> 都要重新加载并从头淡入，表现就是「暂停一下又播放」。
+      // 所以同一个源、还在播的情况下直接返回，不动它。
+      if (video) {
+        const wanted = look.wall && look.wall.mode === 'video' ? wallpaperUrl(look.wall.src) : ''
+        const same = wanted && video.getAttribute('src') === wanted
+        if (same && look.enabled && look.skin === 'glass') return
+        video.remove()
+      }
       // 注意：`style.backgroundImage = ''` 不会清掉内联属性（CSSOM 会忽略空值），
       // 必须用 removeProperty。否则上一次写进去的 url(...) 会一直盖住样式表里的
       // 渐变——壁纸文件失效时，那一层就什么都不画，整页露出窗口底色。

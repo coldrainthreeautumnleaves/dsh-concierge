@@ -357,7 +357,7 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
    差值混合是唯一在数学上正确的做法：文字取反背景。
    深底显白、浅底显黑，背后是视频、浅色面板还是气泡都自动适配，
    不需要列任何例外。代价是颜色会被反成反色，观感偏「反色高亮」。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em) {
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
   color: #ffffff;
   mix-blend-mode: difference;
 }
@@ -367,6 +367,14 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(spa
 }
 /* 品牌字标退出差值混合。它是一块图形标识，混进侧栏的差值层之后
    会被反成实心黑块（截图里 HARNESS 那个黑方框就是这么来的）。 */
+/* 品牌徽标（deepseek 右边那个 HARNESS 小牌子）是白底，字色跟正文同源，
+   视频下会变成白底白字的一块。这里把它的字压成深色。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
+  [class*="_logo"], [class*="_Logo"], [class*="_wordmark"], [class*="_brand"]
+) :is(span, div, small) {
+  color: var(--dsw-alias-label-primary) !important;
+}
+
 /* 品牌区只退出差值混合，不动颜色。
    之前这里连 color 一起强制成正文色，结果把 HARNESS 徽标自己的配色盖掉了
    （徽标底和字同源，一改就成了一个白块）。退出混合就够了。 */
@@ -377,6 +385,14 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
   [class*="_logo"], [class*="_Logo"], [class*="_wordmark"], [class*="_appTitle"], [class*="_brand"]
 ) * {
   mix-blend-mode: normal !important;
+}
+
+/* 顶栏在视频下用常规深色字（那块底是浅的），但次要标签原本用的是
+   低对比的 tertiary 色，压在画面上就糊了 —— 统一压成主文字色。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_topStrip"] :is(span, div, p, button, a),
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_topBar"] :is(span, div, p, button, a) {
+  color: var(--dsw-alias-label-primary) !important;
+  text-shadow: none !important;
 }
 
 /* 浮层和输入框不参与差值混合：它们有自己的浅色底，正常字色本来就够清楚，

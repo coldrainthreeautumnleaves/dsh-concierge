@@ -1021,10 +1021,17 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         node.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;contain:strict;transform:translateZ(0)'
         node.preload = 'auto'
         node.disablePictureInPicture = true
-        // 加载期间保持透明，并让上一张壁纸继续铺着
+        // 加载期间保持透明，底下铺这张壁纸自己的预览图。
+        // 优先 poster（用户选的那张），没有再退回上一张壁纸。
         node.style.opacity = '0'
         node.style.transition = 'opacity 240ms ease-out'
-        if (previousBg && previousBg !== 'none') {
+        const posterPath = look.wall && look.wall.poster ? String(look.wall.poster) : ''
+        const posterUrl = posterPath ? wallpaperUrl(posterPath) : ''
+        if (posterUrl) {
+          media.style.backgroundImage = `url("${posterUrl.replace(/"/g, '%22')}")`
+          media.style.backgroundSize = 'cover'
+          media.style.backgroundPosition = 'center'
+        } else if (previousBg && previousBg !== 'none') {
           media.style.backgroundImage = previousBg
           if (previousSize) media.style.backgroundSize = previousSize
           if (previousPos) media.style.backgroundPosition = previousPos
@@ -4298,7 +4305,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const applyWe = (item) => {
         const target = item.playable ? item.media : item.preview
         if (!target) return
-        look.wall = { mode: item.playable ? 'video' : 'image', src: target }
+        // poster = 这张壁纸自己的预览图。视频型要加载几十上百 MB，
+        // 加载期间就显示它自己的预览图 —— 用户选的是哪张，就先看到哪张。
+        look.wall = { mode: item.playable ? 'video' : 'image', src: target, poster: item.playable ? item.preview : '' }
         setWallDraft(target)
         saveLookPrefs()
         applyLook()

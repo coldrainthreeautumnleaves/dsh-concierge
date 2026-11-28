@@ -356,21 +356,16 @@ html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-regi
   /* 收到极限：全部 1px，只靠密度不靠扩散。
      3px 那层会往笔画外渗一圈，读起来还是偏软；
      1px 贴边只补笔画轮廓，字本身是宿主原本的深色，所以不会糊。 */
-  /* 加密到接近实心：五个方向都 .96，中心那层纯白。
-     半径仍然全是 1px，所以只在笔画边缘补一圈，不会往外糊。 */
-  text-shadow:
-    0 0 1px rgba(255, 255, 255, 1),
-    0 1px 1px rgba(255, 255, 255, .96),
-    0 -1px 1px rgba(255, 255, 255, .96),
-    1px 0 1px rgba(255, 255, 255, .96),
-    -1px 0 1px rgba(255, 255, 255, .96);
+  /* 真描边：-webkit-text-stroke 画在字形轮廓上，比 text-shadow 更贴边。
+     paint-order: stroke fill 是关键 —— 它让描边画在字的**后面**，
+     否则描边会吃掉笔画本身，字会变细变糊。 */
+  -webkit-text-stroke: 0.6px rgba(255, 255, 255, .92);
+  paint-order: stroke fill;
 }
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  text-shadow:
-    0 0 1px rgba(255, 255, 255, 1),
-    0 1px 1px rgba(255, 255, 255, .94),
-    0 -1px 1px rgba(255, 255, 255, .90);
+  -webkit-text-stroke: 0.5px rgba(255, 255, 255, .90);
+  paint-order: stroke fill;
 }
 /* 深色方案反过来：深色柔光 */
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),

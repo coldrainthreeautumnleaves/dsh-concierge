@@ -1108,8 +1108,13 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         node.src = url
         node.autoplay = true
         node.loop = true
-        node.muted = true
-        node.setAttribute('muted', '')
+        // 用「有声音但音量为 0」代替 muted。
+        // Chromium 的后台停轨道（Optimize background video playback /
+        // ShouldDisableVideoWhenHidden）优先停掉 muted 视频，而一个「正在播放
+        // 音频」的媒体会话不会被当成可停对象。所以不设 muted，改成 volume = 0：
+        // 听不见，但媒体会话是活的。这是渲染进程里唯一能绕开的招。
+        node.muted = false
+        node.volume = 0
         node.setAttribute('playsinline', '')
         // contain: strict 让视频不影响任何祖先的 layout/paint（官方对固定尺寸容器
         // 就是这么用的）；translateZ(0) 把它钉成单一合成层，避免每帧重新判定层叠。

@@ -2206,6 +2206,18 @@ function stopFpsProbe() {
           media.style.backgroundPosition = 'center'
 
           markCustom(true)
+          // 非视频类壁纸（scene / web）只能拿到 WE 的 preview 缩略图，
+          // 有时只有 192×192，铺满 2560 宽等于放大十几倍。
+          // 这里只做很轻的一层柔化（3px），把硬放大的锯齿边缘磨掉，
+          // 画面结构完全保留 —— 26px 那种会把桥、樱花全糊成灰雾，试过，不行。
+          if (probe.naturalWidth && probe.naturalWidth < 1400) {
+            media.style.filter = 'blur(3px) saturate(1.05)'
+            media.dataset.dshSoftWall = '1'
+          } else {
+            // 换到一张够大的图时必须撤掉，否则会一直糊着。
+            media.style.filter = ''
+            delete media.dataset.dshSoftWall
+          }
 
         }
 

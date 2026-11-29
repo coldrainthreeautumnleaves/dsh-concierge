@@ -6318,6 +6318,55 @@ window.addEventListener('resize', () => {
 
     }
 
+    /* 临时诊断：把输入框的祖先链抓一份交给宿主落文件。
+     * 排查「输入框跟着正文滚」用 —— 这个现象只在玻璃皮肤下出现，
+     * 但静态读 CSS 找不到是哪条规则干的，只能看真机的计算样式。 */
+    let composerReported = false
+
+    function reportComposerTree() {
+      if (composerReported) return
+      if (typeof document === 'undefined') return
+      const card = document.querySelector('[data-composer-card]')
+      if (!card) return
+      composerReported = true
+      const chain = []
+      let node = card
+      for (let i = 0; i < 10 && node; i += 1) {
+        const style = getComputedStyle(node)
+        const rect = node.getBoundingClientRect()
+        chain.push({
+          i,
+          tag: node.tagName,
+          cls: String(node.className || '').slice(0, 60),
+          slot: node.getAttribute('data-slot') || node.getAttribute('data-conversation-region') || '',
+          position: style.position,
+          overflowY: style.overflowY,
+          height: Math.round(rect.height),
+          top: Math.round(rect.top),
+          scrollHeight: node.scrollHeight,
+          clientHeight: node.clientHeight,
+          isolation: style.isolation,
+          contain: style.contain,
+          transform: style.transform,
+          filter: style.filter,
+          willChange: style.willChange,
+          heightCss: style.height,
+        })
+        node = node.parentElement
+      }
+      fetch('/dsh-concierge/composer-debug', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          at: new Date().toISOString(),
+          glass: document.documentElement.dataset.dshGlass || '',
+          winH: window.innerHeight,
+          scrollY: window.scrollY,
+          chain,
+        }),
+      }).catch(() => { /* 诊断失败不影响外观 */ })
+    }
+
     function applyLook() {
 
       promoteLookCss()
@@ -6339,6 +6388,9 @@ window.addEventListener('resize', () => {
       }
 
       const root = typeof document === 'undefined' ? null : document.documentElement
+
+      // 外观应用完之后，等布局稳定一拍再把输入框的祖先链报上去。
+      setTimeout(reportComposerTree, 1500)
 
       // 关掉外观 / 换回非玻璃皮肤时，壁纸层和这些属性都要收干净：漏掉
 

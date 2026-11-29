@@ -678,6 +678,36 @@ export function apply(ctx) {
     'dsh-concierge: csp probe route',
   )
 
+  // 临时诊断：客户端把输入框的祖先链 POST 上来，宿主落到文件里。
+  // 排查「输入框跟着正文滚」用的，问题定死之后删掉。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/composer-debug`,
+      handler: (request, response) => {
+        if (String(request.method || 'GET').toUpperCase() !== 'POST') {
+          response.statusCode = 405
+          response.end()
+          return
+        }
+        let body = ''
+        request.on('data', (chunk) => {
+          if (body.length < 64 * 1024) body += chunk
+        })
+        request.on('end', () => {
+          writeFile(
+            path.join(homedir(), '.dsh', 'dsh-concierge-composer-debug.json'),
+            body || '{}',
+            'utf8',
+          ).catch(() => {})
+          response.statusCode = 204
+          response.end()
+        })
+      },
+    }),
+    'dsh-concierge: composer debug route',
+  )
+
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',

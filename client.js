@@ -8402,80 +8402,10 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 }
 
-`
 
-
-
-    // A corner toast, not a centered bar: the centered version covered the
-
-    // conversation header and the first lines of the message.
-
-    const BANNER_CSS = `
-
-/* 不要抬 [data-shell-overlay] 的 z-index：那会把整个宿主 overlay 层抬到 500，
-
-   影响所有其他插件的浮层（右键菜单、重命名弹窗、权限 toast）。
-
-   banner 自己已经有 z-index，够了。 */
-
-.uc-banner{position:fixed;top:46px;right:14px;left:auto;transform:none;width:min(376px,calc(100vw - 28px));z-index:9999;pointer-events:auto;display:flex;flex-direction:column;gap:9px;padding:12px 13px 12px 16px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:1.45;animation:uc-toast-in 220ms cubic-bezier(0,0,0,1);}
-
-@keyframes uc-toast-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
-
-.uc-banner::before{content:'';position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--dsw-alias-state-success-primary);}
-
-.uc-banner-error::before{background:var(--dsw-alias-state-error-primary);}
-
-.uc-banner-update::before{background:var(--dsw-alias-state-warn-primary);}
-
-.uc-banner-top{display:flex;align-items:flex-start;gap:10px;}
-
-.uc-banner-icon{flex:none;width:28px;height:28px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-success-primary);}
-
-.uc-banner-error .uc-banner-icon{color:var(--dsw-alias-state-error-primary);}
-
-.uc-banner-update .uc-banner-icon{color:var(--dsw-alias-state-warn-primary);}
-
-.uc-banner-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;}
-
-.uc-banner-title{font-weight:600;font-size:12.5px;}
-
-.uc-banner-detail{color:var(--dsw-alias-label-secondary);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-
-.uc-banner-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;}
-
-.uc-banner-hint{color:var(--dsw-alias-label-secondary);font-size:11px;margin-right:auto;}
-
-.uc-banner-error-text{color:var(--dsw-alias-state-error-primary);font-size:11px;}
-
-.uc-banner-action{appearance:none;border:0.5px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;padding:5px 10px;font-size:11px;cursor:pointer;}
-
-.uc-banner-action:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);}
-
-.uc-banner-action-primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600;}
-
-.uc-banner-action-primary:hover{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;filter:brightness(1.06);}
-
-.uc-banner-progress{padding-bottom:18px;}
-
-.uc-banner-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--dsw-alias-border-l1);border-radius:0 0 14px 14px;overflow:hidden;}
-
-.uc-banner-bar-fill{height:100%;background:var(--dsw-alias-brand-primary);transition:width .35s ease;}
-
-.uc-banner-bar-indeterminate{width:30%;animation:uc-indeterminate 1.2s ease-in-out infinite;}
-
-@keyframes uc-indeterminate{0%{margin-left:-30%}100%{margin-left:100%}}
-
-/* 提示词页：四块共用的堆叠、说明文字与表单骨架。沿用上面的 token，不引入新色板。 */
-
-.uc-stack { display: flex; flex-direction: column; gap: 12px; }
-
-.uc-note { margin: 0; padding: 12px 16px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
-
-.uc-notice-inline { margin: 0 16px 12px; }
-
-.uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
-
+/* ── 提示词面板 ──────────────────────────────────────────────
+   这一块原来被插进了 BANNER_CSS（横幅的样式表），所以面板完全没样式：
+   字段横排、输入框溢出、卡片被顶出视口。现在放回主样式表。 */
 .uc-prompt-editor { display: flex; flex-direction: column; gap: 10px; margin: 12px 16px; padding: 12px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); }
 
 .uc-prompt-editor-flat { margin-top: 4px; }
@@ -8561,6 +8491,81 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-field input:focus, .uc-field textarea:focus { border-color: var(--uc-accent); }
 
 .uc-field-note { margin: 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+
+`
+
+
+
+    // A corner toast, not a centered bar: the centered version covered the
+
+    // conversation header and the first lines of the message.
+
+    const BANNER_CSS = `
+
+/* 不要抬 [data-shell-overlay] 的 z-index：那会把整个宿主 overlay 层抬到 500，
+
+   影响所有其他插件的浮层（右键菜单、重命名弹窗、权限 toast）。
+
+   banner 自己已经有 z-index，够了。 */
+
+.uc-banner{position:fixed;top:46px;right:14px;left:auto;transform:none;width:min(376px,calc(100vw - 28px));z-index:9999;pointer-events:auto;display:flex;flex-direction:column;gap:9px;padding:12px 13px 12px 16px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:1.45;animation:uc-toast-in 220ms cubic-bezier(0,0,0,1);}
+
+@keyframes uc-toast-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+
+.uc-banner::before{content:'';position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--dsw-alias-state-success-primary);}
+
+.uc-banner-error::before{background:var(--dsw-alias-state-error-primary);}
+
+.uc-banner-update::before{background:var(--dsw-alias-state-warn-primary);}
+
+.uc-banner-top{display:flex;align-items:flex-start;gap:10px;}
+
+.uc-banner-icon{flex:none;width:28px;height:28px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-success-primary);}
+
+.uc-banner-error .uc-banner-icon{color:var(--dsw-alias-state-error-primary);}
+
+.uc-banner-update .uc-banner-icon{color:var(--dsw-alias-state-warn-primary);}
+
+.uc-banner-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;}
+
+.uc-banner-title{font-weight:600;font-size:12.5px;}
+
+.uc-banner-detail{color:var(--dsw-alias-label-secondary);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+
+.uc-banner-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;}
+
+.uc-banner-hint{color:var(--dsw-alias-label-secondary);font-size:11px;margin-right:auto;}
+
+.uc-banner-error-text{color:var(--dsw-alias-state-error-primary);font-size:11px;}
+
+.uc-banner-action{appearance:none;border:0.5px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;padding:5px 10px;font-size:11px;cursor:pointer;}
+
+.uc-banner-action:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);}
+
+.uc-banner-action-primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600;}
+
+.uc-banner-action-primary:hover{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;filter:brightness(1.06);}
+
+.uc-banner-progress{padding-bottom:18px;}
+
+.uc-banner-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--dsw-alias-border-l1);border-radius:0 0 14px 14px;overflow:hidden;}
+
+.uc-banner-bar-fill{height:100%;background:var(--dsw-alias-brand-primary);transition:width .35s ease;}
+
+.uc-banner-bar-indeterminate{width:30%;animation:uc-indeterminate 1.2s ease-in-out infinite;}
+
+@keyframes uc-indeterminate{0%{margin-left:-30%}100%{margin-left:100%}}
+
+/* 提示词页：四块共用的堆叠、说明文字与表单骨架。沿用上面的 token，不引入新色板。 */
+
+.uc-stack { display: flex; flex-direction: column; gap: 12px; }
+
+.uc-note { margin: 0; padding: 12px 16px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+
+.uc-notice-inline { margin: 0 16px 12px; }
+
+.uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
+
 
 `
 

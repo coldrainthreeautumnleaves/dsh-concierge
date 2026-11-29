@@ -933,11 +933,15 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] [data-shell-overlay="true
 /* tooltip 单独处理：它的文字色 token 就是白色（--dsw-alias-tooltip-label =
    neutral-bluish-00），刷成浅底会变成白字压浅底，整行看不见。tooltip 本来就该是
    深色小浮条，所以这里保持深底白字，不参与上面那条浅色实底。 */
-html[data-dsh-glass="1"] [role="tooltip"] {
-  background-color: rgba(26, 28, 32, 0.94) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+/* 浮层回到宿主原生的浅底 + 深字。
+   之前刷成 rgba(26,28,32,.94) 的深色小浮条，是因为当时正文是白字、
+   深底才配套。现在正文交回宿主的深色，浮层就该跟宿主一致 —— 原生的就是白的。
+   宿主自己会给浮层配好文字色，这里只放回底色和边框，不写 color。 */
+html[data-dsh-glass="1"] [role="tooltip"] {
+  background-color: var(--dsw-alias-bg-elevated, #ffffff) !important;
+  border: 1px solid var(--dsw-alias-border-l2) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 /* MattSkillsDeck 的「关闭整个 MattSkillsDeck」确认卡。
    它自己按点击时抓的锚点算位置，锚点一旦过期（窗口改过尺寸、上一轮点过）
@@ -7065,7 +7069,50 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           /* keep the local fallback */
         }
 
-        startBackgroundCheck(t)
+        startBackgroundCheck(t)
+
+        /* 浮层预览剥掉 markdown 记号。
+           浮层里的内容是宿主的纯文本摘要，不走 markdown 渲染，所以 ** 和反引号
+           会原样显示出来。这里在浮层出现时把记号去掉 —— 只处理 [role="tooltip"]
+           里的文字节点，绝不碰消息正文。 */
+        const stripTipMarks = (scope) => {
+          if (!scope || typeof scope.querySelectorAll !== 'function') return
+          for (const tip of scope.querySelectorAll('[role="tooltip"]')) {
+            const walk = (n) => {
+              for (const child of Array.from(n.childNodes)) {
+                if (child.nodeType === 3) {
+                  const before = child.textContent
+                  const after = before
+                    .replace(/\*\*(.+?)\*\*/g, '$1')
+                    .replace(/`([^`]+)`/g, '$1')
+                    .replace(/^#{1,6}\s+/gm, '')
+                    .replace(/^\s*[-*]\s+/gm, '')
+                  if (after !== before) child.textContent = after
+                } else if (child.nodeType === 1) {
+                  walk(child)
+                }
+              }
+            }
+            walk(tip)
+          }
+        }
+        try {
+          const tipObserver = new MutationObserver((records) => {
+            for (const r of records) {
+              for (const node of r.addedNodes) {
+                if (node.nodeType !== 1) continue
+                if (node.matches && node.matches('[role="tooltip"]')) {
+                  stripTipMarks(node.parentNode || document)
+                } else if (node.querySelector) {
+                  stripTipMarks(node)
+                }
+              }
+            }
+          })
+          tipObserver.observe(document.body, { childList: true, subtree: true })
+        } catch {
+          /* 环境不支持就跳过，不影响其它功能 */
+        }
 
         if (loc && typeof loc.register === 'function') {
           for (const [id, dict] of [['zh', zh], ['zh-CN', zh], ['en', en]]) {

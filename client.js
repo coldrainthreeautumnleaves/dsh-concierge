@@ -1512,9 +1512,18 @@ html[data-dsh-glass="1"] #dsh-concierge-frost {
 
 /* 会话区磨砂现在由上面那层预模糊负责，::before 不再挂 backdrop-filter。 */
 
+/* 这里原来有一条 isolation: isolate。它的用处是把会话区做成独立层叠上下文，
+   让里面的 z-index 不外溢到壁纸层。
+
+   副作用是：输入框是 position: sticky; bottom: 0，挂在会话滚动口里，而
+   层叠上下文会让 sticky 的粘性约束矩形换一个参照——滚动时输入框不再贴底，
+   而是跟着正文一起走。官方布局没这一层，所以关掉外观就正常。
+
+   会话区自己的层叠问题由壁纸层的 z-index: -1 兜住，不需要这里再隔一次。 */
+
 html[data-dsh-glass="1"] [data-conversation-region="chat"] {
 
-  isolation: isolate;
+  isolation: auto;
 
 }
 

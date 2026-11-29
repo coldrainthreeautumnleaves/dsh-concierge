@@ -2182,6 +2182,20 @@ function stopFpsProbe() {
 
     const SCENE_PROGRESS_URL = '/dsh-concierge/wallpaper-engine/scene-files-progress'
 
+    const SCENE_FRAME_URL = '/dsh-concierge/wallpaper-engine/scene-frame'
+
+    // 沙箱 iframe 是不透明源，location.origin 在里面是 "null"，所以绝对 base
+    // 必须由宿主这边算好传过去。拿不到 origin（老环境）就退回空串 —— iframe
+    // 内会用相对路径，至少 http 环境还能跑。
+    function sceneFrameBase() {
+      try {
+        const origin = typeof location !== 'undefined' ? String(location.origin || '') : ''
+        return origin && origin !== 'null' ? origin : ''
+      } catch {
+        return ''
+      }
+    }
+
     const SCENE_FAIL_KEY = 'dsh-concierge:scene-failed'
 
     const SCENE_FAIL_LIMIT = 50
@@ -2356,9 +2370,17 @@ function stopFpsProbe() {
         }
         return
       }
-      const container = document.createElement('div')
-      container.className = 'dsh-concierge-scene'
-      media.appendChild(container)
+      // 跨源沙箱 iframe：不给 allow-same-origin，浏览器就把它放进独立渲染进程，
+      // 壁纸每帧的 WebGL 开销不再算在 UI 的渲染主线程上。代价是 iframe 里 fetch
+      // 宿主文件属于跨源 —— 宿主那两条路由已经回了 CORS 头。
+      const frame = document.createElement('iframe')
+      frame.className = 'dsh-concierge-scene'
+      frame.setAttribute('sandbox', 'allow-scripts')
+      frame.setAttribute('referrerpolicy', 'no-referrer')
+      frame.setAttribute('title', 'scene wallpaper')
+      frame.src = SCENE_FRAME_URL
+      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;opacity:0;transition:opacity 320ms ease-out;pointer-events:none'
+      media.appendChild(frame)
       // 预览图先铺上：它就是这次渲染的兜底，引擎出画后再撤。
       if (fallback) {
         media.style.backgroundImage = `url("${fallback.replace(/"/g, '%22')}")`
@@ -2373,19 +2395,30 @@ function stopFpsProbe() {
       const live = {
         id,
         media,
-        container,
-        inst: null,
+        frame,
         ready: false,
         failed: false,
+        stopped: false,
+        frameReady: false,
+        engineMissing: false,
         watchdog: 0,
-        heartbeat: 0,
         extensions: 0,
         stallTicks: 0,
         rescued: false,
+        ticks: 0,
         pausedByUs: false,
         pauseReasons: new Set(),
       }
       sceneLive = live
+
+      const post = (message) => {
+        if (live.stopped) return
+        try {
+          if (frame.contentWindow) frame.contentWindow.postMessage(message, '*')
+        } catch {
+          /* 窗口已经没了 */
+        }
+      }
 
       const restoreFallback = () => {
         if (!fallback) return
@@ -2426,15 +2459,16 @@ function stopFpsProbe() {
         }, SCENE_FIRST_FRAME_MS)
       }
 
-      const beat = () => {
+      // 心跳不再由宿主定时轮询引擎，而是吃 iframe 每秒推上来的 beat —— 跨进程之后
+      // 宿主看不到引擎内部状态，只能靠它自己报。
+      const beat = (data) => {
         if (sceneLive !== live || !live.ready) return
         // 我们自己停的（失焦/遮挡）不算「没帧」
         if (live.pausedByUs) return
         // 头两拍跳过：引擎的 fps 是一秒滑动平均，刚出首帧时还是 0
-        live.ticks = (live.ticks || 0) + 1
+        live.ticks += 1
         if (live.ticks <= 2) return
-        const stats = live.inst && live.inst.stats ? live.inst.stats : null
-        const drawing = Boolean(stats && stats.running === true && Number(stats.fps) > 0)
+        const drawing = Boolean(data && data.running) && Number(data && data.fps) > 0
         if (drawing) {
           live.stallTicks = 0
           live.rescued = false
@@ -2444,27 +2478,18 @@ function stopFpsProbe() {
         if (live.stallTicks >= SCENE_STALL_RESUME_TICKS && !live.rescued) {
           // 第一层自救：可能只是被别的东西暂停了，resume 一次看看
           live.rescued = true
-          try {
-            live.inst.resume()
-          } catch {
-            /* 已经死了 */
-          }
+          post({ type: 'resume' })
           return
         }
         if (live.stallTicks >= SCENE_STALL_FAIL_TICKS) fail('心跳连续 ' + live.stallTicks + ' 拍没有帧')
       }
 
       const syncPause = () => {
-        if (!live.inst || sceneLive !== live) return
+        if (sceneLive !== live) return
         const paused = live.pauseReasons.size > 0
         if (paused === live.pausedByUs) return
         live.pausedByUs = paused
-        try {
-          if (paused) live.inst.pause()
-          else live.inst.resume()
-        } catch {
-          /* 引擎已释放 */
-        }
+        post({ type: paused ? 'pause' : 'resume' })
       }
 
       const setReason = (reason, on) => {
@@ -2487,21 +2512,59 @@ function stopFpsProbe() {
           setReason('offscreen', Boolean(entry) && !entry.isIntersecting)
         }, { threshold: 0 })
         try {
-          observer.observe(container)
+          observer.observe(frame)
         } catch {
           /* ignore */
         }
       }
       onVisibility()
 
+      const onFrameMessage = (event) => {
+        if (sceneLive !== live || live.stopped) return
+        if (event.source !== frame.contentWindow) return
+        const data = event.data || {}
+        if (data.type === 'frame-ready') {
+          live.frameReady = true
+          post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS })
+          return
+        }
+        if (data.type === 'loaded') {
+          if (live.ready) return
+          live.ready = true
+          if (live.watchdog) clearTimeout(live.watchdog)
+          live.watchdog = 0
+          frame.style.opacity = '1'
+          // 引擎接管画面之后再撤掉预览图，避免两层同时画
+          media.style.removeProperty('background-image')
+          media.style.removeProperty('background-size')
+          media.style.removeProperty('background-position')
+          syncPause()
+          return
+        }
+        if (data.type === 'failed') {
+          const reason = String(data.reason || '')
+          if (/引擎/.test(reason)) live.engineMissing = true
+          fail('渲染失败：' + reason)
+          return
+        }
+        if (data.type === 'diag') {
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[dsh-concierge] webwallgl: ' + data.message)
+          }
+          return
+        }
+        if (data.type === 'beat') beat(data)
+      }
+      window.addEventListener('message', onFrameMessage)
+
       live.teardown = () => {
+        live.stopped = true
         if (live.watchdog) clearTimeout(live.watchdog)
         live.watchdog = 0
-        if (live.heartbeat) clearInterval(live.heartbeat)
-        live.heartbeat = 0
         document.removeEventListener('visibilitychange', onVisibility)
         window.removeEventListener('blur', onBlur)
         window.removeEventListener('focus', onFocus)
+        window.removeEventListener('message', onFrameMessage)
         if (observer) {
           try {
             observer.disconnect()
@@ -2509,81 +2572,15 @@ function stopFpsProbe() {
             /* ignore */
           }
         }
+        // 摘掉 iframe 就是销毁它的渲染进程；这里不需要再给引擎发 dispose。
         try {
-          if (live.inst) live.inst.destroy()
-        } catch {
-          /* 已经释放 */
-        }
-        live.inst = null
-        try {
-          container.remove()
+          frame.remove()
         } catch {
           /* ignore */
         }
       }
 
       armWatchdog()
-      loadSceneEngine()
-        .then((api) => {
-          if (sceneLive !== live) return null
-          if (!api || typeof api.mount !== 'function' || typeof api.httpSource !== 'function') {
-            throw new Error('引擎导出不完整（缺 mount / httpSource）')
-          }
-          return api.mount(container, {
-            source: api.httpSource(`${SCENE_FILES_URL}/${id}`),
-            fps: SCENE_FPS,
-            fit: 'cover',
-            volume: 0,
-            // 引擎自己的首帧超时留宽（60s）：真正的判据是上面那条看门狗，
-            // 它认得「载荷还在传」，不会被大包误伤。
-            mountTimeoutMs: 60000,
-            onDiagnostic: (message, level) => {
-              if (level === 'error' && typeof console !== 'undefined' && console.warn) {
-                console.warn('[dsh-concierge] webwallgl: ' + message)
-              }
-            },
-          })
-        })
-        .then((inst) => {
-          if (!inst) return
-          if (sceneLive !== live) {
-            try {
-              inst.destroy()
-            } catch {
-              /* ignore */
-            }
-            return
-          }
-          live.inst = inst
-          live.ready = true
-          if (live.watchdog) clearTimeout(live.watchdog)
-          live.watchdog = 0
-          try {
-            inst.setFps(SCENE_FPS)
-          } catch {
-            /* ignore */
-          }
-          try {
-            inst.on('error', (error) => {
-              fail('引擎报错：' + (error && error.message ? error.message : String(error)))
-            })
-          } catch {
-            /* ignore */
-          }
-          container.style.opacity = '1'
-          // 引擎接管画面之后再撤掉预览图，避免两层同时画
-          media.style.removeProperty('background-image')
-          media.style.removeProperty('background-size')
-          media.style.removeProperty('background-position')
-          syncPause()
-          live.heartbeat = setInterval(beat, SCENE_HEARTBEAT_MS)
-        })
-        .catch((error) => {
-          if (sceneLive !== live) return
-          // 引擎全局不存在 = 脚本没加载起来，这是环境问题，不该拉黑这张壁纸。
-          if (typeof window !== 'undefined' && !window.WebWallGL) live.engineMissing = true
-          fail('挂载失败：' + (error && error.message ? error.message : String(error)))
-        })
     }
 
     function applyWallpaper() {

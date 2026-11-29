@@ -729,6 +729,17 @@ export function apply(ctx) {
     'dsh-concierge: wallpaper engine scene payload progress route',
   )
 
+  // 场景渲染的沙箱页。iframe 用 sandbox="allow-scripts" 加载它 ⇒ 不透明源 ⇒
+  // 独立渲染进程，壁纸的每帧开销不再算在 UI 的主线程上。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: WE_SCENE_FRAME,
+      handler: withGuard(ctx, (request, response) => handleWeSceneFrame(request, response)),
+    }),
+    'dsh-concierge: wallpaper engine scene frame route',
+  )
+
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
@@ -2911,6 +2922,186 @@ async function listWeWallpapers() {
 const WE_ENGINE_URL = `${ROUTE}/wallpaper-engine/engine/webwallgl.global.min.js`
 const WE_SCENE_FILES = `${ROUTE}/wallpaper-engine/scene-files`
 const WE_SCENE_PROGRESS = `${ROUTE}/wallpaper-engine/scene-files-progress`
+const WE_SCENE_FRAME = `${ROUTE}/wallpaper-engine/scene-frame`
+
+/* 场景渲染跑在一个**跨源沙箱 iframe** 里，不在宿主的渲染主线程上。
+ *
+ * 背景：场景渲染是每帧 WebGL 的活。放在主页面里跑，它和 DSH 的对话界面抢同
+ * 一个渲染主线程 —— 壁纸越复杂，UI 越卡；长会话流式输出时更明显（实测见上游
+ * 插件的 issue：静置时渲染进程常驻一个 CPU 核、内存涨到 GB 级）。
+ *
+ * sandbox 故意**不给** allow-same-origin：这样 iframe 拿到的是不透明源，浏览器
+ * 会把它放进独立的渲染进程，主线程从此分开。代价是 iframe 里 fetch 宿主的
+ * 壁纸文件属于跨源请求，所以 scene-files / engine 两条路由要回 CORS 头；绝对
+ * base 由宿主在 load 消息里传过去（不透明源下 location.origin 是 null，不能自己拼）。
+ *
+ * 通信只有 postMessage：宿主发 load / pause / resume / fps / dispose，iframe 回
+ * frame-ready / loaded / failed / beat / diag。心跳、看门狗、失败记忆、暂停判定
+ * 全部留在宿主侧 —— iframe 只负责“把这一张画出来”，出问题随时可以整个扔掉。
+ */
+const WE_SCENE_FRAME_HTML = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  #stage { position: absolute; inset: 0; }
+</style>
+<script>
+// 沙箱 iframe 是不透明源，浏览器把 CacheStorage 整个关掉 —— 读 window.caches
+// 会直接抛异常，渲染引擎在 httpSource 里就会碰它。这里垫一个内存版：
+// 命中就用、没命中就当没缓存重新取，语义上只是「少一层磁盘缓存」。
+(function () {
+  var store = new Map()
+  function keyOf(request) {
+    return String(typeof request === 'string' ? request : (request && request.url) || '')
+  }
+  function makeCache(name) {
+    return {
+      match: function (request) {
+        return Promise.resolve(store.get(name + '|' + keyOf(request)) || undefined)
+      },
+      put: function (request, response) {
+        store.set(name + '|' + keyOf(request), response)
+        return Promise.resolve()
+      },
+      add: function (request) {
+        var cache = this
+        return fetch(request).then(function (response) { return cache.put(request, response) })
+      },
+      addAll: function () { return Promise.resolve() },
+      keys: function () { return Promise.resolve([]) },
+      matchAll: function () { return Promise.resolve([]) },
+      delete: function () { return Promise.resolve(false) }
+    }
+  }
+  var shim = {
+    open: function (name) { return Promise.resolve(makeCache(String(name))) },
+    has: function () { return Promise.resolve(false) },
+    'delete': function () { return Promise.resolve(false) },
+    keys: function () { return Promise.resolve([]) },
+    match: function () { return Promise.resolve(undefined) }
+  }
+  try {
+    Object.defineProperty(window, 'caches', { configurable: true, value: shim })
+  } catch (error) { /* 覆盖不了就让它自己抛 */ }
+})()
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+(function () {
+  var inst = null
+  var stage = document.getElementById('stage')
+  var beatTimer = 0
+
+  function report(message) {
+    try { parent.postMessage(message, '*') } catch (error) { /* 父页已经不在了 */ }
+  }
+
+  function fail(reason) {
+    report({ type: 'failed', reason: String(reason || 'unknown') })
+  }
+
+  window.addEventListener('error', function (event) { fail(event.message) })
+
+  function destroyInstance() {
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = 0 }
+    if (!inst) return
+    try { inst.destroy() } catch (error) { /* 已经释放 */ }
+    inst = null
+    try { while (stage.firstChild) stage.removeChild(stage.firstChild) } catch (error) { /* ignore */ }
+  }
+
+  // 引擎脚本用 <script> 经典加载（UMD 暴露 window.WebWallGL），跨源也不需要 CORS。
+  function loadEngine(base) {
+    if (window.WebWallGL) return Promise.resolve(window.WebWallGL)
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement('script')
+      script.src = base + '${WE_ENGINE_URL}'
+      script.async = true
+      script.onload = function () {
+        if (window.WebWallGL) resolve(window.WebWallGL)
+        else reject(new Error('引擎加载完成但没有 WebWallGL 全局'))
+      }
+      script.onerror = function () { reject(new Error('引擎脚本加载失败')) }
+      document.head.appendChild(script)
+    })
+  }
+
+  function startBeat() {
+    if (beatTimer) return
+    beatTimer = setInterval(function () {
+      var stats = inst && inst.stats ? inst.stats : null
+      var paused = false
+      try { paused = Boolean(inst && inst.paused) } catch (error) { /* ignore */ }
+      report({
+        type: 'beat',
+        fps: stats ? Number(stats.fps) || 0 : 0,
+        running: Boolean(stats && stats.running),
+        paused: paused,
+      })
+    }, 1000)
+  }
+
+  window.addEventListener('message', function (event) {
+    var data = event.data || {}
+    if (data.type === 'load') {
+      destroyInstance()
+      loadEngine(String(data.base || ''))
+        .then(function (api) {
+          if (typeof api.mount !== 'function' || typeof api.httpSource !== 'function') {
+            throw new Error('引擎导出不完整（缺 mount / httpSource）')
+          }
+          return api.mount(stage, {
+            source: api.httpSource(String(data.base || '') + '${WE_SCENE_FILES}/' + encodeURIComponent(String(data.id || ''))),
+            fps: Number(data.fps) || 30,
+            fit: 'cover',
+            volume: 0,
+            mountTimeoutMs: 60000,
+            // 关掉纹理烘焙缓存：烘焙层会碰 CacheStorage，而沙箱 iframe 是不透明
+            // 源、浏览器把 CacheStorage 整个禁掉了（读一下都抛）。关掉只是少一次
+            // PNG 内嵌图的磁盘缓存，画面不变。
+            bake: false,
+            onDiagnostic: function (message, level) {
+              if (level === 'error') report({ type: 'diag', message: String(message) })
+            },
+          })
+        })
+        .then(function (created) {
+          inst = created
+          startBeat()
+          report({ type: 'loaded' })
+        })
+        .catch(function (error) {
+          fail(error && error.message ? error.message : error)
+        })
+      return
+    }
+    if (data.type === 'pause') {
+      try { if (inst) inst.pause() } catch (error) { /* 已经释放 */ }
+      return
+    }
+    if (data.type === 'resume') {
+      try { if (inst) inst.resume() } catch (error) { /* 已经释放 */ }
+      return
+    }
+    if (data.type === 'fps') {
+      try { if (inst) inst.setFps(Number(data.fps) || 30) } catch (error) { /* ignore */ }
+      return
+    }
+    if (data.type === 'dispose') {
+      destroyInstance()
+      return
+    }
+  })
+
+  report({ type: 'frame-ready' })
+})()
+</script>
+</body>
+</html>`
 
 let webwallglFileCache
 async function resolveWebwallglFile() {
@@ -2984,6 +3175,10 @@ function sendFileRange(request, response, absolute, options) {
   response.setHeader('content-type', opts.type || weFileType(absolute))
   response.setHeader('accept-ranges', 'bytes')
   response.setHeader('cache-control', opts.cache || 'no-store')
+  // 沙箱 iframe 是跨源的：不透明源里 fetch 这些文件要靠这两条。
+  // expose 把 Range 相关的响应头也放给 JS，引擎才能判 206/416。
+  response.setHeader('access-control-allow-origin', '*')
+  response.setHeader('access-control-expose-headers', 'content-range, content-length, etag, accept-ranges')
   if (opts.etag) {
     const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`
     response.setHeader('etag', etag)
@@ -3111,7 +3306,22 @@ async function handleWeEngine(request, response) {
 
 async function handleWeSceneFiles(request, response) {
   try {
+    // 所有分支都带上 CORS 头（包括 404/403/400）：沙箱 iframe 是跨源，
+    // 漏了它浏览器会把「文件不存在」报成 Failed to fetch，排查方向就歪了。
+    response.setHeader('access-control-allow-origin', '*')
+    response.setHeader('access-control-expose-headers', 'content-range, content-length, etag, accept-ranges')
     const method = String(request.method || 'GET').toUpperCase()
+    // 跨源沙箱 iframe 的 fetch 带 Range，不是 CORS 安全头，浏览器会先发预检。
+    // 这里必须应一个带 allow 的 204，否则整个场景渲染都拿不到文件。
+    if (method === 'OPTIONS') {
+      response.statusCode = 204
+      response.setHeader('access-control-allow-origin', '*')
+      response.setHeader('access-control-allow-methods', 'GET, HEAD, OPTIONS')
+      response.setHeader('access-control-allow-headers', 'range, if-none-match, if-range')
+      response.setHeader('access-control-expose-headers', 'content-range, content-length, etag, accept-ranges')
+      response.end()
+      return
+    }
     if (method !== 'GET' && method !== 'HEAD') {
       response.statusCode = 405
       response.setHeader('allow', 'GET, HEAD')
@@ -3215,6 +3425,22 @@ async function handleWeSceneFiles(request, response) {
       }
     }
   }
+}
+
+// 场景渲染用的沙箱页。宿主通过 iframe 的 sandbox 属性去掉 allow-same-origin，
+// 这个文档就落在不透明源里 —— 独立渲染进程，不和 UI 抢主线程。
+function handleWeSceneFrame(request, response) {
+  const method = String(request.method || 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') {
+    response.statusCode = 405
+    response.setHeader('allow', 'GET, HEAD')
+    response.end()
+    return
+  }
+  response.statusCode = 200
+  response.setHeader('content-type', 'text/html; charset=utf-8')
+  response.setHeader('cache-control', 'no-store')
+  response.end(method === 'HEAD' ? '' : WE_SCENE_FRAME_HTML)
 }
 
 function handleWeSceneProgress(request, response) {

@@ -7602,7 +7602,18 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-gw-dot-on { background: var(--dsw-alias-state-business-primary, #2a9d6e); }
 
-.uc-row-pkg { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; text-overflow: ellipsis; white-space: nowrap; }
+/* 预览文本改成最多两行。原来是 nowrap + ellipsis，但少了 overflow: hidden，
+   所以省略号从来没生效过 —— 96 字的长文本直接溢出，把开关和按钮挤出卡片。 */
+.uc-row-pkg {
+  margin-top: 4px;
+  font-size: var(--uc-fs-small);
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 .uc-row-note { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 

@@ -2894,7 +2894,9 @@ function stopFpsProbe() {
 
       if (typeof document !== 'undefined') {
 
-        if (look.wall && (look.wall.mode === 'video' || look.wall.mode === 'scene')) document.documentElement.dataset.dshWallVideo = '1'
+        // 只有「真的会动」才打这个标记。动态被关掉时下面会退回静态图，
+        // 那就不该让面板继续按每帧重绘的代价处理。
+        if (look.wall && (look.wall.mode === 'video' || look.wall.mode === 'scene') && dynamicWallpapersAllowed()) document.documentElement.dataset.dshWallVideo = '1'
 
         else delete document.documentElement.dataset.dshWallVideo
 
@@ -2903,6 +2905,38 @@ function stopFpsProbe() {
       if (!look.enabled || look.skin !== 'glass') { markCustom(false); return }
 
       const mode = look.wall && look.wall.mode
+
+      // 动态壁纸（场景 / 视频）在这台机器上允不允许。
+      // 核显跑 2K 场景只有个位数帧，画面看着像静止；与其让它「假死」，
+      // 不如直接给静态图。判据见 dynamicWallpapersAllowed()。
+      if (!dynamicWallpapersAllowed()) {
+        if (mode === 'video') {
+          // 视频退回它自己的封面图；没有封面就退回预设渐变。
+          const poster = look.wall && look.wall.poster ? wallpaperUrl(look.wall.poster) : ''
+          if (poster) {
+            media.style.backgroundImage = `url("${poster.replace(/"/g, '%22')}")`
+            media.style.backgroundSize = 'cover'
+            media.style.backgroundPosition = 'center'
+            markCustom(true)
+          } else {
+            markCustom(false)
+          }
+          return
+        }
+        if (mode === 'scene') {
+          // 场景模式下 src 存的本来就是预览图，直接按图片铺上。
+          const still = look.wall && look.wall.src ? wallpaperUrl(look.wall.src) : ''
+          if (still) {
+            media.style.backgroundImage = `url("${still.replace(/"/g, '%22')}")`
+            media.style.backgroundSize = 'cover'
+            media.style.backgroundPosition = 'center'
+            markCustom(true)
+          } else {
+            markCustom(false)
+          }
+          return
+        }
+      }
 
       // 场景壁纸走 WebWallGL 实时渲染：预览图先铺上（它就是失败时的兜底），
       // 引擎出画后再把预览图撤掉。失败记忆命中时 mountSceneWallpaper 直接返回，
@@ -5425,6 +5459,8 @@ window.addEventListener('resize', () => {
 
         if (typeof parsed.edgeGlass === 'boolean') look.edgeGlass = parsed.edgeGlass
 
+        if (parsed.wallDynamic === 'on' || parsed.wallDynamic === 'off' || parsed.wallDynamic === 'auto') look.wallDynamic = parsed.wallDynamic
+
         // 0.7.3 重做了玻璃配色：透明度映射和颗粒基准都换了。旧存档里的滑杆值
 
         // （排查时常见透明度 100、颗粒 7%）在新配色下会明显不对，一次性回落到新默认。
@@ -6892,6 +6928,16 @@ window.addEventListener('resize', () => {
 
       lookWallSceneHint: '场景壁纸由 WebWallGL 实时渲染；渲染失败会自动退回静态预览图，不影响对话',
 
+      lookWallDynamic: '动态壁纸',
+
+      lookWallDynamicHint: '自动：核显只给静态图，独显才放开动态。核显跑 2K 场景只有个位数帧，画面会看着像静止，不如直接给静态图。',
+
+      lookWallDynamicAuto: '自动（按显卡）',
+
+      lookWallDynamicOn: '始终允许',
+
+      lookWallDynamicOff: '始终关闭',
+
       wePick: '从 Wallpaper Engine 选择',
 
       weHide: '收起 Wallpaper Engine',
@@ -7579,6 +7625,16 @@ window.addEventListener('resize', () => {
       lookWallScene: 'Scene (live render)',
 
       lookWallSceneHint: 'Scene wallpapers are rendered live by WebWallGL. If rendering fails it falls back to the static preview and chat is unaffected.',
+
+      lookWallDynamic: 'Animated wallpapers',
+
+      lookWallDynamicHint: 'Auto: still images only on integrated graphics, animated allowed on discrete cards. A 2K scene runs at single-digit frames on integrated graphics, which reads as frozen.',
+
+      lookWallDynamicAuto: 'Auto (by graphics)',
+
+      lookWallDynamicOn: 'Always allow',
+
+      lookWallDynamicOff: 'Always off',
 
       wePick: 'Pick from Wallpaper Engine',
 
@@ -12581,6 +12637,44 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                   : null,
 
+                lookSnapshot.skin === 'glass'
+
+                  ? settingRow(t('lookWallDynamic'), t('lookWallDynamicHint'),
+
+                      h('select', {
+
+                        className: 'uc-select',
+
+                        value: lookSnapshot.wallDynamic || 'auto',
+
+                        disabled: !lookSnapshot.enabled,
+
+                        onChange: (event) => {
+
+                          look.wallDynamic = event.target.value
+
+                          saveLookPrefs()
+
+                          applyLook()
+
+                          applyWallpaper()
+
+                          lookUpdate()
+
+                        },
+
+                      },
+
+                        h('option', { value: 'auto' }, t('lookWallDynamicAuto')),
+
+                        h('option', { value: 'on' }, t('lookWallDynamicOn')),
+
+                        h('option', { value: 'off' }, t('lookWallDynamicOff')),
+
+                      ))
+
+                  : null,
+
                 lookSnapshot.skin === 'glass' && lookSnapshot.wall.mode !== 'preset'
 
                   ? h('div', { className: 'uc-install' },
@@ -12653,7 +12747,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                                 ? h('div', { className: 'uc-we-grid' },
 
-                                    (weDetect ? weList.items.filter((item) => item.capability !== 'animated') : weList.items).map((item) => {
+                                    (weList.items.filter((item) => (dynamicWallpapersAllowed() ? (weDetect ? item.capability !== 'animated' : true) : item.capability === 'static'))).map((item) => {
 
                                       // 正在用的那张：视频型比 media，静态型比 preview
 

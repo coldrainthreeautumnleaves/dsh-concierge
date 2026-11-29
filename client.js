@@ -2344,6 +2344,60 @@ function measurePageFps(ms, done) {
       return look && look.wallDynamic === 'on'
     }
 
+    /* 「这张动态壁纸跑不动」的记忆。
+     *
+     * 场景壁纸按工坊 id 记；视频壁纸没有 id，用它的路径当键。两者共用一套
+     * 判定：只要记住过，下次选它就直接给静态图，不再花几秒去试。
+     * 同样带版本号和一天过期 —— 换了机器、改了渲染逻辑都该重新试。 */
+    const SLOW_WALL_KEY = 'dsh-concierge:wall-slow'
+
+    const SLOW_WALL_VERSION = 2
+
+    const SLOW_WALL_TTL_MS = 24 * 60 * 60 * 1000
+
+    function slowWallKey(mode, src) {
+      const value = String(src || '')
+      if (!value) return ''
+      // 只用路径尾段：整条绝对路径又长又没必要，同一张壁纸在不同盘符下也该认得出
+      const tail = value.split(/[\\/]/).filter(Boolean).slice(-2).join('/')
+      return String(mode || '') + ':' + tail
+    }
+
+    function slowWallEntries() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(SLOW_WALL_KEY) || 'null')
+        if (!raw || raw.v !== SLOW_WALL_VERSION || !Array.isArray(raw.items)) return []
+        const now = Date.now()
+        return raw.items.filter((entry) => (
+          entry
+          && typeof entry.key === 'string'
+          && typeof entry.at === 'number'
+          && now - entry.at < SLOW_WALL_TTL_MS
+        ))
+      } catch {
+        return []
+      }
+    }
+
+    function isSlowWall(mode, src) {
+      const key = slowWallKey(mode, src)
+      if (!key) return false
+      return slowWallEntries().some((entry) => entry.key === key)
+    }
+
+    function rememberSlowWall(mode, src) {
+      const key = slowWallKey(mode, src)
+      if (!key) return
+      try {
+        const now = Date.now()
+        const kept = slowWallEntries().filter((entry) => entry.key !== key)
+        kept.push({ key, at: now })
+        localStorage.setItem(SLOW_WALL_KEY, JSON.stringify({ v: SLOW_WALL_VERSION, items: kept.slice(-50) }))
+      } catch {
+        /* 存不进去只影响这一次 */
+      }
+    }
+
     let sceneLive = null
 
     // 失败记忆带时间戳，一天后自动过期。原来的实现是纯 id 数组、永久有效：
@@ -3077,6 +3131,21 @@ function measurePageFps(ms, done) {
 
       if (mode === 'video') {
 
+        // 这张之前被测过「跑不动」：直接给静态图，别再花几秒去试。
+        // 判据和场景壁纸同一套（整页帧率），记忆也共用一份。
+        if (isSlowWall('video', look.wall && look.wall.src)) {
+          const poster = look.wall && look.wall.poster ? wallpaperUrl(look.wall.poster) : ''
+          if (poster) {
+            media.style.backgroundImage = `url("${poster.replace(/"/g, '%22')}")`
+            media.style.backgroundSize = 'cover'
+            media.style.backgroundPosition = 'center'
+            markCustom(true)
+          } else {
+            markCustom(false)
+          }
+          return
+        }
+
         const node = document.createElement('video')
 
         node.src = url
@@ -3162,6 +3231,73 @@ function measurePageFps(ms, done) {
           media.style.removeProperty('background-size')
 
           media.style.removeProperty('background-position')
+
+          // 出画之后验一次「值不值」：和场景壁纸同一套判据。
+          // 视频没有分辨率可降（那是文件本身），所以慢了只能退回静态图。
+          if (!dynamicFpsGateDisabled()) {
+
+            setTimeout(() => {
+
+              if (!node.isConnected) return
+
+              measurePageFps(SCENE_FPS_SAMPLE_MS, (fps) => {
+
+                if (!node.isConnected) return
+
+                if (fps >= SCENE_MIN_PAGE_FPS) {
+
+                  if (typeof console !== 'undefined' && console.log) {
+
+                    console.log('[dsh-concierge] 视频壁纸准入：整页 ' + fps + ' 帧，保留')
+
+                  }
+
+                  return
+
+                }
+
+                rememberSlowWall('video', look.wall && look.wall.src)
+
+                // 三件套释放解码器，再摘元素 —— 只 remove 会让解码器挂一阵子
+                try {
+
+                  node.pause()
+
+                  node.removeAttribute('src')
+
+                  node.load()
+
+                } catch { /* 已经断了 */ }
+
+                node.remove()
+
+                stopFpsProbe()
+
+                const fallbackPoster = look.wall && look.wall.poster ? wallpaperUrl(look.wall.poster) : ''
+
+                if (fallbackPoster) {
+
+                  media.style.backgroundImage = `url("${fallbackPoster.replace(/"/g, '%22')}")`
+
+                  media.style.backgroundSize = 'cover'
+
+                  media.style.backgroundPosition = 'center'
+
+                }
+
+                if (typeof document !== 'undefined') delete document.documentElement.dataset.dshWallVideo
+
+                if (typeof console !== 'undefined' && console.warn) {
+
+                  console.warn('[dsh-concierge] 视频壁纸整页只有 ' + fps + ' 帧（门槛 ' + SCENE_MIN_PAGE_FPS + '），已退回静态图')
+
+                }
+
+              })
+
+            }, SCENE_FPS_SETTLE_MS)
+
+          }
 
         }
 

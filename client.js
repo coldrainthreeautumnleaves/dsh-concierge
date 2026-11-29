@@ -2007,8 +2007,112 @@ function stopFpsProbe() {
   fpsProbe = null
 }
 
-/* 量一段窗口内的真实帧率。用 rAF 的回报次数算 —— 它就是「浏览器实际画了
- * 多少帧」，比任何估算都直接。动态壁纸该不该留，判据是这个数。 */
+/* ── 外部插件注册标签页的接口 ──────────────────────────────────────────
+ *
+ * 维护中心自己那六个标签是固定的。这个接口是留给**别的插件**用的：
+ * 它们把一块界面注册进来，维护中心负责把它显示成一个标签页。
+ *
+ * 默认什么都不显示 —— 没有注册就没有标签，不占位置、不留空壳。
+ *
+ * 用法（在另一个插件的客户端代码里）：
+ *
+ *   window.__dshConcierge.registerTab({
+ *     key: 'my-feature',            // 必填，全局唯一
+ *     title: '我的功能',             // 标签上显示的字
+ *     order: 100,                   // 可选，越小越靠前（基础标签是 10..60）
+ *     render(host) {                // 必填，往 host 里塞 DOM，返回清理函数可选
+ *       host.appendChild(document.createElement('div'))
+ *       return () => { ... }
+ *     },
+ *     dispose() { ... },            // 可选，切走标签时调用
+ *   })
+ *
+ * 返回一个反注册函数。
+ *
+ * 为什么是 window 全局而不是 cordis 服务：两边是独立的客户端 bundle，
+ * 没有共享的服务容器；window 上挂一个带版本号的 API 是唯一不需要互相
+ * 依赖的做法。apiVersion 变了说明接口不兼容，调用方自己判断。
+ */
+const EXT_TABS = new Map()
+
+const extTabListeners = new Set()
+
+function notifyExtTabs() {
+  for (const listener of extTabListeners) {
+    try {
+      listener()
+    } catch {
+      /* 某个监听者炸了不影响别人 */
+    }
+  }
+}
+
+function registerConciergeApi() {
+  if (typeof window === 'undefined') return
+  if (window.__dshConcierge && window.__dshConcierge.apiVersion >= 1) return
+  window.__dshConcierge = {
+    apiVersion: 1,
+    registerTab(spec) {
+      if (!spec || typeof spec.key !== 'string' || !spec.key) {
+        throw new Error('dsh-concierge: registerTab 需要 key')
+      }
+      if (typeof spec.render !== 'function') {
+        throw new Error('dsh-concierge: registerTab 需要 render(host) 函数')
+      }
+      EXT_TABS.set(spec.key, {
+        key: spec.key,
+        title: String(spec.title || spec.key),
+        order: Number.isFinite(spec.order) ? Number(spec.order) : 100,
+        render: spec.render,
+        dispose: typeof spec.dispose === 'function' ? spec.dispose : null,
+      })
+      notifyExtTabs()
+      return () => {
+        if (window.__dshConcierge) window.__dshConcierge.unregisterTab(spec.key)
+      }
+    },
+    unregisterTab(key) {
+      if (EXT_TABS.delete(key)) notifyExtTabs()
+    },
+    tabs() {
+      return [...EXT_TABS.values()]
+        .sort((a, b) => a.order - b.order)
+        .map((entry) => ({ key: entry.key, title: entry.title, order: entry.order }))
+    },
+  }
+}
+
+registerConciergeApi()
+
+/* 外部标签页的宿主容器。插件只拿到一个空 div，往里塞 DOM 就行 ——
+ * 不要求它用我们的 React，也不要求它知道任何内部结构。 */
+function ExtTabPanel(props) {
+  const spec = props.spec
+  const ref = React.useRef(null)
+  React.useEffect(() => {
+    const host = ref.current
+    if (!host || !spec) return undefined
+    let cleanup = null
+    try {
+      const returned = spec.render(host)
+      if (typeof returned === 'function') cleanup = returned
+    } catch (error) {
+      host.textContent = '这个标签页渲染失败：' + (error && error.message ? error.message : String(error))
+    }
+    return () => {
+      if (typeof cleanup === 'function') {
+        try { cleanup() } catch { /* 插件自己的清理失败不影响切标签 */ }
+      }
+      if (typeof spec.dispose === 'function') {
+        try { spec.dispose() } catch { /* 同上 */ }
+      }
+      if (host) host.textContent = ''
+    }
+  }, [spec && spec.key])
+  return h('div', { className: 'uc-ext-tab', ref })
+}
+
+
 function measurePageFps(ms, done) {
   if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
     done(0)
@@ -8881,6 +8985,10 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-tabs { display: flex; align-items: flex-end; gap: 22px; width: 100%; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; border-bottom: var(--uc-hairline) solid var(--uc-sep); margin-top: 2px; }
 
+/* 外部插件注册的标签页容器。内容完全由插件自己画，这里只管留白和宽度，
+   不预设任何内部结构 —— 对方的 DOM 我们不该有意见。 */
+.uc-ext-tab { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 100%; }
+
 .uc-tab { position: relative; appearance: none; border: 0; background: transparent; padding: 7px 1px 9px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-tertiary); cursor: pointer; white-space: nowrap; transition: color var(--uc-dur-fast) var(--uc-ease-std); }
 
 .uc-tab:hover { color: var(--dsw-alias-label-primary); background: transparent; }
@@ -10257,6 +10365,16 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [filter, setFilter] = React.useState('all')
 
       const [tab, setTab] = React.useState('update')
+
+      // 外部插件注册/撤销标签时重渲染。注册表是模块级的，React 看不到它变了。
+      const [, bumpExtTabs] = React.useReducer((n) => n + 1, 0)
+
+      React.useEffect(() => {
+        extTabListeners.add(bumpExtTabs)
+        return () => {
+          extTabListeners.delete(bumpExtTabs)
+        }
+      }, [])
 
       const [query, setQuery] = React.useState('')
 
@@ -11949,7 +12067,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       // 之前只有 role="tab" 和 aria-selected，键盘进不去也切不动。
 
-      const TAB_ORDER = ['update', 'plugins', 'look', 'prompts', 'perf', 'about']
+      const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'about']
+
+      // 外部插件注册进来的标签。没注册就是空数组，界面上不多任何东西。
+      const extTabs = [...EXT_TABS.values()].sort((a, b) => a.order - b.order)
+
+      const TAB_ORDER = [...BASE_TABS, ...extTabs.map((entry) => entry.key)]
 
       const tabButton = (key, label) => h('button', {
 
@@ -12030,6 +12153,10 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           tabButton('perf', t('tabPerf')),
 
           tabButton('about', t('tabAbout')),
+
+          // 外部插件注册的标签。它们随时可能注册或撤销，所以每次渲染都从
+          // 注册表里重算，而不是写死在 JSX 里。
+          ...extTabs.map((entry) => tabButton(entry.key, entry.title)),
 
         ),
 
@@ -14236,6 +14363,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           }, t('dangerResetAction')),
 
         ) : null,
+
+        // 外部插件注册的标签页：内容由插件自己往 host 里画。
+        // 没注册任何标签时这一段什么都不渲染。
+        extTabs.map((entry) => (
+          tab === entry.key ? h(ExtTabPanel, { key: entry.key, spec: entry }) : null
+        )),
 
         h('footer', { className: 'uc-foot' },
 

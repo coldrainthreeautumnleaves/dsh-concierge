@@ -3068,6 +3068,25 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
       window.__wwgState.running = Boolean(stats && stats.running)
       window.__wwgState.frames = stats ? Number(stats.frames) || 0 : 0
       window.__wwgState.canvas = canvas ? canvas.width + 'x' + canvas.height : null
+      // 画布上真取几个像素。fps 说的是「渲染了多少帧」，取像素说的是
+      // 「画面有没有变」—— 这两件事不一样，判断「不动」必须看后者。
+      var pixels = null
+      try {
+        var gl = canvas && canvas.getContext('webgl2')
+        if (gl && canvas.width > 0) {
+          var w = canvas.width
+          var h = canvas.height
+          var pts = [[w * 0.2 | 0, h * 0.3 | 0], [w * 0.5 | 0, h * 0.5 | 0], [w * 0.8 | 0, h * 0.7 | 0]]
+          var parts = []
+          for (var pi = 0; pi < pts.length; pi++) {
+            var b = new Uint8Array(4)
+            gl.readPixels(pts[pi][0], pts[pi][1], 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b)
+            parts.push(b[0] + ',' + b[1] + ',' + b[2])
+          }
+          pixels = parts.join('|')
+        }
+      } catch (error) { /* 取不到就算了，不影响渲染 */ }
+      window.__wwgState.pixels = pixels
       // 每 5 拍上报一次真实状态到宿主，落到文件里。
       // headless 量不准（iframe 的 rAF 会被节流），真机 console 又读不到，
       // 写文件是唯一能拿到真数据的方式。
@@ -3539,12 +3558,25 @@ function handleWeSceneDebug(request, response) {
     // 只留够诊断的量，别让人往里灌东西把磁盘写满
     if (body.length < 64 * 1024) body += chunk
   })
-  request.on('end', () => {
+  request.on('end', async () => {
     try {
       const payload = JSON.parse(body || '{}')
-      writeFile(
+      // 保留最近几次的画面像素。单帧看不出来「动没动」，要的是序列 ——
+      // 相邻两次一样就是静止，全都不一样才是真在动。
+      let history = []
+      try {
+        const prev = JSON.parse(await readFile(WE_SCENE_DEBUG_FILE, 'utf8'))
+        if (Array.isArray(prev.history) && prev.history[0] && prev.history[0].id === payload.id) {
+          history = prev.history
+        }
+      } catch {
+        /* 第一次写，或者换了壁纸 */
+      }
+      history.push({ at: Date.now(), pixels: payload.state && payload.state.pixels })
+      if (history.length > 12) history = history.slice(-12)
+      await writeFile(
         WE_SCENE_DEBUG_FILE,
-        JSON.stringify({ at: new Date().toISOString(), ...payload }, null, 2),
+        JSON.stringify({ at: new Date().toISOString(), ...payload, history }, null, 2),
         'utf8',
       ).catch(() => {})
       response.statusCode = 204

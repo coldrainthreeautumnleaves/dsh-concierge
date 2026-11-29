@@ -31,7 +31,7 @@
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -694,6 +694,39 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handleWeThumb(request, response)),
     }),
     'dsh-concierge: wallpaper engine thumb route',
+  )
+
+  // WebWallGL 引擎本体（1.1MB 的 UMD 单文件）。不走 client.js：没有场景壁纸的
+  // 人不该为它付体积，客户端也只在 scene 模式才把它引进来。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: WE_ENGINE_URL,
+      handler: withGuard(ctx, (request, response) => handleWeEngine(request, response)),
+    }),
+    'dsh-concierge: wallpaper engine webwallgl route',
+  )
+
+  // 壁纸自己的文件（scene.pkg / project.json / 松散工程里的贴图 shader）。
+  // 引擎按「{base}/project.json、{base}/scene.pkg」的约定自己取，所以这条必须是
+  // 目录语义（<id>/<相对路径>），并且支持 Range —— 最大的包 130MB，引擎分段读。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'prefix',
+      path: WE_SCENE_FILES,
+      handler: withGuard(ctx, (request, response) => handleWeSceneFiles(request, response)),
+    }),
+    'dsh-concierge: wallpaper engine scene files route',
+  )
+
+  // 载荷传输进度：客户端首帧看门狗的判活依据（「在下载」不等于「渲染不出来」）。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: WE_SCENE_PROGRESS,
+      handler: withGuard(ctx, (request, response) => handleWeSceneProgress(request, response)),
+    }),
+    'dsh-concierge: wallpaper engine scene payload progress route',
   )
 
   ctx.effect(
@@ -2825,13 +2858,29 @@ async function listWeWallpapers() {
       still = await weStillFile(entry.name)
       if (!still) weQueueStill(entry.name, dir)
     }
-    const capability = playable ? 'video' : still ? 'static' : animated ? 'animated' : 'static'
+    // Scene 型：真能渲染的前提是盘上有场景载荷 —— scene.pkg，或者松散工程
+    // （project.json 的 file 指向 scene.json 且那个文件真的在）。两者都没有就只剩
+    // 预览图，那和以前一样，别报成「能渲染」。
+    let sceneBytes = 0
+    if (type === 'scene') {
+      const pkgInfo = await statOf(path.join(dir, 'scene.pkg')).catch(() => null)
+      if (pkgInfo && pkgInfo.isFile()) {
+        sceneBytes = pkgInfo.size
+      } else if (/\.json$/i.test(file)) {
+        const entryInfo = await statOf(path.join(dir, file)).catch(() => null)
+        if (entryInfo && entryInfo.isFile()) sceneBytes = entryInfo.size
+      }
+    }
+    const scene = sceneBytes > 0
+    const capability = playable ? 'video' : scene ? 'scene' : still ? 'static' : animated ? 'animated' : 'static'
     items.push({
       id: entry.name,
       title: String(project.title || entry.name),
       type,
       playable: type === 'video' && mediaOk,
       capability,
+      scene,
+      sceneBytes,
       media: mediaOk ? mediaPath : '',
       // 视频壁纸动辄两三百 MB，客户端要能把「为什么点了要等」说清楚
       bytes: mediaInfo && mediaInfo.isFile() ? mediaInfo.size : 0,
@@ -2843,6 +2892,356 @@ async function listWeWallpapers() {
   // 能动的排前面，其余按标题
   items.sort((a, b) => (a.playable === b.playable ? a.title.localeCompare(b.title) : a.playable ? -1 : 1))
   return { library, items }
+}
+
+/* ------------------------------------------- WebWallGL 场景壁纸渲染 --
+ *
+ * scene 型壁纸是 3D 场景（scene.pkg 里是 LZ4 压缩的纹理、shader、粒子配置和
+ * 场景脚本），光有预览图不会动。浏览器里要跑起来必须有一个场景渲染器：这里用
+ * npm 依赖 `webwallgl`（MIT，WebGL2），客户端在 scene 模式下才用 <script> 引入。
+ *
+ * 宿主只做两件事：
+ *   ① 把 1.1MB 的引擎文件从依赖目录流出去（不塞进 client.js）；
+ *   ② 按目录语义把壁纸自己的文件发出去，支持 Range。
+ *
+ * 依赖定位之所以绕三圈：开发期插件是 Junction 挂进 profile 的，Node 按**真实路径**
+ * 解析依赖，于是装在 profile/node_modules 里的 webwallgl 从插件目录这边看不见。
+ * 三种落点都试一遍，找不到就 404 —— 客户端据此静默降级到静态图。
+ */
+const WE_ENGINE_URL = `${ROUTE}/wallpaper-engine/engine/webwallgl.global.min.js`
+const WE_SCENE_FILES = `${ROUTE}/wallpaper-engine/scene-files`
+const WE_SCENE_PROGRESS = `${ROUTE}/wallpaper-engine/scene-files-progress`
+
+let webwallglFileCache
+async function resolveWebwallglFile() {
+  if (webwallglFileCache !== undefined) return webwallglFileCache
+  const candidates = []
+  const consider = (file) => {
+    if (file && !candidates.includes(file)) candidates.push(file)
+  }
+  const inPackage = (dir) => path.join(dir, 'node_modules', 'webwallgl', 'webwallgl.global.min.js')
+  if (process.env.DSH_WEBWALLGL_FILE) consider(process.env.DSH_WEBWALLGL_FILE)
+  // ① 插件自己的依赖（发布形态：npm i 装在插件目录下）
+  try {
+    const require = createRequire(import.meta.url)
+    consider(path.join(path.dirname(require.resolve('webwallgl/package.json')), 'webwallgl.global.min.js'))
+  } catch {
+    /* 没装 */
+  }
+  consider(inPackage(PLUGIN_DIR))
+  // ② profile 的 node_modules（开发期 Junction 挂载的实际落点）
+  try {
+    const profiles = path.join(homedir(), '.dsh', 'profiles')
+    consider(inPackage(profiles))
+    for (const entry of await readdir(profiles, { withFileTypes: true })) {
+      if (entry.isDirectory()) consider(inPackage(path.join(profiles, entry.name)))
+    }
+  } catch {
+    /* 没有 profiles 目录 */
+  }
+  webwallglFileCache = candidates.find((file) => existsSync(file)) || null
+  return webwallglFileCache
+}
+
+const WE_FILE_TYPES = {
+  '.json': 'application/json; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.otf': 'font/otf',
+  '.ttf': 'font/ttf',
+}
+
+function weFileType(file) {
+  return WE_FILE_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream'
+}
+
+/* 带 Range 的静态发送。
+ *
+ * Range 是硬需求而不是优化：scene.pkg 最大 130MB，引擎会分段读；只回 200 全量的话
+ * 大包要么超时、要么把内存吃满。三个分支都要显式写清（bytes=A-B / bytes=A- /
+ * bytes=-S 是「末尾 S 字节」，不是「从 0 起前 S 字节」）。
+ *
+ * `etag` 打开条件 GET（304）：scene.pkg / project.json 的内容由 size+mtime 唯一
+ * 确定，切走再切回来不该重传一百多 MB。带 Range 的请求不走这条 —— 部分内容的语义
+ * 是「要这一段」，不是「复用手上的」。
+ *
+ * 返回 { stream, bytes }（HEAD / 304 / 416 时 stream 为 null），调用方据此记账。
+ */
+function sendFileRange(request, response, absolute, options) {
+  const info = statSync(absolute)
+  const opts = options || {}
+  response.setHeader('content-type', opts.type || weFileType(absolute))
+  response.setHeader('accept-ranges', 'bytes')
+  response.setHeader('cache-control', opts.cache || 'no-store')
+  if (opts.etag) {
+    const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`
+    response.setHeader('etag', etag)
+    response.setHeader('last-modified', new Date(info.mtimeMs).toUTCString())
+    const incoming = String(request.headers['if-none-match'] || '')
+    const matched = incoming.split(',').some((value) => value.trim() === etag)
+    if (matched && !request.headers.range) {
+      response.statusCode = 304
+      response.end()
+      return { stream: null, bytes: 0 }
+    }
+  }
+  let start = 0
+  let end = info.size - 1
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(request.headers.range || '').trim())
+  if (match) {
+    const hasFrom = match[1] !== ''
+    const hasTo = match[2] !== ''
+    if (!hasFrom && !hasTo) {
+      response.statusCode = 416
+      response.setHeader('content-range', `bytes */${info.size}`)
+      response.end()
+      return { stream: null, bytes: 0 }
+    }
+    if (hasFrom) {
+      start = Number(match[1])
+      if (hasTo) end = Math.min(Number(match[2]), info.size - 1)
+    } else {
+      // suffix 分支的含义是**末尾 S 字节**（bytes=-64 = 最后 64 字节），
+      // 不是「从 0 起的前 64 字节」。先把 end 赋成 match[2] 会得到 start > end ⇒ 416。
+      const suffix = Number(match[2])
+      if (!Number.isFinite(suffix) || suffix <= 0) {
+        response.statusCode = 416
+        response.setHeader('content-range', `bytes */${info.size}`)
+        response.end()
+        return { stream: null, bytes: 0 }
+      }
+      start = Math.max(0, info.size - suffix)
+      end = info.size - 1
+    }
+    if (!Number.isFinite(start) || start < 0) start = 0
+    if (!Number.isFinite(end) || end >= info.size) end = info.size - 1
+    if (start > end || start >= info.size) {
+      response.statusCode = 416
+      response.setHeader('content-range', `bytes */${info.size}`)
+      response.end()
+      return { stream: null, bytes: 0 }
+    }
+    response.statusCode = 206
+    response.setHeader('content-range', `bytes ${start}-${end}/${info.size}`)
+  }
+  const bytes = end - start + 1
+  response.setHeader('content-length', String(bytes))
+  if (String(request.method || 'GET').toUpperCase() === 'HEAD') {
+    response.end()
+    return { stream: null, bytes }
+  }
+  const stream = createReadStream(absolute, { start, end })
+  stream.on('error', () => {
+    try {
+      response.destroy()
+    } catch {
+      /* 已经断了 */
+    }
+  })
+  stream.pipe(response)
+  // 计数监听必须挂在 pipe() 之后：on('data') 会立刻让流进入 flowing 模式，
+  // 先挂它会让首块在 pipe 装上之前被消费掉（= 响应少一段字节）。
+  if (typeof opts.onChunk === 'function') {
+    stream.on('data', (chunk) => {
+      try {
+        opts.onChunk(chunk && chunk.length ? chunk.length : 0)
+      } catch {
+        /* 记账失败不影响发送 */
+      }
+    })
+  }
+  return { stream, bytes }
+}
+
+/* 载荷传输账本：只记「这张壁纸的字节有没有在动」，供客户端首帧看门狗判活。
+ * 有界（只留最近 32 张），因为长会话里看过的壁纸很多，旧条目没人再问。 */
+const WE_SCENE_LEDGER_MAX = 32
+const weSceneLedger = new Map()
+
+function sceneLedgerEntry(id) {
+  let entry = weSceneLedger.get(id)
+  if (!entry) {
+    entry = { served: 0, at: 0, size: 0, finishedAt: 0 }
+    weSceneLedger.set(id, entry)
+    while (weSceneLedger.size > WE_SCENE_LEDGER_MAX) {
+      const oldest = weSceneLedger.keys().next()
+      if (oldest.done) break
+      weSceneLedger.delete(oldest.value)
+    }
+  } else {
+    // 重新取用即视为「最近用过」：淘汰按插入序，重取要搬到表尾。
+    weSceneLedger.delete(id)
+    weSceneLedger.set(id, entry)
+  }
+  return entry
+}
+
+async function handleWeEngine(request, response) {
+  try {
+    const file = await resolveWebwallglFile()
+    if (!file) {
+      // 客户端据此静默降级到静态图，并在控制台留一行说明
+      response.statusCode = 404
+      response.setHeader('cache-control', 'no-store')
+      response.end('webwallgl-not-installed')
+      return
+    }
+    sendFileRange(request, response, file, {
+      type: 'text/javascript; charset=utf-8',
+      // 文件名不带哈希，靠 ETag 重验证：升级依赖后 mtime 变，浏览器自然重取。
+      cache: 'private, max-age=0, must-revalidate',
+      etag: true,
+    })
+  } catch (error) {
+    response.statusCode = 500
+    response.end(messageOf(error))
+  }
+}
+
+async function handleWeSceneFiles(request, response) {
+  try {
+    const method = String(request.method || 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') {
+      response.statusCode = 405
+      response.setHeader('allow', 'GET, HEAD')
+      response.end()
+      return
+    }
+    const url = new URL(request.url || '/', 'http://localhost')
+    const rest = url.pathname.slice(WE_SCENE_FILES.length + 1)
+    let decoded
+    try {
+      decoded = decodeURIComponent(rest)
+    } catch {
+      response.statusCode = 400
+      response.end('bad request')
+      return
+    }
+    const slash = decoded.indexOf('/')
+    if (slash <= 0) {
+      response.statusCode = 404
+      response.end('missing-subpath')
+      return
+    }
+    const id = decoded.slice(0, slash)
+    const subpath = decoded.slice(slash + 1)
+    if (!/^\d+$/.test(id) || !subpath) {
+      response.statusCode = 400
+      response.end('bad id')
+      return
+    }
+    const library = await findWeLibrary()
+    if (!library) {
+      response.statusCode = 404
+      response.end('no library')
+      return
+    }
+    const dir = path.join(library, id)
+    const target = path.resolve(dir, subpath)
+    // 围栏两层，缺一不可：
+    //   a) 字面路径必须落在壁纸目录里（resolve + startsWith，挡 .. 与绝对路径）；
+    //   b) 解析后的真实路径也必须落在里面 —— resolve() 不认识 junction / 符号链接，
+    //      而发文件时会跟随它们。只有 (a) 挡不住「目录里放一个指向 C:\ 的链接」。
+    if (target !== dir && !target.startsWith(dir + path.sep)) {
+      response.statusCode = 403
+      response.end('forbidden')
+      return
+    }
+    try {
+      const realDir = realpathSync.native(dir)
+      const realTarget = realpathSync.native(target)
+      if (realTarget !== realDir && !realTarget.startsWith(realDir + path.sep)) {
+        response.statusCode = 403
+        response.end('forbidden')
+        return
+      }
+    } catch (error) {
+      const code = error && error.code
+      // 「压根不存在」不在这里判 —— 交给下面的 statSync 出 404，免得把「文件不在」
+      // 报成「越界」，那会把排障的人引向错误方向。其余解析异常一律 fail-closed。
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        response.statusCode = 403
+        response.end('forbidden')
+        return
+      }
+    }
+    const info = await statOf(target).catch(() => null)
+    if (!info || !info.isFile()) {
+      response.statusCode = 404
+      response.end('not found')
+      return
+    }
+    // 大文件才记账（小文件传完就没影了，记账没意义，还会把表冲掉）
+    let entry = null
+    if (info.size >= 262144) {
+      entry = sceneLedgerEntry(id)
+      entry.size = Math.max(entry.size, info.size)
+    }
+    const sent = sendFileRange(request, response, target, {
+      etag: true,
+      cache: 'private, max-age=0, must-revalidate',
+      onChunk: entry
+        ? (bytes) => {
+            entry.served += bytes
+            entry.at = Date.now()
+          }
+        : undefined,
+    })
+    if (entry && sent.stream) {
+      response.once('finish', () => {
+        entry.finishedAt = Date.now()
+      })
+    }
+  } catch (error) {
+    if (!response.headersSent) {
+      response.statusCode = 500
+      response.end(messageOf(error))
+    } else {
+      try {
+        response.destroy()
+      } catch {
+        /* 已经断了 */
+      }
+    }
+  }
+}
+
+function handleWeSceneProgress(request, response) {
+  try {
+    const url = new URL(request.url || '/', 'http://localhost')
+    const id = url.searchParams.get('id') || ''
+    if (!/^\d+$/.test(id)) {
+      sendNodeJson(response, { ok: false, error: 'bad id' }, 400)
+      return
+    }
+    const entry = weSceneLedger.get(id)
+    if (!entry) {
+      // known=false = 宿主一次都没见过这次传输。那是「未知」，不是「没在动」：
+      // 客户端据此按墙钟判超时，绝不把「宿主没记账」当成失败证据。
+      sendNodeJson(response, { ok: true, known: false, served: 0, size: 0, ageMs: -1 }, 200)
+      return
+    }
+    sendNodeJson(response, {
+      ok: true,
+      known: true,
+      served: entry.served,
+      size: entry.size,
+      ageMs: entry.at ? Date.now() - entry.at : -1,
+    }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+  }
 }
 
 async function handleWeList(request, response) {
@@ -2860,6 +3259,9 @@ async function handleWeList(request, response) {
         // 之前没带出去 ⇒ 设置里「隐藏播不了的动态壁纸」那个开关一直是空转
         // （客户端拿 item.capability !== 'animated' 过滤，字段永远 undefined）。
         capability: item.capability,
+        // 能不能交给 WebWallGL 实时渲染（客户端按这个决定 mode 用 scene 还是 image）
+        scene: item.scene,
+        sceneBytes: item.sceneBytes,
         // 缩略图走插件路由；视频文件本身走已有的 /wallpaper?path=
         thumb: item.preview ? `${ROUTE}/wallpaper-engine/thumb?id=${encodeURIComponent(item.id)}` : '',
         // scene 型没有视频，客户端拿预览图的绝对路径当静态背景

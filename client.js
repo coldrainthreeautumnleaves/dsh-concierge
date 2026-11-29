@@ -618,6 +618,19 @@ html[data-dsh-wall="custom"] #dsh-concierge-glass > div:first-child::after {
 
 }
 
+/* 场景壁纸（WebWallGL）的容器：铺满媒体盒子，独占一层合成。
+   contain: layout paint 让它不影响祖先布局、也不让每帧的重绘扩散出去；
+   transform: translateZ(0) 把它钉成独立合成层 —— 与 <video> 那条同一个理由：
+   壁纸每帧都在变，上面每一层半透明都要重新混合一遍。 */
+#dsh-concierge-glass > div:first-child > .dsh-concierge-scene {
+  position: absolute;
+  inset: 0;
+  contain: layout paint;
+  transform: translateZ(0);
+  opacity: 0;
+  transition: opacity 320ms ease-out;
+}
+
 /* 视频壁纸下把顶栏和侧栏改成实底。
 
    它们原来盖在壁纸上做半透明，壁纸是静态渐变时合成器可以缓存；
@@ -2096,9 +2109,395 @@ function stopFpsProbe() {
 
     }
 
+    /* ── 场景壁纸（WebWallGL 实时渲染）──────────────────────────────────
+     *
+     * scene 型壁纸是 3D 场景：scene.pkg 里装着 LZ4 压缩的贴图、shader、粒子配置
+     * 和场景脚本，预览图只是它的一张缩略图。要真的动起来，得把 npm 依赖
+     * `webwallgl`（MIT，WebGL2）挂进媒体盒子。
+     *
+     * 三条硬约束，下面的实现逐条对应：
+     *   ① 引擎 1.1MB —— 只有 scene 模式才用 <script> 引入；用图片/视频壁纸的人
+     *      不该为它付下载和解析成本。
+     *   ② 限 30fps —— 交给引擎自己的 vsync 对齐跳帧（mount 的 fps），不用定时器：
+     *      setTimeout 会抖成 17/33/50ms，肉眼可见。
+     *   ③ 看不见就停 —— 窗口失焦 / 最小化 / 被遮挡时 pause()，回来再 resume()。
+     *      核显机器上这条比降分辨率管用。
+     *
+     * 失败链（照参考实现的口径）：首帧看门狗 8s → 心跳每秒一拍、连续无帧先
+     * resume 自救一次、到两倍仍无帧判 stall → 记进 localStorage 的失败记忆，
+     * 之后这张壁纸直接走静态图，不再重试。任何一步失败都只是没有壁纸，
+     * 绝不影响对话功能。
+     */
+    const SCENE_ENGINE_URL = '/dsh-concierge/wallpaper-engine/engine/webwallgl.global.min.js'
+
+    const SCENE_FILES_URL = '/dsh-concierge/wallpaper-engine/scene-files'
+
+    const SCENE_PROGRESS_URL = '/dsh-concierge/wallpaper-engine/scene-files-progress'
+
+    const SCENE_FAIL_KEY = 'dsh-concierge:scene-failed'
+
+    const SCENE_FAIL_LIMIT = 50
+
+    const SCENE_FPS = 30
+
+    const SCENE_FIRST_FRAME_MS = 8000
+
+    // 首帧预算会被「载荷还在传」延长：130MB 的包冷读要 4s+，慢盘上超 8s 很正常。
+    // 把「在下载」误判成「渲染不出来」会永久拉黑这张壁纸，所以最多再给 6 轮。
+    const SCENE_WATCHDOG_EXTENSIONS = 6
+
+    const SCENE_HEARTBEAT_MS = 1000
+
+    const SCENE_STALL_RESUME_TICKS = 5
+
+    const SCENE_STALL_FAIL_TICKS = 10
+
+    let sceneEnginePromise = null
+
+    let sceneLive = null
+
+    function sceneFailedIds() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(SCENE_FAIL_KEY) || '[]')
+        return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && /^\d+$/.test(id)) : []
+      } catch {
+        return []
+      }
+    }
+
+    function rememberSceneFailure(id) {
+      try {
+        const next = sceneFailedIds().filter((entry) => entry !== id)
+        next.push(id)
+        localStorage.setItem(SCENE_FAIL_KEY, JSON.stringify(next.slice(-SCENE_FAIL_LIMIT)))
+      } catch {
+        /* 存不进去只影响这一次 */
+      }
+    }
+
+    // 手工重试：控制台里 __dshConciergeSceneFailures() 看被拉黑的 id，
+    // __dshConciergeSceneReset() 清空并重挂当前壁纸。
+    if (typeof window !== 'undefined') {
+      window.__dshConciergeSceneFailures = sceneFailedIds
+      window.__dshConciergeSceneReset = () => {
+        try {
+          localStorage.removeItem(SCENE_FAIL_KEY)
+        } catch {
+          /* ignore */
+        }
+        applyWallpaper()
+        return sceneFailedIds()
+      }
+    }
+
+    // 引擎只在 scene 模式按需引入：<script> 经典脚本（UMD 暴露 window.WebWallGL），
+    // 与参考实现同一条路 —— 这个包是 UMD 单文件，不用 ESM 引是为了避开
+    // 「ESM 版对 mediabunny 是裸导入」那个坑（全局版已内联）。
+    function loadSceneEngine() {
+      if (typeof window !== 'undefined' && window.WebWallGL) return Promise.resolve(window.WebWallGL)
+      if (sceneEnginePromise) return sceneEnginePromise
+      sceneEnginePromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = SCENE_ENGINE_URL
+        script.async = true
+        script.onload = () => {
+          if (window.WebWallGL) resolve(window.WebWallGL)
+          else reject(new Error('引擎加载完成但没有 WebWallGL 全局'))
+        }
+        script.onerror = () => {
+          sceneEnginePromise = null
+          reject(new Error('引擎脚本加载失败（' + SCENE_ENGINE_URL + '）'))
+        }
+        document.head.appendChild(script)
+      })
+      return sceneEnginePromise
+    }
+
+    function disposeSceneLive() {
+      const live = sceneLive
+      sceneLive = null
+      if (!live) return
+      try {
+        live.teardown()
+      } catch {
+        /* 已经拆过 */
+      }
+    }
+
+    // 宿主侧的载荷账本：这张壁纸的字节还在往这边流吗？
+    // known=false 表示宿主一次都没见过这次传输 —— 那是「未知」，不是「没在动」。
+    async function scenePayloadFlowing(id) {
+      try {
+        const response = await fetch(`${SCENE_PROGRESS_URL}?id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+        if (!response.ok) return false
+        const payload = await response.json()
+        if (!payload || payload.known !== true) return false
+        const age = Number(payload.ageMs)
+        return Number(payload.served) > 0 && age >= 0 && age < 2500
+      } catch {
+        return false
+      }
+    }
+
+    function mountSceneWallpaper(media, markCustom) {
+      const wall = look.wall || {}
+      const id = String(wall.sceneId || '').replace(/[^\d]/g, '')
+      if (!id) {
+        markCustom(false)
+        return
+      }
+      // 同一张已经在跑：不重挂（applyWallpaper 会被外观改动、尺寸变化反复调用）
+      if (sceneLive && sceneLive.id === id && sceneLive.media === media) return
+      disposeSceneLive()
+      const fallback = wallpaperUrl(wall.src)
+      if (sceneFailedIds().includes(id)) {
+        // 失败记忆命中：不再重试，直接静态图 —— 预览图就是兜底，连引擎都不引。
+        // 这里必须真的把预览图铺上：只 markCustom(false) 会让用户看到「壁纸没了、
+        // 连预览图也没有」，比降级更糟。
+        if (fallback) {
+          media.style.backgroundImage = `url("${fallback.replace(/"/g, '%22')}")`
+          media.style.backgroundSize = 'cover'
+          media.style.backgroundPosition = 'center'
+        }
+        markCustom(Boolean(fallback))
+        return
+      }
+      const container = document.createElement('div')
+      container.className = 'dsh-concierge-scene'
+      media.appendChild(container)
+      // 预览图先铺上：它就是这次渲染的兜底，引擎出画后再撤。
+      if (fallback) {
+        media.style.backgroundImage = `url("${fallback.replace(/"/g, '%22')}")`
+        media.style.backgroundSize = 'cover'
+        media.style.backgroundPosition = 'center'
+      }
+      // 复用视频那条「壁纸在动」的标记：顶栏/侧栏改实底、颗粒层关掉 ——
+      // 半透明面板每帧重新混合是视频/场景壁纸下最贵的一项。
+      document.documentElement.dataset.dshWallVideo = '1'
+      markCustom(true)
+
+      const live = {
+        id,
+        media,
+        container,
+        inst: null,
+        ready: false,
+        failed: false,
+        watchdog: 0,
+        heartbeat: 0,
+        extensions: 0,
+        stallTicks: 0,
+        rescued: false,
+        pausedByUs: false,
+        pauseReasons: new Set(),
+      }
+      sceneLive = live
+
+      const restoreFallback = () => {
+        if (!fallback) return
+        media.style.backgroundImage = `url("${fallback.replace(/"/g, '%22')}")`
+        media.style.backgroundSize = 'cover'
+        media.style.backgroundPosition = 'center'
+      }
+
+      const fail = (reason) => {
+        if (live.failed || sceneLive !== live) return
+        live.failed = true
+        rememberSceneFailure(id)
+        disposeSceneLive()
+        restoreFallback()
+        // 退回静态图之后面板不该继续按「壁纸在动」处理：实底 + 关颗粒是为每帧
+        // 重绘付的代价，静态图不需要。下一次 applyWallpaper 会按真实模式重设。
+        if (typeof document !== 'undefined') delete document.documentElement.dataset.dshWallVideo
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[dsh-concierge] 场景壁纸渲染失败，已退回静态图：' + reason)
+        }
+      }
+
+      const armWatchdog = () => {
+        if (live.watchdog) clearTimeout(live.watchdog)
+        live.watchdog = setTimeout(async () => {
+          live.watchdog = 0
+          if (sceneLive !== live || live.ready) return
+          const flowing = live.extensions < SCENE_WATCHDOG_EXTENSIONS && await scenePayloadFlowing(id)
+          if (sceneLive !== live || live.ready) return
+          if (flowing) {
+            live.extensions += 1
+            armWatchdog()
+            return
+          }
+          fail('首帧看门狗 ' + SCENE_FIRST_FRAME_MS + 'ms 内没出画')
+        }, SCENE_FIRST_FRAME_MS)
+      }
+
+      const beat = () => {
+        if (sceneLive !== live || !live.ready) return
+        // 我们自己停的（失焦/遮挡）不算「没帧」
+        if (live.pausedByUs) return
+        // 头两拍跳过：引擎的 fps 是一秒滑动平均，刚出首帧时还是 0
+        live.ticks = (live.ticks || 0) + 1
+        if (live.ticks <= 2) return
+        const stats = live.inst && live.inst.stats ? live.inst.stats : null
+        const drawing = Boolean(stats && stats.running === true && Number(stats.fps) > 0)
+        if (drawing) {
+          live.stallTicks = 0
+          live.rescued = false
+          return
+        }
+        live.stallTicks += 1
+        if (live.stallTicks >= SCENE_STALL_RESUME_TICKS && !live.rescued) {
+          // 第一层自救：可能只是被别的东西暂停了，resume 一次看看
+          live.rescued = true
+          try {
+            live.inst.resume()
+          } catch {
+            /* 已经死了 */
+          }
+          return
+        }
+        if (live.stallTicks >= SCENE_STALL_FAIL_TICKS) fail('心跳连续 ' + live.stallTicks + ' 拍没有帧')
+      }
+
+      const syncPause = () => {
+        if (!live.inst || sceneLive !== live) return
+        const paused = live.pauseReasons.size > 0
+        if (paused === live.pausedByUs) return
+        live.pausedByUs = paused
+        try {
+          if (paused) live.inst.pause()
+          else live.inst.resume()
+        } catch {
+          /* 引擎已释放 */
+        }
+      }
+
+      const setReason = (reason, on) => {
+        if (on) live.pauseReasons.add(reason)
+        else live.pauseReasons.delete(reason)
+        syncPause()
+      }
+
+      const onVisibility = () => setReason('hidden', document.visibilityState === 'hidden')
+      const onBlur = () => setReason('blur', true)
+      const onFocus = () => setReason('blur', false)
+      let observer = null
+
+      document.addEventListener('visibilitychange', onVisibility)
+      window.addEventListener('blur', onBlur)
+      window.addEventListener('focus', onFocus)
+      if (typeof IntersectionObserver === 'function') {
+        observer = new IntersectionObserver((entries) => {
+          const entry = entries[entries.length - 1]
+          setReason('offscreen', Boolean(entry) && !entry.isIntersecting)
+        }, { threshold: 0 })
+        try {
+          observer.observe(container)
+        } catch {
+          /* ignore */
+        }
+      }
+      onVisibility()
+
+      live.teardown = () => {
+        if (live.watchdog) clearTimeout(live.watchdog)
+        live.watchdog = 0
+        if (live.heartbeat) clearInterval(live.heartbeat)
+        live.heartbeat = 0
+        document.removeEventListener('visibilitychange', onVisibility)
+        window.removeEventListener('blur', onBlur)
+        window.removeEventListener('focus', onFocus)
+        if (observer) {
+          try {
+            observer.disconnect()
+          } catch {
+            /* ignore */
+          }
+        }
+        try {
+          if (live.inst) live.inst.destroy()
+        } catch {
+          /* 已经释放 */
+        }
+        live.inst = null
+        try {
+          container.remove()
+        } catch {
+          /* ignore */
+        }
+      }
+
+      armWatchdog()
+      loadSceneEngine()
+        .then((api) => {
+          if (sceneLive !== live) return null
+          if (!api || typeof api.mount !== 'function' || typeof api.httpSource !== 'function') {
+            throw new Error('引擎导出不完整（缺 mount / httpSource）')
+          }
+          return api.mount(container, {
+            source: api.httpSource(`${SCENE_FILES_URL}/${id}`),
+            fps: SCENE_FPS,
+            fit: 'cover',
+            volume: 0,
+            // 引擎自己的首帧超时留宽（60s）：真正的判据是上面那条看门狗，
+            // 它认得「载荷还在传」，不会被大包误伤。
+            mountTimeoutMs: 60000,
+            onDiagnostic: (message, level) => {
+              if (level === 'error' && typeof console !== 'undefined' && console.warn) {
+                console.warn('[dsh-concierge] webwallgl: ' + message)
+              }
+            },
+          })
+        })
+        .then((inst) => {
+          if (!inst) return
+          if (sceneLive !== live) {
+            try {
+              inst.destroy()
+            } catch {
+              /* ignore */
+            }
+            return
+          }
+          live.inst = inst
+          live.ready = true
+          if (live.watchdog) clearTimeout(live.watchdog)
+          live.watchdog = 0
+          try {
+            inst.setFps(SCENE_FPS)
+          } catch {
+            /* ignore */
+          }
+          try {
+            inst.on('error', (error) => {
+              fail('引擎报错：' + (error && error.message ? error.message : String(error)))
+            })
+          } catch {
+            /* ignore */
+          }
+          container.style.opacity = '1'
+          // 引擎接管画面之后再撤掉预览图，避免两层同时画
+          media.style.removeProperty('background-image')
+          media.style.removeProperty('background-size')
+          media.style.removeProperty('background-position')
+          syncPause()
+          live.heartbeat = setInterval(beat, SCENE_HEARTBEAT_MS)
+        })
+        .catch((error) => {
+          if (sceneLive !== live) return
+          fail('挂载失败：' + (error && error.message ? error.message : String(error)))
+        })
+    }
+
     function applyWallpaper() {
 
       if (typeof document === 'undefined') return
+
+      // 场景壁纸不是 <video>，也不吃 background-image：它的存活条件是「选中的还是
+      // 这张、而且还在 scene 模式」。不满足就先拆掉引擎（WebGL 上下文 + 音频节点 + 心跳）。
+      if (sceneLive) {
+        const keepScene = look.enabled && look.skin === 'glass' && look.wall && look.wall.mode === 'scene'
+        if (!keepScene || String(look.wall.sceneId || '') !== sceneLive.id) disposeSceneLive()
+      }
 
       const root = document.getElementById('dsh-concierge-glass')
 
@@ -2177,7 +2576,7 @@ function stopFpsProbe() {
 
       if (typeof document !== 'undefined') {
 
-        if (look.wall && look.wall.mode === 'video') document.documentElement.dataset.dshWallVideo = '1'
+        if (look.wall && (look.wall.mode === 'video' || look.wall.mode === 'scene')) document.documentElement.dataset.dshWallVideo = '1'
 
         else delete document.documentElement.dataset.dshWallVideo
 
@@ -2186,6 +2585,14 @@ function stopFpsProbe() {
       if (!look.enabled || look.skin !== 'glass') { markCustom(false); return }
 
       const mode = look.wall && look.wall.mode
+
+      // 场景壁纸走 WebWallGL 实时渲染：预览图先铺上（它就是失败时的兜底），
+      // 引擎出画后再把预览图撤掉。失败记忆命中时 mountSceneWallpaper 直接返回，
+      // 只留静态图 —— 不再重试。
+      if (mode === 'scene') {
+        mountSceneWallpaper(media, markCustom)
+        return
+      }
 
       const url = wallpaperUrl(look.wall && look.wall.src)
 
@@ -4167,7 +4574,7 @@ window.addEventListener('resize', () => {
 
     const LOOK_REV = 2
 
-    const LOOK_WALL_MODES = ['preset', 'image', 'video']
+    const LOOK_WALL_MODES = ['preset', 'image', 'video', 'scene']
 
     const LOOK_PREFERENCES = ['system', 'light', 'dark']
 
@@ -4671,7 +5078,14 @@ window.addEventListener('resize', () => {
 
           const src = typeof parsed.wall.src === 'string' ? parsed.wall.src : ''
 
-          look.wall = { mode, src }
+          // 场景壁纸的 src 只是它的预览图（静态兜底），真正要渲染的是 sceneId。
+          // 存档里 scene 模式却没有 id（手工改过 / 旧版本）就退回图片模式 ——
+          // 留着 scene 只会得到一张空壁纸。
+          const sceneId = typeof parsed.wall.sceneId === 'string' && /^\d+$/.test(parsed.wall.sceneId) ? parsed.wall.sceneId : ''
+
+          const safeMode = mode === 'scene' && !sceneId ? 'image' : mode
+
+          look.wall = sceneId ? { mode: safeMode, src, sceneId } : { mode: safeMode, src }
 
         }
 
@@ -6093,6 +6507,10 @@ window.addEventListener('resize', () => {
 
       lookWallVideoHint: '视频模式下自动关掉会话区模糊',
 
+      lookWallScene: '场景（实时渲染）',
+
+      lookWallSceneHint: '场景壁纸由 WebWallGL 实时渲染；渲染失败会自动退回静态预览图，不影响对话',
+
       wePick: '从 Wallpaper Engine 选择',
 
       weHide: '收起 Wallpaper Engine',
@@ -6112,6 +6530,8 @@ window.addEventListener('resize', () => {
       weDetect: '自动识别动态与静态',
       weDetectHint: '开启后隐藏这里播不了的动态壁纸。判定依据是预览图有没有多帧，可能误判。',
       weStaticImage: '静态图',
+
+      weSceneLive: '场景 · 实时渲染',
 
       weActive: '使用中',
 
@@ -6775,6 +7195,10 @@ window.addEventListener('resize', () => {
 
       lookWallVideoHint: 'Chat blur stays off in video mode',
 
+      lookWallScene: 'Scene (live render)',
+
+      lookWallSceneHint: 'Scene wallpapers are rendered live by WebWallGL. If rendering fails it falls back to the static preview and chat is unaffected.',
+
       wePick: 'Pick from Wallpaper Engine',
 
       weHide: 'Hide Wallpaper Engine',
@@ -6794,6 +7218,8 @@ window.addEventListener('resize', () => {
       weDetect: 'Detect animated wallpapers',
       weDetectHint: 'Hide wallpapers that animate and cannot play here. Judged from whether the preview has multiple frames, which can be wrong.',
       weStaticImage: 'Static image',
+
+      weSceneLive: 'Scene · live render',
 
       weActive: 'In use',
 
@@ -9502,6 +9928,18 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       const applyWe = (item) => {
 
+        // 场景壁纸：能实时渲染就交给 WebWallGL（预览图留作静态兜底）；
+        // 盘上没有 scene.pkg 的，还是老行为 —— 只当静态图用。
+        if (item && item.scene) {
+          look.wall = { mode: 'scene', src: item.preview || '', sceneId: item.id }
+          setWallDraft(item.preview || '')
+          saveLookPrefs()
+          applyLook()
+          applyWallpaper()
+          lookUpdate()
+          return
+        }
+
         const target = item.playable ? item.media : item.preview
 
         if (!target) return
@@ -11726,7 +12164,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                 lookSnapshot.skin === 'glass'
 
-                  ? settingRow(t('lookWall'), lookSnapshot.wall.mode === 'video' ? t('lookWallVideoHint') : null,
+                  ? settingRow(t('lookWall'), lookSnapshot.wall.mode === 'video' ? t('lookWallVideoHint') : lookSnapshot.wall.mode === 'scene' ? t('lookWallSceneHint') : null,
 
                       h('select', {
 
@@ -11755,6 +12193,8 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
                         h('option', { value: 'image' }, t('lookWallImage')),
 
                         h('option', { value: 'video' }, t('lookWallVideo')),
+
+                        lookSnapshot.wall.mode === 'scene' ? h('option', { value: 'scene' }, t('lookWallScene')) : null,
 
                       ))
 
@@ -11858,7 +12298,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                                           ? item.title
 
-                                          : `${item.title}——Scene 型壁纸是 3D 场景，这里只能显示它的预览图`,
+                                          : item.scene ? `${item.title}——场景壁纸，由 WebWallGL 实时渲染` : `${item.title}——Scene 型壁纸是 3D 场景，这里只能显示它的预览图`,
 
                                         onClick: () => applyWe(item),
 
@@ -11880,9 +12320,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                                             : item.capability === 'video'
                                               ? t('wePlayable') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
-                                              : item.capability === 'static'
-                                                ? t('weStaticImage')
-                                                : t('weAnimatedOnly')),
+                                              : item.capability === 'scene'
+                                                ? t('weSceneLive') + (item.sceneBytes ? ' · ' + fmtBytes(item.sceneBytes) : '')
+                                                : item.capability === 'static'
+                                                  ? t('weStaticImage')
+                                                  : t('weAnimatedOnly')),
 
                                       )
 

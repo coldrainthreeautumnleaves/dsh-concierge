@@ -1,0 +1,15 @@
+# 固定换行符，避免脚本写入时产生整文件 diff。
+#
+# 之前用 Node 脚本改文件时统一写成了 LF，而仓库里是 CRLF，
+# 结果一次提交出现「14231 增 / 14901 删」，实际只改了几行。
+# 这里把规则定死，git 在提交时会自动归一化，diff 只显示真正改动的行。
+
+* text=auto
+
+*.js text eol=crlf
+*.cjs text eol=crlf
+*.mjs text eol=crlf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

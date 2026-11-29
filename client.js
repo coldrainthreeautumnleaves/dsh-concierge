@@ -2246,21 +2246,26 @@ function stopFpsProbe() {
 
     let sceneEnginePromise = null
 
-    // 软件渲染检测：只探一次，结果缓存。命中说明 WebGL 其实跑在 CPU 上
-    // （SwiftShader / llvmpipe / 微软基础渲染器），场景实时渲染会把渲染主线程
-    // 烧满又出不了好画质 —— 直接退回静态图比硬扛划算。
-    let softRendererProbe
+    // 显卡能力探测：只探一次，结果缓存。
+    //
+    // 判的是「能不能跑动态壁纸」，不是跑分。核显（Intel UHD/Iris、AMD APU）
+    // 跑 2K 场景会把整页压到二十几帧，独显基本不会 —— 所以默认按这条分档：
+    // 核显只给静态图，独显才放开动态。用户可以在设置里覆盖。
+    //
+    // 名字匹配必然有误判（Intel Arc 是独显、某些老独显很弱），所以它只是
+    // 「默认值」，不是硬门槛：设置里那个开关永远优先。
+    let gpuProbe
 
-    function softwareRendererName() {
-      if (softRendererProbe !== undefined) return softRendererProbe
-      softRendererProbe = ''
+    function gpuInfo() {
+      if (gpuProbe !== undefined) return gpuProbe
+      gpuProbe = { tier: 'integrated', name: '', software: false }
       try {
-        if (typeof document === 'undefined') return softRendererProbe
+        if (typeof document === 'undefined') return gpuProbe
         const canvas = document.createElement('canvas')
         const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
         if (!gl) {
-          softRendererProbe = 'no-webgl'
-          return softRendererProbe
+          gpuProbe = { tier: 'software', name: 'no-webgl', software: true }
+          return gpuProbe
         }
         const ext = gl.getExtension('WEBGL_debug_renderer_info')
         const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
@@ -2269,11 +2274,33 @@ function stopFpsProbe() {
           const lose = gl.getExtension('WEBGL_lose_context')
           if (lose) lose.loseContext()
         } catch { /* ignore */ }
-        if (/swiftshader|llvmpipe|softpipe|microsoft basic render|angle \(software/i.test(name)) softRendererProbe = name
+        if (/swiftshader|llvmpipe|softpipe|microsoft basic render|angle \(software/i.test(name)) {
+          gpuProbe = { tier: 'software', name, software: true }
+        } else if (/nvidia|geforce|quadro|radeon rx|radeon pro|\barc\b|arc\(tm\)/i.test(name)) {
+          gpuProbe = { tier: 'discrete', name, software: false }
+        } else {
+          gpuProbe = { tier: 'integrated', name, software: false }
+        }
       } catch {
-        softRendererProbe = ''
+        /* 探不出来就按核显算，保守 */
       }
-      return softRendererProbe
+      return gpuProbe
+    }
+
+    function softwareRendererName() {
+      const info = gpuInfo()
+      return info.software ? info.name || 'software' : ''
+    }
+
+    // 动态壁纸（视频 / 场景）现在允不允许。
+    //   'auto' = 按显卡：核显和软渲染只给静态图，独显放开
+    //   'on'   = 强制允许（用户自己承担帧率）
+    //   'off'  = 强制只给静态图
+    function dynamicWallpapersAllowed() {
+      const pref = look && look.wallDynamic
+      if (pref === 'on') return true
+      if (pref === 'off') return false
+      return gpuInfo().tier === 'discrete'
     }
 
     let sceneLive = null
@@ -4894,8 +4921,11 @@ window.addEventListener('resize', () => {
       edgeGlass: false,
 
       // 背景：预设渐变 / 图片 / 视频（Wallpaper Engine 导出的 mp4/webm 走视频）
-
       wall: { mode: 'preset', src: '' },
+
+      // 动态壁纸（视频 / 场景）允不允许。'auto' 按显卡能力判定 —— 核显只给
+      // 静态图，独显才放开。这个是默认值，用户可以在设置里覆盖。
+      wallDynamic: 'auto',
 
       palette: 'default',
 

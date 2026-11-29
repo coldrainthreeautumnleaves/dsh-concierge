@@ -2649,6 +2649,8 @@ function stopFpsProbe() {
         live.stopped = true
         if (live.watchdog) clearTimeout(live.watchdog)
         live.watchdog = 0
+        if (live.frameReadyTimer) clearTimeout(live.frameReadyTimer)
+        live.frameReadyTimer = 0
         document.removeEventListener('visibilitychange', onVisibility)
         window.removeEventListener('blur', onBlur)
         window.removeEventListener('focus', onFocus)
@@ -2667,6 +2669,15 @@ function stopFpsProbe() {
           /* ignore */
         }
       }
+
+      // 沙箱 iframe 就绪检测。iframe 加载失败时不会有任何消息回来（跨源听不到
+      // 它的 error），表现就是干等 12 秒看门狗。dsh-app:// 是自定义协议，沙箱
+      // 组合在这里没验证过，所以单独给一条 5 秒的判据，失败原因写清楚 ——
+      // 这一层挂掉的话，下面所有渲染逻辑都不会被执行到。
+      live.frameReadyTimer = setTimeout(() => {
+        if (sceneLive !== live || live.frameReady) return
+        fail('沙箱 iframe 5 秒内没有就绪（dsh-app:// 下可能不支持 sandbox iframe）', { noRetry: true })
+      }, 5000)
 
       armWatchdog()
     }

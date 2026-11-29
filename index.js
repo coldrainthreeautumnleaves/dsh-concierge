@@ -3072,9 +3072,10 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
             // 源、浏览器把 CacheStorage 整个禁掉了（读一下都抛）。关掉只是少一次
             // PNG 内嵌图的磁盘缓存，画面不变。
             bake: false,
-            // 自适应降质默认是开的，会自动把后处理往下压；在核显上它先降的是
-            // 观感。这里固定住：要降就在 fps 上降，不动画质。
-            autoQuality: false,
+            // autoQuality 必须保持默认（开）。关掉它引擎就用出厂档
+            // postProcessing: "high"，每帧全量后处理，核显直接跑不动、首帧超时
+            // 退回静态图 —— 这比「画质被自动降了」严重得多。清晰度交给下面的
+            // renderDpr 解决，不要用关自适应来换。
             // 显式给 DPR：**必须由宿主传**。沙箱 iframe 是不透明源，里面
             // window.devicePixelRatio 恒为 1 —— 引擎按它算画布尺寸，DPR 2 的
             // 屏幕上就只画了一半分辨率，表现就是「能动，但糊」。同一个值还决定

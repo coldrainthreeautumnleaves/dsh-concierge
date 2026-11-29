@@ -2266,14 +2266,17 @@ function stopFpsProbe() {
     // 手工清 localStorage。现在超时只是「这次不行」，明天还会再试。
     const SCENE_FAIL_TTL_MS = 24 * 60 * 60 * 1000
 
+    // 渲染逻辑每次改，旧的黑名单就该作废：那批记录是旧代码判的，新代码可能
+    // 根本不会失败。版本对不上就整份丢掉，让所有壁纸重新试一次。
+    const SCENE_FAIL_VERSION = 4
+
     function sceneFailEntries() {
       try {
-        const raw = JSON.parse(localStorage.getItem(SCENE_FAIL_KEY) || '[]')
-        if (!Array.isArray(raw)) return []
+        const raw = JSON.parse(localStorage.getItem(SCENE_FAIL_KEY) || 'null')
+        if (!raw || raw.v !== SCENE_FAIL_VERSION || !Array.isArray(raw.items)) return []
         const now = Date.now()
         const out = []
-        for (const entry of raw) {
-          // 旧格式是纯字符串、没有时间戳 —— 一律当作过期，给它重新试一次的机会。
+        for (const entry of raw.items) {
           if (!entry || typeof entry !== 'object') continue
           if (typeof entry.id !== 'string' || !/^\d+$/.test(entry.id)) continue
           if (typeof entry.at !== 'number' || now - entry.at >= SCENE_FAIL_TTL_MS) continue
@@ -2294,7 +2297,7 @@ function stopFpsProbe() {
         const now = Date.now()
         const kept = sceneFailEntries().filter((entry) => entry.id !== id)
         kept.push({ id, at: now })
-        localStorage.setItem(SCENE_FAIL_KEY, JSON.stringify(kept.slice(-SCENE_FAIL_LIMIT)))
+        localStorage.setItem(SCENE_FAIL_KEY, JSON.stringify({ v: SCENE_FAIL_VERSION, items: kept.slice(-SCENE_FAIL_LIMIT) }))
       } catch {
         /* 存不进去只影响这一次 */
       }

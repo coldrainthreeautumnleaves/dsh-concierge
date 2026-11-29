@@ -44,9 +44,9 @@ const ROUTE = '/dsh-concierge'
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
 const CACHE_TTL_MS = 5 * 60 * 1000
-const FETCH_TIMEOUT_MS = 12_000
+const FETCH_TIMEOUT_MS = 8_000
 const CONCURRENCY = 32
-const REGISTRY_TIMEOUT_MS = 12_000
+const REGISTRY_TIMEOUT_MS = 6_000
 const MIRROR_BASE = 'https://registry.npmmirror.com'
 const GITHUB_API = 'https://api.github.com'
 const GITHUB_RELEASES = 'https://github.com/deepseek-ai/deepseek-harness/releases'
@@ -2828,6 +2828,7 @@ async function checkPlugins(pm, bundles) {
     try {
       // A GitHub spec without a pinned commit is classified as "local" by the
       // manager, but it is still a Git install: check its releases like one.
+      const __checkStartedAt = Date.now()
       const looksGit = bundle.update === 'git'
         || /^github:/.test(String(row.source || ''))
         || /github\.com[:/]/.test(String(row.source || ''))
@@ -2841,6 +2842,13 @@ async function checkPlugins(pm, bundles) {
       }
     } catch (error) {
       row.error = messageOf(error)
+    }
+    try {
+      const __ms = Date.now() - __checkStartedAt
+      const __outcome = row.error ? 'error=' + row.error : (row.latest ? 'latest=' + row.latest : 'no-latest')
+      console.log('[concierge:check] ' + row.name + ' ' + __ms + 'ms ' + __outcome)
+    } catch {
+      /* 日志失败不影响结果 */
     }
     return row
   })

@@ -813,7 +813,7 @@ html[data-dsh-glass="1"] [class*="_sidebarCol"] :is(span, p, a, small, time):not
 }
 html[data-dsh-glass="1"] [role="tooltip"],
 html[data-dsh-glass="1"] [role="tooltip"] * {
-  color: var(--dsw-alias-tooltip-label, #ffffff) !important;
+  color: var(--dsw-alias-label-primary) !important;
 }
 
 /* 视频模式下颗粒层照旧关掉（颗粒每帧和变化的画面重新混合，太贵） */
@@ -1685,7 +1685,7 @@ html[data-dsh-glass="1"] [role="tooltip"] {
   /* tooltip 就是深底白字，token 设计定死的：
      --dsw-alias-tooltip-label 是白色，--dsw-alias-tooltip-bg 是深色半透明（本文件已定义）。
      所以底必须走 tooltip-bg，换成 bg-elevated（浅色）就是白字压白底。 */
-  background-color: var(--dsw-alias-tooltip-bg, rgba(22, 26, 34, 0.86)) !important;
+  background-color: var(--dsw-alias-bg-elevated, #ffffff) !important;
   border: 1px solid var(--dsw-alias-border-l2) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;

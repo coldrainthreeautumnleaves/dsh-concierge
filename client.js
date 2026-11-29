@@ -2202,6 +2202,36 @@ function stopFpsProbe() {
 
     let sceneEnginePromise = null
 
+    // 软件渲染检测：只探一次，结果缓存。命中说明 WebGL 其实跑在 CPU 上
+    // （SwiftShader / llvmpipe / 微软基础渲染器），场景实时渲染会把渲染主线程
+    // 烧满又出不了好画质 —— 直接退回静态图比硬扛划算。
+    let softRendererProbe
+
+    function softwareRendererName() {
+      if (softRendererProbe !== undefined) return softRendererProbe
+      softRendererProbe = ''
+      try {
+        if (typeof document === 'undefined') return softRendererProbe
+        const canvas = document.createElement('canvas')
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
+        if (!gl) {
+          softRendererProbe = 'no-webgl'
+          return softRendererProbe
+        }
+        const ext = gl.getExtension('WEBGL_debug_renderer_info')
+        const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
+        // 探完就释放上下文，别白占一个
+        try {
+          const lose = gl.getExtension('WEBGL_lose_context')
+          if (lose) lose.loseContext()
+        } catch { /* ignore */ }
+        if (/swiftshader|llvmpipe|softpipe|microsoft basic render|angle \(software/i.test(name)) softRendererProbe = name
+      } catch {
+        softRendererProbe = ''
+      }
+      return softRendererProbe
+    }
+
     let sceneLive = null
 
     function sceneFailedIds() {
@@ -2308,6 +2338,22 @@ function stopFpsProbe() {
           media.style.backgroundPosition = 'center'
         }
         markCustom(Boolean(fallback))
+        return
+      }
+      // 软件渲染（SwiftShader / llvmpipe / 没有 WebGL）：实时渲染会把渲染主线程
+      // 占满、又出不了好画质，宁可这张壁纸直接走静态图。这里不写失败记忆 ——
+      // 那是「这台机器/这次会话」的问题，换台有 GPU 的机器就该能播。
+      const soft = softwareRendererName()
+      if (soft) {
+        if (fallback) {
+          media.style.backgroundImage = `url("${fallback.replace(/"/g, '%22')}")`
+          media.style.backgroundSize = 'cover'
+          media.style.backgroundPosition = 'center'
+        }
+        markCustom(Boolean(fallback))
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[dsh-concierge] 这台机器在用软件渲染（' + soft + '），场景壁纸实时渲染会拖慢整页，已退回静态图。')
+        }
         return
       }
       const container = document.createElement('div')

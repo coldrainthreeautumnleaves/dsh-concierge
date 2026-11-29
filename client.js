@@ -2351,7 +2351,9 @@ function stopFpsProbe() {
       const fail = (reason) => {
         if (live.failed || sceneLive !== live) return
         live.failed = true
-        rememberSceneFailure(id)
+        // 引擎自己没加载起来（依赖没装 / 脚本 404）是环境问题，不是这张壁纸的问题。
+        // 写进失败记忆的话，用户补装依赖之后它还躺在黑名单里，只能手工清。
+        if (!live.engineMissing) rememberSceneFailure(id)
         disposeSceneLive()
         restoreFallback()
         // 退回静态图之后面板不该继续按「壁纸在动」处理：实底 + 关颗粒是为每帧
@@ -2532,6 +2534,8 @@ function stopFpsProbe() {
         })
         .catch((error) => {
           if (sceneLive !== live) return
+          // 引擎全局不存在 = 脚本没加载起来，这是环境问题，不该拉黑这张壁纸。
+          if (typeof window !== 'undefined' && !window.WebWallGL) live.engineMissing = true
           fail('挂载失败：' + (error && error.message ? error.message : String(error)))
         })
     }

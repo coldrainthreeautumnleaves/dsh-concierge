@@ -158,6 +158,35 @@ node scripts/patch-window-fallback.mjs --revert  # 用备份还原
 
 工具页可以填一个 GitHub token：不带时 GitHub API 每小时 60 次（按 IP），带了是 5000 次（按账号）。存在 `~/.dsh/update-center/settings.json`，只读公开仓库的 token 就够；环境变量 `GITHUB_TOKEN` / `GH_TOKEN` 优先。
 
+## 给其他插件用的接口
+
+维护中心那六个标签是固定的。但如果某个功能不属于这里、又想在维护中心里有个位置，可以在**另一个插件**里注册一个标签页进来。
+
+默认什么都不显示——没有注册就没有标签，不留空位。
+
+```js
+// 在另一个插件的客户端代码里
+const off = window.__dshConcierge.registerTab({
+  key: 'my-feature',        // 必填，全局唯一
+  title: '我的功能',         // 标签上显示的字
+  order: 100,               // 可选，越小越靠前（内置标签是 10–60）
+  render(host) {            // 必填，往 host 里塞 DOM
+    const box = document.createElement('div')
+    box.textContent = '这里是我画的内容'
+    host.appendChild(box)
+    return () => { /* 可选：切走标签时的清理 */ }
+  },
+  dispose() { /* 可选：卸载时的清理 */ },
+})
+
+// 不想要了就撤销
+off()
+```
+
+`render` 拿到的是一个空 `<div>`，里面想放什么由你决定——不需要用维护中心的 React，也不需要知道它的内部结构。返回值如果是函数，会当作清理函数在切走标签时调用。
+
+`window.__dshConcierge.apiVersion` 目前是 `1`。它变了说明接口不兼容，调用方自己判断要不要降级。
+
 ## 开发约定
 
 **每次做功能前先上网深度搜索**：看官方/社区已经怎么做、有没有现成接口或已知坑，再动手。

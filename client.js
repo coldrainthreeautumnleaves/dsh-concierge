@@ -20,8 +20,6 @@ window.__ModuleLoader__.load({
 
     const API = '/dsh-concierge'
 
-
-
     // Present only inside the Desktop shell (dsh-app://app); Web has no native updater.
 
     const DESKTOP_UPDATES = (() => {
@@ -37,8 +35,6 @@ window.__ModuleLoader__.load({
       }
 
     })()
-
-
 
     function createStore() {
 
@@ -70,11 +66,7 @@ window.__ModuleLoader__.load({
 
     }
 
-
-
     const bannerStore = createStore()
-
-
 
     // The Host owns the restart helper now that dsh-desktop-restart is gone.
 
@@ -102,11 +94,7 @@ window.__ModuleLoader__.load({
 
     }
 
-
-
     /* ---------------------------------------------------------- performance -- */
-
-
 
     const perf = {
 
@@ -193,8 +181,6 @@ window.__ModuleLoader__.load({
     // v2: the older key remembered long/offscreen modes that are now opt-in.
 
     const PERF_STORAGE_KEY = 'dsh-concierge:perf:v2'
-
-
 
     // Only animation timing is touched: changing backdrop-filter or box-shadow
 
@@ -302,8 +288,6 @@ html[data-dsh-noanim="1"] [data-animating] {
 
 `
 
-
-
     // Glass skin: a wallpaper layer behind everything plus backdrop-filter on the
 
     // surfaces that paint a background. The tokens stay translucent (set through
@@ -327,8 +311,6 @@ html[data-dsh-noanim="1"] [data-animating] {
 /* 画布色在这里定义：玻璃一套、原生一套。玻璃的根层、壁纸基色、过渡兜底全部从
 
    --dsh-canvas 派生；原生用官方的 #fff / #151517，不覆盖任何 token。
-
-
 
    根层必须不透明：Chromium 只在「整帧判定为不透明」时才允许在窗口尺寸跳变时
 
@@ -444,15 +426,11 @@ html[data-dsh-glass="1"] #root {
 
    DWM 一直在窗口后面画桌面壁纸的模糊——只是被页面铺满的不透明底盖住了。
 
-
-
    做法按 Electron 官方「自定义窗口样式」的配方：**内容自己内缩，外圈留空**。
 
    不用 clip-path——它的 inset 是相对元素自己的参考盒算的，元素盒子不在窗口原点
 
    时整个切口会跟着偏移。
-
-
 
    内缩用 body 的透明 border：border 参与布局，所以菜单栏、#root 这些 body 的
 
@@ -612,8 +590,6 @@ html[data-dsh-palette="custom"] #dsh-concierge-glass > div:first-child {
 
 }
 
-
-
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] #dsh-concierge-glass > div:first-child {
 
   background: var(--dsh-wall-dark, linear-gradient(160deg, #12161f 0%, #0f141c 46%, #141220 100%));
@@ -663,8 +639,6 @@ html[data-dsh-wall-video="1"] [class*="_bottomRow"] {
   -webkit-backdrop-filter: none !important;
 
 }
-
-
 
 /* 视频模式下关掉颗粒层。
 
@@ -821,10 +795,6 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
   display: none !important;
 }
 
-
-
-
-
 /* 视频壁纸下的蒙层 —— 强度走 CSS 变量，不写死在规则里。
    同类插件的通行做法（dsh-background / dsh-wallpaper-bg / wallpaper-engine 系列）：
    都是「壁纸上面盖一层蒙层，文字交回宿主」，没有一个改字色。
@@ -878,8 +848,6 @@ html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] 
 
 }
 
-
-
 /* 品牌区只退出差值混合，不动颜色。
 
    之前这里连 color 一起强制成正文色，结果把 HARNESS 徽标自己的配色盖掉了
@@ -902,8 +870,6 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
 
 }
 
-
-
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
 
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
@@ -911,8 +877,6 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] 
   text-shadow: 0 1px 3px rgba(0, 0, 0, .70), 0 0 10px rgba(0, 0, 0, .45);
 
 }
-
-
 
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] #dsh-concierge-glass > div:first-child::after {
 
@@ -925,8 +889,6 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] #dsh-concierge-glass > di
    变量 --dsh-grain 由 applyGrainImage() 写在 #dsh-concierge-glass 上；
 
    颗粒为 0、非玻璃皮肤或外观关掉时它是 none，这条规则就什么都不画。
-
-
 
    用独立的伪元素而不是并进壁纸层的 background：壁纸层那条 background 是
 
@@ -1002,8 +964,6 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] #dsh-concierge-top {
 
 html[data-dsh-glass="1"][data-fullscreen] #dsh-concierge-top { display: none; }
 
-
-
 /* 别的插件的「DSH 控制台」浮层：面板是 aside.dsh-console-modal，遮罩是它没有类名的父 div。
 
    面板改成半透明，只让里面的卡片自己带底；遮罩也调淡，才能看见后面的主界面。 */
@@ -1027,8 +987,6 @@ html[data-dsh-glass="1"] div:has(> aside.dsh-console-modal) {
   background: rgba(0, 0, 0, 0.12) !important;
 
 }
-
-
 
 /* 侧边栏：从「压回实色」改成半透明，和聊天区一样透出壁纸。这里**不加**
 
@@ -1108,8 +1066,6 @@ html[data-dsh-glass="1"] [class*="_root"][data-content-phase] {
 
 }
 
-
-
 /* 底座打孔（社区壁纸主题的通行做法，见 dsh-theme-theresa / dsh-ui-appearance）：
 
    --dsw-alias-bg-base 是「应用底色」，几乎所有页面的根容器都铺它。
@@ -1161,8 +1117,6 @@ html[data-dsh-glass="1"] [class*="_frame"] {
   --dsh-windows-content-radius: 0px !important;
 
 }
-
-
 
 /* 标题栏那一条是 frame 的 padding-top（应用规则：[data-windows-titlebar] .frame
 
@@ -1284,8 +1238,6 @@ html[data-dsh-edge-settle="1"] #root {
 
    也就是录屏里那条「露底」。让它透明之后，任何滞后露出来的都是壁纸，不是浅色块。
 
-
-
    输入卡本身不是用 input-major 画的：应用给卡片挂了一个 ::before，底色取
 
    --dsw-specific-menu（和菜单共用同一个 token）。直接改 token 会把菜单一起变透，
@@ -1391,8 +1343,6 @@ html[data-dsh-glass="1"] [class*="_centerCol"] > * {
 
    用一条很短的 alpha 渐变收到 0。这里排除掉包含会话区的那个子元素，避免连累内容区。
 
-
-
    只在「中心列里有会话区」时生效。设置页（插件 / 插件市场 / 维护中心）也是中心列的
 
    直接子元素，但里面没有会话区——原来的写法会把它整页也压上一层 0.16 的色，页面顶部
@@ -1446,8 +1396,6 @@ html[data-dsh-glass="1"] [class*='_selector'] {
   background: transparent !important;
 
 }
-
-
 
 /* 新会话页的「工作区 / 标准模式」选择器。真实类名是 m2hUqa_seat（用户从
 
@@ -1703,8 +1651,6 @@ html[data-dsh-glass="1"] [role="tooltip"] {
 
    所以不会像之前那样和 deck 的渲染来回拉、把弹窗弄闪。
 
-
-
    纵向不能用 50%：矮窗口下视口正中正好压在输入框上。
 
    这里取 38% 并设上下限，让它落在会话区、避开输入区。
@@ -1771,8 +1717,6 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] .uc-banner {
 
    确认卡按视口 50%/50% 拉回正中（配一个 MutationObserver 再按会话区精修）。
 
-
-
    删掉了。那是**别的插件的界面**，它的卡片位置由 deck 自己按锚点算
 
    （computeTipPlace + deckDoorCorrectRef），维护中心去写 left/top !important
@@ -1780,8 +1724,6 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] .uc-banner {
    等于两个插件抢同一个元素：deck 每次重渲染写回自己的值，我们又盖回去，
 
    最后落点谁也算不准——实测就是「位置不对」和「干脆看不见」。
-
-
 
    现在维护中心不碰任何别的插件的对话框。下面 [data-composer-dock] 那两条
 
@@ -1811,8 +1753,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
    0.25.2 删掉。原因有两条，都是实测过的：
 
-
-
    1) 它对症的那个现象（root 124px / stack 166px）根本没被它改变——同一份
 
       dockChain 探针在加规则前后完全一致，说明它压根没修到东西；
@@ -1827,8 +1767,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
       聊天页则是会话区只剩两百多像素、底栏被挤成一条。
 
-
-
    官方布局本身是满高的，玻璃皮肤不该去动任何祖先的高度：
 
      AppFrame.module.css   .frame { grid-template-rows: minmax(0,1fr) auto; height: 100% }
@@ -1840,8 +1778,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
    通配压 height。 */
 
 `
-
-
 
     function installLookCss() {
 
@@ -1858,8 +1794,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       document.head.appendChild(style)
 
     }
-
-
 
     // 宿主在启动过程中还会往 head 里追加样式表，追加在后面的同权重规则会赢。
 
@@ -1881,8 +1815,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
-
-
     // 本地路径走宿主的 /wallpaper 路由（页面是 dsh-app:// 文档，读不了 file://），
 
     // http(s)/data/blob 直接用。
@@ -1899,15 +1831,11 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
-
-
     /* 壁纸视频的暂停/恢复。
 
        「全屏时暂停」「电池时暂停」这两个开关以前只存不生效：视频一旦挂上就
 
        一直按源帧率解码，窗口最小化、拔掉电源都不停。这里把它们接上。
-
-
 
        暂停的依据（按可靠性排序）：
 
@@ -1920,8 +1848,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
        两个开关任一命中就 pause，全不命中才 resume。 */
 
     let wallVideoBattery = null
-
-
 
     function wallVideoShouldPause() {
 
@@ -1944,8 +1870,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       return false
 
     }
-
-
 
     function syncWallVideo() {
 
@@ -1971,15 +1895,11 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
-
-
     /* 壁纸暂停时给个角标说明原因。暂停本身是对的（省电），
 
        但用户看不出为什么停，只会以为坏了。 */
 
     let wallPauseNote = ''
-
-
 
     function noteWallPause(reason) {
 
@@ -2019,8 +1939,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
-
-
     function bindWallVideo() {
 
       // 电池状态只取一次，变化时再同步
@@ -2045,8 +1963,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
-
-
     /* 补播看门狗。
 
        Chromium 有 WebMediaPlayerImpl::ShouldDisableVideoWhenHidden：它认为页面
@@ -2064,8 +1980,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       window.setInterval(syncWallVideo, 2000)
 
     }
-
-
 
     /* 全屏 / 最大化切换都会走 resize。跳变后的 260ms 内打一个 settle 标记，
 
@@ -2098,8 +2012,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
       window.addEventListener('resize', markSettling, { passive: true })
 
     }
-
-
 
     function applyWallpaper() {
 
@@ -2350,8 +2262,6 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
-
-
     // 壁纸用真元素，不用 body::before：有的容器会建层叠上下文，把 -1 的伪元素
 
     // 压到看不见的地方。
@@ -2422,8 +2332,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function applyNoAnim() {
 
       if (typeof document === 'undefined') return
@@ -2433,8 +2341,6 @@ window.addEventListener('resize', () => {
       else delete document.documentElement.dataset.dshNoanim
 
     }
-
-
 
     // Pure CSS offscreen skipping: no layout reads, no per-row bookkeeping.
 
@@ -2447,8 +2353,6 @@ window.addEventListener('resize', () => {
       else delete document.documentElement.dataset.dshOffscreen
 
     }
-
-
 
     function installPerfCss() {
 
@@ -2465,8 +2369,6 @@ window.addEventListener('resize', () => {
       document.head.appendChild(style)
 
     }
-
-
 
     function readPerfPrefs() {
 
@@ -2500,8 +2402,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function savePerfPrefs() {
 
       try {
@@ -2532,8 +2432,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 三个属性每秒都会被重算一次。赋值同一个字符串在 Chromium 里仍算一次属性变更，
 
     // 而我们的 CSS 到处是 `html[data-dsh-*]` 前缀选择器，等于每秒让整页样式失效一次
@@ -2543,8 +2441,6 @@ window.addEventListener('resize', () => {
     // 上次写进去的值，没变就一个字都不写。
 
     let writtenPerfAttr = null
-
-
 
     // 诊断：把长帧记下来发给宿主落盘。除了流式开始/结束，只要出现 ≥40ms 的
 
@@ -2571,8 +2467,6 @@ window.addEventListener('resize', () => {
     let probeWhiteBoxes = null
 
     let probeBand = null
-
-
 
     function collectBlurringElements() {
 
@@ -2607,8 +2501,6 @@ window.addEventListener('resize', () => {
       return found
 
     }
-
-
 
     // 输入区那棵子树的结构：标签、类名、计算出来的底色、定位。用来确认「实底到底
 
@@ -2684,8 +2576,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // dock 的父级链 + 每层的布局属性。dock 塌掉时只有往上看才知道是谁把它压扁的
 
     // （display/grid-template/height/min-height/flex 都可能）。
@@ -2749,8 +2639,6 @@ window.addEventListener('resize', () => {
       return rows
 
     }
-
-
 
     // 页面上「纯白实底」的元素：这类方块压在玻璃上最扎眼（右下角那个百分比徽标就是
 
@@ -2856,8 +2744,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 按「输入卡下方那一条」的屏幕区间扫一遍：不管元素是谁、挂在哪，只要矩形和
 
     // 这条带子相交就 dump 出来，带三级父链。用来抓那种「外层已经透了、里面还有一块
@@ -2954,8 +2840,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 浮层是「按需插入 DOM」的，4 秒那一刻探针跑的时候它还不存在。所以挂一个
 
     // MutationObserver：新节点里凡是定位为 fixed/absolute、尺寸像浮层的，就把它的
@@ -2967,8 +2851,6 @@ window.addEventListener('resize', () => {
     let floatingTimer = 0
 
     let pendingFloating = new Set()
-
-
 
     function noteFloating(el) {
 
@@ -3015,8 +2897,6 @@ window.addEventListener('resize', () => {
       scheduleProbeSend(1500)
 
     }
-
-
 
     function startFloatingWatch() {
 
@@ -3080,8 +2960,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 主窗口布局树：#root 往下两层，用来确认「外壳 + 内窗口」该挂在哪一层。
 
     function collectShell() {
@@ -3129,8 +3007,6 @@ window.addEventListener('resize', () => {
       return rows
 
     }
-
-
 
     // 侧边栏 vs 内容列：各自的计算底色 + 往上五层祖先，用来定位「哪一层不一样」。
 
@@ -3268,8 +3144,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 窗口缩放时按帧采样：底部那块位置上是哪个元素、祖先链底色、视口高度。
 
     // 静态探针抓不到「正在缩放」那一瞬，所以这里挂在 resize 上连拍 900ms。
@@ -3277,8 +3151,6 @@ window.addEventListener('resize', () => {
     let resizeSamples = []
 
     let resizeProbeOn = false
-
-
 
     function sampleResizeFrame(tag) {
 
@@ -3390,11 +3262,7 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     let resizeProbeTimer = 0
-
-
 
     function installResizeProbe() {
 
@@ -3446,8 +3314,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function probeLongFrame(elapsed) {
 
       if (!(elapsed >= 40)) return
@@ -3457,8 +3323,6 @@ window.addEventListener('resize', () => {
       if (probeLongFrames.length > 40) probeLongFrames.shift()
 
     }
-
-
 
     function probeSend() {
 
@@ -3534,11 +3398,7 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     installResizeProbe()
-
-
 
     function scheduleProbeSend(delay) {
 
@@ -3554,8 +3414,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function probeEvent(kind) {
 
       probeEvents.push({ at: Date.now(), kind })
@@ -3567,8 +3425,6 @@ window.addEventListener('resize', () => {
       scheduleProbeSend(2500)
 
     }
-
-
 
     // 每 10 秒最多补发一次：这十秒里出现过 ≥40ms 的长帧就发，平时不发。
 
@@ -3589,8 +3445,6 @@ window.addEventListener('resize', () => {
       scheduleProbeSend(1200)
 
     }
-
-
 
     function applyPerfMode() {
 
@@ -3616,8 +3470,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // Sidebar collapse animates the chat column width; during that window only
 
     // the rows on screen need laying out.
@@ -3627,8 +3479,6 @@ window.addEventListener('resize', () => {
     let frostWired = false
 
     let resizeShieldTimer = 0
-
-
 
     function installResizeShield() {
 
@@ -3690,8 +3540,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function startLongTasks() {
 
       if (typeof PerformanceObserver === 'undefined') return
@@ -3714,15 +3562,11 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // rAF is vsync-locked, so the screen refresh rate is the hard ceiling; track
 
     // the highest observed second as that ceiling instead of assuming 60.
 
     const REFRESH_RATES = [60, 75, 90, 100, 120, 144, 165, 240]
-
-
 
     function snapRefresh(fps) {
 
@@ -3747,8 +3591,6 @@ window.addEventListener('resize', () => {
       return distance <= 10 ? best : Math.max(60, Math.round(fps / 10) * 10)
 
     }
-
-
 
     function startPerfMonitor() {
 
@@ -3775,8 +3617,6 @@ window.addEventListener('resize', () => {
       let sampling = false
 
       let rafId = 0
-
-
 
       const tick = (now) => {
 
@@ -3884,8 +3724,6 @@ window.addEventListener('resize', () => {
 
       }
 
-
-
       // 什么时候需要帧率：窗口可见，并且（性能面板开着 或 正在流式输出）。
 
       // 面板关着、也没在生成回复时，没有任何东西在动，采样纯属空转。
@@ -3900,8 +3738,6 @@ window.addEventListener('resize', () => {
 
       }
 
-
-
       const stopSampling = () => {
 
         sampling = false
@@ -3915,8 +3751,6 @@ window.addEventListener('resize', () => {
         prevFrameAt = 0
 
       }
-
-
 
       const ensureSampling = () => {
 
@@ -3933,8 +3767,6 @@ window.addEventListener('resize', () => {
         rafId = requestAnimationFrame(tick)
 
       }
-
-
 
       // 一秒一次的门闩检查，成本可以忽略；它负责在「开始流式 / 面板打开 /
 
@@ -4040,8 +3872,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 设置行：标题和说明各带一个 id，开关通过 aria-labelledby / aria-describedby 指过来。
 
     // 之前开关只有焦点环、没有可访问名称，读屏只会念「复选框」。
@@ -4076,8 +3906,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 开关用 role="switch"（语义是「开/关」而不是「勾选」），名称来自所在行的标题。
 
     // 返回函数是为了拿到 settingRow 分配的 id；单独使用时可以直接传无参调用。
@@ -4108,11 +3936,7 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     /* ------------------------------------------------------------ typewriter -- */
-
-
 
     // 逐字显示默认开着。
 
@@ -4146,8 +3970,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function readTyperPrefs() {
 
       try {
@@ -4176,8 +3998,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function saveTyperPrefs() {
 
       try {
@@ -4192,11 +4012,7 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     /* ------------------------------------------------------------ appearance -- */
-
-
 
     // 走官方主题服务（ctx.get('theme').overrideTokens），不是往页面里注 CSS：
 
@@ -4284,8 +4100,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     const LOOK_BRANDS = {
 
       default: null,
@@ -4299,8 +4113,6 @@ window.addEventListener('resize', () => {
       amber: { light: '#d97706', dark: '#fbbf24' },
 
     }
-
-
 
     // 整页渐变底色的配色。每组给「底色 + 两团光斑」的浅/深两套；
 
@@ -4335,8 +4147,6 @@ window.addEventListener('resize', () => {
       },
 
     }
-
-
 
     // 把选中的配色写到 html 上；选「默认」时把变量删掉，回落到 CSS 里的那组。
 
@@ -4400,8 +4210,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     const BRAND_TOKEN_NAMES = [
 
       '--dsw-alias-brand-primary',
@@ -4413,8 +4221,6 @@ window.addEventListener('resize', () => {
       '--dsw-alias-state-business-primary',
 
     ]
-
-
 
     // 玻璃皮肤要把**所有**画背景的 token 都变半透明，否则总有一块地方是实心的。
 
@@ -4658,8 +4464,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 每套皮肤是一组官方 token 覆盖，浅色/深色各一份。
 
     const LOOK_SKINS = {
@@ -4682,13 +4486,9 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     let lookCtx = null
 
     let lookDispose = null
-
-
 
     function readLookPrefs() {
 
@@ -4786,8 +4586,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 拖滑杆时每次 onChange 都走 applyLook 会重新 overrideTokens（整棵主题树
 
     // 重新发布 + 全页重渲染），手感就是一顿一顿的。这里只改那个 CSS 变量，
@@ -4795,8 +4593,6 @@ window.addEventListener('resize', () => {
     // 存储和界面刷新合并到拖完之后。
 
     let lookSaveTimer = null
-
-
 
     function scheduleLookSave() {
 
@@ -4814,8 +4610,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 外观类改动（透明度、颗粒、调色盘三色）改的是 token，必须重新 overrideTokens。
 
     //
@@ -4829,8 +4623,6 @@ window.addEventListener('resize', () => {
     // 改成按帧合并：一帧最多应用一次，拖动即时跟手，松手立刻停。
 
     let lookApplyRaf = 0
-
-
 
     function scheduleLookApply() {
 
@@ -4852,8 +4644,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 颗粒强度写进 SVG 自己的 opacity：元素上不挂 opacity，合成器就不会把它单独
 
     // 提成一层、每帧再和壁纸混一次。
@@ -4873,8 +4663,6 @@ window.addEventListener('resize', () => {
       return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='${alpha}'/%3E%3C/svg%3E")`
 
     }
-
-
 
     // 局部预模糊层：把壁纸的模糊副本裁到会话区的矩形上。模糊只栅格化一次，
 
@@ -4948,8 +4736,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function applyGrainImage() {
 
       if (typeof document === 'undefined') return
@@ -4970,8 +4756,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function applyGrain(value) {
 
       const next = Math.max(0, Math.min(0.6, value))
@@ -4981,8 +4765,6 @@ window.addEventListener('resize', () => {
       applyGrainImage()
 
     }
-
-
 
     function saveLookPrefs() {
 
@@ -5028,8 +4810,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function themeService() {
 
       if (!lookCtx || typeof lookCtx.get !== 'function') return null
@@ -5047,8 +4827,6 @@ window.addEventListener('resize', () => {
       }
 
     }
-
-
 
     // 官方主题服务的其余接口：setTheme / adjustFontSizes / setFontFamily。
 
@@ -5069,8 +4847,6 @@ window.addEventListener('resize', () => {
       }
 
     }
-
-
 
     function applyFontStep() {
 
@@ -5095,8 +4871,6 @@ window.addEventListener('resize', () => {
       }
 
     }
-
-
 
     function applyCodeFont() {
 
@@ -5138,8 +4912,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 窗口外框圆角由系统 DWM 画：客户端改不了，交给宿主侧调 DwmSetWindowAttribute。
 
     // 只在值变化时发一次；失败就清掉记录，下次 applyLook 再试。
@@ -5156,8 +4928,6 @@ window.addEventListener('resize', () => {
 
     let windowChromeWatched = false
 
-
-
     // 窗口被 Electron 重写样式之后 DWM 那两个属性会被冲掉：启动收尾的
 
     // show / setBounds、最大化 / 还原、从最小化恢复，都会重写一次。Host 那边
@@ -5169,8 +4939,6 @@ window.addEventListener('resize', () => {
     let windowChromeRewire = false
 
     let windowChromeTimer = 0
-
-
 
     function wireWindowChromeReapply() {
 
@@ -5193,8 +4961,6 @@ window.addEventListener('resize', () => {
       // 所以只保留「设置真的变了」时的应用（applyLook 里那次），不再监听窗口事件。
 
     }
-
-
 
     function applyWindowCorners(force = false) {
 
@@ -5244,8 +5010,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     // 只有「玻璃」会挂壁纸、预模糊和整套半透明 token。「原生」走官方默认样式：
 
     // 不挂层、不覆盖 token，所以下面所有玻璃专属的开关都用这个判断。
@@ -5255,8 +5019,6 @@ window.addEventListener('resize', () => {
       return (skin || look.skin) === 'glass'
 
     }
-
-
 
     // 全屏 / 改尺寸的过渡期：窗口是真透明的，新露出的区域在下一帧提交前会露出
 
@@ -5301,8 +5063,6 @@ window.addEventListener('resize', () => {
       )
 
     }
-
-
 
     function applyLook() {
 
@@ -5482,8 +5242,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function syncGlassScheme() {
 
       if (typeof document === 'undefined') return
@@ -5520,8 +5278,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function useTypewriter(text, active, speed) {
 
       const initial = typeof text === 'string' ? text.length : 0
@@ -5529,8 +5285,6 @@ window.addEventListener('resize', () => {
       const [shown, setShown] = React.useState(initial)
 
       const ref = React.useRef({ shown: initial, acc: 0, last: 0, emit: 0, text })
-
-
 
       React.useEffect(() => {
 
@@ -5620,13 +5374,9 @@ window.addEventListener('resize', () => {
 
       }, [text, active, speed])
 
-
-
       return Math.min(shown, text.length)
 
     }
-
-
 
     function streamingTextIndex(blocks) {
 
@@ -5644,13 +5394,9 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function makeTypewriterWrapper(inner) {
 
       const MemoInner = typeof React.memo === 'function' ? React.memo(inner) : inner
-
-
 
       function TypewriterAssistant(props) {
 
@@ -5674,8 +5420,6 @@ window.addEventListener('resize', () => {
 
         const gate = React.useRef({ props: null, at: 0 })
 
-
-
         let nextProps = props
 
         if (active && shown < target.length) {
@@ -5687,8 +5431,6 @@ window.addEventListener('resize', () => {
           nextProps = { ...props, node: { ...node, data: { ...data, blocks: nextBlocks } } }
 
         }
-
-
 
         // Batch the app's per-token renders into one commit per interval: a
 
@@ -5725,8 +5467,6 @@ window.addEventListener('resize', () => {
       return TypewriterAssistant
 
     }
-
-
 
     function wrapAssistantTypewriter(ctx, restores) {
 
@@ -5770,11 +5510,7 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     /* ------------------------------------------------------- ignore / diag -- */
-
-
 
     const IGNORE_KEY = 'dsh-concierge:ignore'
 
@@ -5787,8 +5523,6 @@ window.addEventListener('resize', () => {
       for (const listener of [...ignoreListeners]) listener()
 
     }
-
-
 
     function readIgnore() {
 
@@ -5818,8 +5552,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function saveIgnore() {
 
       try {
@@ -5834,8 +5566,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     function setIgnore(name, version) {
 
       if (version) ignoreMap[name] = version
@@ -5847,8 +5577,6 @@ window.addEventListener('resize', () => {
       ignoreUpdate()
 
     }
-
-
 
     // Common plugin-manager error codes, translated into what to do about them.
 
@@ -5884,15 +5612,9 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     /* ------------------------------------------------------ background check -- */
 
-
-
     let backgroundStarted = false
-
-
 
     function startBackgroundCheck(t) {
 
@@ -5983,8 +5705,6 @@ window.addEventListener('resize', () => {
       setInterval(tick, 10 * 60 * 1000)
 
     }
-
-
 
     const zh = {
 
@@ -6193,15 +5913,6 @@ window.addEventListener('resize', () => {
       perfResize: '侧边栏收起优化',
 
       perfResizeHint: '收起侧边栏时只重排可见行',
-
-
-
-
-
-
-
-
-
 
       perfNoAnim: '收起不做动画',
 
@@ -6571,8 +6282,6 @@ window.addEventListener('resize', () => {
 
       tabPerf: '性能',
 
-
-
       tabAbout: '关于',
 
       aboutTitle: '关于',
@@ -6651,8 +6360,6 @@ window.addEventListener('resize', () => {
 
       typerHint: '只作用于流式输出的那段文字。',
 
-
-
       rollback: '回退',
 
       enable: '启用',
@@ -6676,8 +6383,6 @@ window.addEventListener('resize', () => {
       rolledBack: '{name} 已切换到 {version}',
 
     }
-
-
 
     const en = {
 
@@ -6886,15 +6591,6 @@ window.addEventListener('resize', () => {
       perfResize: 'Sidebar resize shield',
 
       perfResizeHint: 'Visible rows only during the animation',
-
-
-
-
-
-
-
-
-
 
       perfNoAnim: 'No collapse animation',
 
@@ -7264,8 +6960,6 @@ window.addEventListener('resize', () => {
 
       tabPerf: 'Performance',
 
-
-
       tabAbout: 'About',
 
       aboutTitle: 'About',
@@ -7344,8 +7038,6 @@ window.addEventListener('resize', () => {
 
       typerHint: 'Only affects the streaming text block.',
 
-
-
       rollback: 'Rollback',
 
       enable: 'Enable',
@@ -7370,8 +7062,6 @@ window.addEventListener('resize', () => {
 
     }
 
-
-
     const CSS = `
 
 /* 设计令牌
@@ -7383,8 +7073,6 @@ window.addEventListener('resize', () => {
 .uc-root {
 
   --uc-accent: var(--dsw-alias-brand-primary);
-
-
 
   /* 字号阶梯：每一档都配行高——官方没有裸字号 */
 
@@ -7412,8 +7100,6 @@ window.addEventListener('resize', () => {
 
   --uc-prose-lh: 1.7;
 
-
-
   /* 圆角走官方 token，不再自己定 12/8 */
 
   --uc-r-card: var(--dsw-radius-lg);
@@ -7422,15 +7108,11 @@ window.addEventListener('resize', () => {
 
   --uc-r-chip: var(--dsw-radius-sm);
 
-
-
   /* 发丝线：0.5px 在 DPR=1 上渲染成约 1px、50% alpha 的淡线，正是官方的发丝观感。
 
      官方在 104 个 module.css 里用了 293 处字面 0.5px。 */
 
   --uc-hairline: 0.5px;
-
-
 
   /* 纵深：阴影半径按 3 倍递增表达层级，比加深不透明度有效得多 */
 
@@ -7448,8 +7130,6 @@ window.addEventListener('resize', () => {
 
   --uc-shadow-3: 0 24px 48px -12px rgba(16, 24, 40, .16);
 
-
-
   /* 动效：240ms 是「能感知但不等待」；最短不低于 120ms（60Hz 下 7 帧，再短曲线被压成直线） */
 
   --uc-ease-enter: cubic-bezier(0, 0, 0, 1);
@@ -7464,8 +7144,6 @@ window.addEventListener('resize', () => {
 
   --uc-dur-slow: 320ms;
 
-
-
   --uc-surface-1: var(--dsw-alias-bg-layer-1);
 
   /* 二级面必须比一级面暗一档。之前两者是同一个 RGB、只差 alpha，
@@ -7479,8 +7157,6 @@ window.addEventListener('resize', () => {
   --uc-press: color-mix(in srgb, var(--uc-surface-2) 92%, var(--dsw-alias-label-primary));
 
   --uc-sep: var(--dsw-alias-border-l2);
-
-
 
   display: flex; flex-direction: column; gap: 12px;
 
@@ -7513,8 +7189,6 @@ window.addEventListener('resize', () => {
 .uc-title { margin: 0 0 4px; font-size: var(--uc-fs-page); line-height: var(--uc-lh-page); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .uc-sub { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); }
-
-
 
 .uc-switch { display: inline-flex; align-items: center; gap: 8px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); cursor: pointer; user-select: none; padding: 6px 0; }
 
@@ -7552,8 +7226,6 @@ window.addEventListener('resize', () => {
 
 .uc-switch input:disabled + .uc-switch-track { opacity: .38; }
 
-
-
 .uc-icon-btn svg { opacity: .7; transition: opacity .12s ease; }
 
 .uc-icon-btn:hover:not(:disabled) svg { opacity: 1; }
@@ -7584,8 +7256,6 @@ window.addEventListener('resize', () => {
 
 }
 
-
-
 .uc-hero { position: relative; overflow: hidden; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 20px; border-radius: var(--uc-r-card); background: var(--dsw-alias-settings-card-fill); box-shadow: var(--uc-shadow-1); }
 
 .uc-glow { display: none; }
@@ -7606,8 +7276,6 @@ window.addEventListener('resize', () => {
 
 .uc-hero-actions { position: relative; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-
-
 .uc-chip { display: inline-flex; align-items: center; height: 20px; font-size: var(--uc-fs-meta); line-height: var(--uc-lh-meta); font-weight: 500; padding: 0 6px; border-radius: var(--uc-r-chip); background: color-mix(in srgb, var(--uc-accent) 10%, transparent); color: color-mix(in srgb, var(--uc-accent) 72%, var(--dsw-alias-label-primary)); white-space: nowrap; }
 
 /* 状态 chip 的文字色同样按极性压一档，避免浅底淡字 */
@@ -7617,8 +7285,6 @@ window.addEventListener('resize', () => {
 .uc-chip-warn { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent); color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 76%, var(--dsw-alias-label-primary)); }
 
 .uc-chip-err { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary)); }
-
-
 
 .uc-btn { appearance: none; height: 32px; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); border-radius: var(--uc-r-control); padding: 0 12px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
 
@@ -7648,8 +7314,6 @@ window.addEventListener('resize', () => {
 
 .uc-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent) !important; }
 
-
-
 .uc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 
 .uc-stat { border-radius: var(--uc-r-card); background: var(--dsw-alias-settings-card-fill); padding: 16px; box-shadow: var(--uc-shadow-1); }
@@ -7670,8 +7334,6 @@ window.addEventListener('resize', () => {
 
 .uc-stats-card .uc-stat + .uc-stat { border-left: var(--uc-hairline) solid var(--uc-sep); }
 
-
-
 /* 光标跟随高光的位置变量。
 
    必须 inherits: true —— 渐变画在 ::after 上，写成 false 时伪元素永远拿到初始值，
@@ -7681,8 +7343,6 @@ window.addEventListener('resize', () => {
 @property --uc-mx { syntax: '<length-percentage>'; inherits: true; initial-value: 50%; }
 
 @property --uc-my { syntax: '<length-percentage>'; inherits: true; initial-value: 50%; }
-
-
 
 .uc-card {
 
@@ -7810,15 +7470,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-card-title { font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); }
 
-
-
 .uc-segment { display: inline-flex; padding: 4px; gap: 4px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); }
 
 .uc-segment button { appearance: none; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); padding: 4px 8px; border-radius: var(--uc-r-control); cursor: pointer; }
 
 .uc-segment button.on { background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); box-shadow: var(--uc-shadow); }
-
-
 
 .uc-rows { display: flex; flex-direction: column; }
 
@@ -7848,8 +7504,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-group-count-hot { color: var(--dsw-alias-state-warn-primary); }
 
-
-
 .uc-versions { background: var(--uc-surface-2); padding: 8px 16px 12px; }
 
 .uc-versions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); margin-bottom: 8px; }
@@ -7873,8 +7527,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-version-num { font-size: var(--uc-fs-small); min-width: 88px; }
 
 .uc-version-spacer { flex: 1; }
-
-
 
 .uc-row { display: flex; align-items: center; gap: 12px; padding: 16px; }
 
@@ -7972,21 +7624,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-muted { font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 
-
-
 .uc-empty { padding: 32px 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-body); }
 
 .uc-empty-icon { width: 32px; height: 32px; border-radius: var(--uc-r-control); background: color-mix(in srgb, var(--uc-accent) 8%, transparent); display: flex; align-items: center; justify-content: center; color: var(--uc-accent); }
-
-
 
 .uc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-surface-2); font-size: var(--uc-fs-body); }
 
 .uc-notice-ok { color: var(--dsw-alias-state-success-primary); }
 
 .uc-notice-err { color: var(--dsw-alias-state-error-primary); }
-
-
 
 .uc-spark-wrap { display: flex; align-items: flex-end; gap: 8px; }
 
@@ -7998,11 +7644,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-spark-cap { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
 
-
-
 .uc-select { height: 36px; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); padding: 0 14px; }
-
-
 
 .uc-row-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: var(--uc-hairline) solid var(--uc-sep); }
 
@@ -8024,15 +7666,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-row-value { font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
-
-
 .uc-progress { position: relative; height: 2px; border-radius: 999px; overflow: hidden; background: var(--uc-surface-2); margin: 0 0 8px; }
 
 .uc-progress::after { content: ''; position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 999px; background: var(--uc-accent); animation: uc-progress-slide 1.1s ease-in-out infinite; }
 
 @keyframes uc-progress-slide { 0% { left: -35%; } 100% { left: 100%; } }
-
-
 
 /* 页内标签页：官方是「下划线式」，不是胶囊分段条。
 
@@ -8047,8 +7685,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-tab[data-active="true"] { color: var(--dsw-alias-label-primary); font-weight: 500; background: transparent; box-shadow: none; }
 
 .uc-tab[data-active="true"]::after { content: ''; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--dsw-alias-label-primary); }
-
-
 
 .uc-sources { display: flex; flex-direction: column; padding: 8px 0; }
 
@@ -8068,8 +7704,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-source-actions { display: flex; gap: 8px; flex: 0 0 auto; }
 
-
-
 .uc-guide { margin: 0 16px 16px; padding: 16px; border-radius: var(--uc-r-card); background: var(--uc-surface-2); }
 
 .uc-guide-title { font-size: var(--uc-fs-body); font-weight: 600; margin-bottom: 8px; }
@@ -8077,8 +7711,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-guide-steps { margin: 0; padding-left: 16px; font-size: var(--uc-prose-small); line-height: var(--uc-prose-lh); color: var(--dsw-alias-label-secondary); }
 
 .uc-guide-actions { display: flex; gap: 8px; margin-top: 12px; }
-
-
 
 .uc-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .2s cubic-bezier(.4, 0, .2, 1), opacity .2s ease; }
 
@@ -8097,8 +7729,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-about-links { display: flex; align-items: center; gap: 16px; font-size: var(--uc-fs-small); }
 
 .uc-about-license { color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); }
-
-
 
 .uc-log { display: flex; flex-direction: column; padding: 8px 16px 16px; }
 
@@ -8140,21 +7770,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-design-group { margin-top: 12px; }
 
-
-
 .uc-hintbox { margin: 0; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-surface-2); }
 
 .uc-hintbox-title { font-size: var(--uc-fs-body); font-weight: 600; color: var(--dsw-alias-label-primary); margin-bottom: 4px; }
 
 .uc-hintbox-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; font-size: var(--uc-prose-small); line-height: var(--uc-prose-lh); color: var(--dsw-alias-label-secondary); }
 
-
-
 .uc-look-text { width: 100%; box-sizing: border-box; min-height: 192px; resize: vertical; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-size: var(--uc-fs-small); line-height: 1.6; padding: 12px; outline: none; }
 
 .uc-look-text:focus { border-color: var(--uc-accent); }
-
-
 
 .uc-token-current { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 0 16px 8px; }
 
@@ -8172,11 +7796,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-token-link:hover { text-decoration: underline; }
 
-
-
 .uc-changelog { margin-top: 8px; padding: 12px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
-
-
 
 .uc-install { display: flex; gap: 8px; padding: 8px 16px 4px; }
 
@@ -8190,11 +7810,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-install input:focus, .uc-search input:focus { border-color: var(--uc-accent); }
 
-
-
 .uc-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-
 
 .uc-perf { padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 0; }
 
@@ -8209,8 +7825,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-perf-label { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 
 .uc-perf-hint { margin: 0; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
-
-
 
 .uc-typer { display: flex; align-items: center; gap: 8px; }
 
@@ -8228,21 +7842,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-color3-input::-webkit-color-swatch { border: none; border-radius: 6px; }
 
-
-
 .uc-folder-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px 12px; }
 
 .uc-folder-hint { margin: 0; padding: 0 16px 16px; font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); }
-
-
 
 .uc-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); flex-wrap: wrap; }
 
 .uc-foot a { color: var(--dsw-alias-label-secondary); text-decoration: none; }
 
 .uc-foot a:hover { color: var(--dsw-alias-label-primary); }
-
-
 
 /* ---- 入场：列表行自上而下依次出现，28ms 一档，第 7 项起不再累加 ----
 
@@ -8268,13 +7876,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-root[data-enter] .uc-row:nth-child(n+7) { animation-delay: 168ms; }
 
-
-
 /* ---- 标签页切换：不做整页动画 ----
 
    切标签是这一页最高频的动作，加过渡等于每次都在等；下划线的颜色过渡已经够表达状态变化。 */
-
-
 
 /* ---- 行内「更多操作」：默认收起，点 ⋯ 在行下方展开 ----
 
@@ -8287,8 +7891,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-row-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: var(--uc-hairline) solid var(--uc-sep); }
 
 .uc-row-extra .uc-btn { height: 28px; font-size: var(--uc-fs-small); }
-
-
 
 /* ---- 折叠区：用原生 details/summary，自带展开语义和键盘操作 ---- */
 
@@ -8348,8 +7950,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-btn-danger-outline:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
 
-
-
 /* ---- 骨架屏：首次加载用等高骨架，不要空转圈 ---- */
 
 .uc-skeleton { display: flex; flex-direction: column; gap: 8px; }
@@ -8364,8 +7964,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-
-
 /* ---- 确认弹窗 ---- */
 
 .uc-modal-mask { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--dsw-alias-bg-mask-2, rgba(0, 0, 0, .32)); animation: uc-fade 120ms var(--uc-ease-std); }
@@ -8379,8 +7977,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 .uc-btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 88%, var(--dsw-alias-label-primary)); }
-
-
 
 /* 无障碍：系统要求减少动效时保留状态反馈，只去掉位移。
 
@@ -8402,17 +7998,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 }
 
-
 /* ── 提示词面板 ──────────────────────────────────────────────
    这一块原来被插进了 BANNER_CSS（横幅的样式表），所以面板完全没样式：
    字段横排、输入框溢出、卡片被顶出视口。现在放回主样式表。 */
-.uc-prompt-editor { display: flex; flex-direction: column; gap: 10px; margin: 12px 16px; padding: 12px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); }
 
 .uc-prompt-editor-flat { margin-top: 4px; }
-
-.uc-prompt-editor-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-.uc-prompt-editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 .uc-prompt-foot { display: flex; gap: 8px; padding: 12px 16px 16px; }
 
@@ -8480,18 +8070,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   min-width: 0;
 }
 
-.uc-field { display: flex; flex-direction: column; gap: 6px; }
-
-.uc-field-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-secondary); }
-
-.uc-field input, .uc-field textarea { box-sizing: border-box; width: 100%; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-family: inherit; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); padding: 8px 12px; outline: none; }
-
-.uc-field textarea { min-height: 132px; resize: vertical; font-size: var(--uc-fs-small); line-height: 1.6; }
-
-.uc-field input:focus, .uc-field textarea:focus { border-color: var(--uc-accent); }
-
 .uc-field-note { margin: 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
-
 
 /* 这四条原来被塞进 BANNER_CSS（按需挂载的横幅样式表），
    没横幅时整段不在 DOM 里，所以它们一直没生效。放回主样式表。 */
@@ -8503,11 +8082,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
 
-
-
 `
-
-
 
     // A corner toast, not a centered bar: the centered version covered the
 
@@ -8573,8 +8148,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 `
 
-
-
     function useLocaleRevision(loc) {
 
       const subscribe = React.useCallback((callback) => {
@@ -8623,8 +8196,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     }
 
-
-
     function activeLocale(loc) {
 
       try {
@@ -8640,8 +8211,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       return 'zh'
 
     }
-
-
 
     function localizedText(value, active) {
 
@@ -8667,8 +8236,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     }
 
-
-
     function phaseLabel(phase, t) {
 
       const key = `phase_${phase}`
@@ -8678,8 +8245,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       return label === key ? phase : label
 
     }
-
-
 
     function relativeTime(ts, t) {
 
@@ -8696,8 +8261,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       return new Date(ts).toLocaleDateString()
 
     }
-
-
 
     /* ------------------------------------------------------------ prompts -- */
 
@@ -9478,8 +9041,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       const active = activeLocale(loc)
 
-
-
       const [data, setData] = React.useState(null)
 
       const [loading, setLoading] = React.useState(true)
@@ -9493,8 +9054,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [filter, setFilter] = React.useState('all')
 
       const [tab, setTab] = React.useState('update')
-
-
 
       const [query, setQuery] = React.useState('')
 
@@ -9572,8 +9131,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       const [ignoreTick, setIgnoreTick] = React.useState(0)
 
-
-
       React.useEffect(() => {
 
         const listener = () => setIgnoreTick((value) => value + 1)
@@ -9583,8 +9140,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         return () => ignoreListeners.delete(listener)
 
       }, [])
-
-
 
       const [autoUpdate, setAutoUpdate] = React.useState(() => {
 
@@ -9850,8 +9405,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       const applyWallDraft = () => {
 
         const src = wallDraft.trim()
@@ -9874,8 +9427,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       React.useEffect(() => {
 
         const listener = () => setLookSnapshot({ ...look })
@@ -9885,8 +9436,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         return () => lookListeners.delete(listener)
 
       }, [])
-
-
 
       React.useEffect(() => {
 
@@ -9918,8 +9467,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [tab])
 
-
-
       const [boostState, setBoostState] = React.useState(null)
 
       const [boostBusy, setBoostBusy] = React.useState(false)
@@ -9929,8 +9476,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       // needs its own flag to show that the whole run is in progress.
 
       const [bulkBusy, setBulkBusy] = React.useState(false)
-
-
 
       const loadBoost = React.useCallback(async () => {
 
@@ -9950,19 +9495,13 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [])
 
-
-
       React.useEffect(() => {
 
         void loadBoost()
 
       }, [loadBoost])
 
-
-
       const [boostTimeout, setBoostTimeout] = React.useState(false)
-
-
 
       const toggleBoost = React.useCallback(async () => {
 
@@ -10024,8 +9563,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [boostState, boostBusy])
 
-
-
       React.useEffect(() => {
 
         const listener = () => setPerfSnapshot({ ...perf })
@@ -10035,8 +9572,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         return () => perfListeners.delete(listener)
 
       }, [])
-
-
 
       React.useEffect(() => {
 
@@ -10065,8 +9600,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [rollbackLoading, setRollbackLoading] = React.useState(false)
 
       const [rollbackError, setRollbackError] = React.useState(null)
-
-
 
       const load = React.useCallback(async (refresh) => {
 
@@ -10098,15 +9631,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [])
 
-
-
       React.useEffect(() => {
 
         load(false)
 
       }, [load])
-
-
 
       // Restart only exists inside the desktop shell.
 
@@ -10115,8 +9644,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         setRestartReady(Boolean(DESKTOP_UPDATES))
 
       }, [])
-
-
 
       React.useEffect(() => {
 
@@ -10153,8 +9680,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [])
-
-
 
       // One update runs at a time: the lock rejects a second click while a batch or a
 
@@ -10213,8 +9738,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [])
-
-
 
       const updateOne = React.useCallback(async (row) => {
 
@@ -10287,8 +9810,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [applyUpdate, load, t, busy])
-
-
 
       const updateAll = React.useCallback(async () => {
 
@@ -10366,8 +9887,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [data, applyUpdate, load])
 
-
-
       // Rollback only for npm-installed plugins, and only one update flow at a time.
 
       const openRollback = React.useCallback(async (row) => {
@@ -10413,8 +9932,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [rollbackName])
-
-
 
       const installVersion = React.useCallback(async (row, version, ref) => {
 
@@ -10463,8 +9980,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [busy, load, t])
-
-
 
       const toggleRow = React.useCallback(async (row) => {
 
@@ -10516,8 +10031,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [busy, load, t])
 
-
-
       const enablePending = React.useCallback(async () => {
 
         const names = data && data.pending && Array.isArray(data.pending.disabled) ? data.pending.disabled : []
@@ -10547,8 +10060,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         await load(true)
 
       }, [data, load])
-
-
 
       const addSource = React.useCallback(async () => {
 
@@ -10598,8 +10109,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [gitUrl, addingSource, load])
 
-
-
       const removeSource = React.useCallback(async (repo) => {
 
         try {
@@ -10623,8 +10132,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [load])
-
-
 
       const loadGuide = React.useCallback(async (repo) => {
 
@@ -10661,8 +10168,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [guideRepo])
-
-
 
       const installSource = React.useCallback(async (item) => {
 
@@ -10712,8 +10217,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [sourceBusy, load, t, loadGuide])
 
-
-
       const openFolder = React.useCallback(async (target) => {
 
         try {
@@ -10744,8 +10247,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [])
 
-
-
       const loadTokenState = React.useCallback(async () => {
 
         try {
@@ -10764,15 +10265,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [])
 
-
-
       React.useEffect(() => {
 
         void loadTokenState()
 
       }, [loadTokenState])
-
-
 
       const saveToken = React.useCallback(async () => {
 
@@ -10814,8 +10311,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [tokenInput, t])
 
-
-
       const toggleSafeModeAuto = React.useCallback(async () => {
 
         const next = !(tokenState && tokenState.safeModeAuto)
@@ -10844,8 +10339,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [tokenState])
 
-
-
       const clearToken = React.useCallback(async () => {
 
         setNotice(null)
@@ -10873,8 +10366,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [])
-
-
 
       const installNpm = React.useCallback(async () => {
 
@@ -10928,8 +10419,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [npmSpec, installingNpm, load, t])
 
-
-
       const uninstallRow = React.useCallback(async (row) => {
 
         if (busy !== null) return
@@ -10980,8 +10469,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [busy, load, t])
 
-
-
       const reloadUi = () => {
 
         try {
@@ -10995,8 +10482,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }
-
-
 
       const restartNow = React.useCallback(async () => {
 
@@ -11015,8 +10500,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         setRestarting(false)
 
       }, [restarting, t])
-
-
 
       const toggleAutoUpdate = () => {
 
@@ -11040,8 +10523,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       const refreshDesktop = () => {
 
         if (!DESKTOP_UPDATES) return
@@ -11058,15 +10539,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       const autoKey = data
 
         ? data.plugins.filter((row) => row.updateAvailable).map((row) => `${row.name}@${row.latest}`).join('|')
 
         : ''
-
-
 
       React.useEffect(() => {
 
@@ -11079,8 +10556,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         updateAll()
 
       }, [autoUpdate, data, loading, busy, autoKey, updateAll])
-
-
 
       // A detected update is announced as the top banner, never as a popup.
 
@@ -11168,8 +10643,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, [data, autoUpdate, desktopState, t])
 
-
-
       const app = data ? data.app : null
 
       const rows = data ? data.plugins : []
@@ -11202,8 +10675,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       const desktopPhase = desktopState && desktopState.phase && desktopState.phase !== 'idle' ? desktopState : null
 
-
-
       // The app card follows the desktop shell's own updater, not the feed: a newer
 
       // version on the mirror/feed only counts when the shell reports it, because
@@ -11227,10 +10698,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const appNew = Boolean(app && bridgeUpdate)
 
       const appNext = appNew && desktopState && desktopState.version ? desktopState.version : (app ? app.latest : null)
-
-
-
-
 
       // 视频壁纸两三百 MB，标出来才知道「点了为什么要等」
 
@@ -11259,8 +10726,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }))
 
         .filter((group) => group.rows.length > 0)
-
-
 
       // 标签页：roving tabindex + 方向键 / Home / End。
 
@@ -11316,13 +10781,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }, label)
 
-
-
       return h('div', { className: 'uc-root', ref: rootRef, 'data-enter': entering ? '' : undefined },
 
         h('style', null, CSS),
-
-
 
         h('header', { className: 'uc-head' },
 
@@ -11337,8 +10798,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           ),
 
         ),
-
-
 
         h('div', { className: 'uc-tabs', role: 'tablist', 'aria-label': t('title') },
 
@@ -11355,8 +10814,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           tabButton('about', t('tabAbout')),
 
         ),
-
-
 
         // 首次加载用等高骨架（内容结构是可预测的，不该空转圈）；
 
@@ -11386,8 +10843,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
             : null,
 
-
-
         data && data.pending && Array.isArray(data.pending.disabled) && data.pending.disabled.length > 0
 
           ? h('div', { className: 'uc-notice uc-notice-err' },
@@ -11405,8 +10860,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
 
         notice
 
@@ -11436,8 +10889,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
           : null,
 
-
-
         tab === 'update' && loadError && !data
 
           ? h('div', { className: 'uc-card' },
@@ -11453,12 +10904,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
-
-
-
-
 
         app && tab === 'update'
 
@@ -11604,8 +11049,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
           : null,
 
-
-
         tab === 'update'
 
           ? h('section', { className: 'uc-card' },
@@ -11625,14 +11068,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
-
-
-
-
-
-
 
         tab === 'prompts' ? h(PromptsPanel, { t, locale: loc }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
 
@@ -11673,8 +11108,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             : null,
 
         ) : null,
-
-
 
         // 刷新 / 重启是「更新没生效」时的补救手段，不是常规路径，收进折叠区。
 
@@ -11719,8 +11152,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
 
         // 「更新」页只列有更新的那几行；全量列表在「插件」页。
 
@@ -11781,8 +11212,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
 
         tab === 'look'
 
@@ -12358,8 +11787,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
           : null,
 
-
-
         data && tab === 'plugins'
 
           ? h('section', { className: 'uc-card' },
@@ -12730,8 +12157,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
           : null,
 
-
-
         tab === 'plugins'
 
           ? h('section', { className: 'uc-card' },
@@ -12779,8 +12204,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
 
         data && tab === 'plugins'
 
@@ -12908,8 +12331,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
           : null,
 
-
-
         tab === 'plugins'
 
           ? h('section', { className: 'uc-card' },
@@ -12935,10 +12356,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
-
-
 
         tab === 'perf' ? h('section', { className: 'uc-card' },
 
@@ -13041,8 +12458,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
                 h('span', { className: 'uc-spark-cap' }, t('perfPeak', { ms: perfSnapshot.peak })),
 
               ),
-
-
 
               ),
 
@@ -13210,8 +12625,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         ) : null,
 
-
-
         tab === 'perf'
 
           ? h('section', { className: 'uc-card' },
@@ -13237,10 +12650,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
             )
 
           : null,
-
-
-
-
 
         tab === 'look' ? h('section', { className: 'uc-card' },
 
@@ -13318,8 +12727,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         ) : null,
 
-
-
         // 版本信息不折叠：版本号和入口是这一页最常看的东西，藏进折叠等于没有
 
         tab === 'about' ? h('section', { className: 'uc-card' },
@@ -13357,8 +12764,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           ),
 
         ) : null,
-
-
 
         tab === 'about' ? h('section', { className: 'uc-card' },
 
@@ -13488,8 +12893,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         ) : null,
 
-
-
         // 功能介绍：默认收起。它是一次性阅读内容，不该占日志的位置。
 
         tab === 'about' ? h('section', { className: 'uc-card' },
@@ -13552,8 +12955,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         ) : null,
 
-
-
         // 危险区：整个插件唯一一处红框。破坏性入口只出现一次，集中在这里。
 
         tab === 'about' ? h('section', { className: 'uc-danger-zone' },
@@ -13581,8 +12982,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           h('span', null, data ? relativeTime(data.checkedAt, t) : ''),
 
         ),
-
-
 
         // 卸载确认：不可逆操作，说清会丢什么，默认焦点在「取消」。
 
@@ -13662,8 +13061,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
           : null,
 
-
-
         // 恢复全部默认设置：破坏性但可重建，说明里只列会被清掉的项
 
         resetOpen
@@ -13738,8 +13135,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     }
 
-
-
     function renderRow(row, ctx) {
 
       const {
@@ -13753,8 +13148,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       } = ctx
 
       const updating = busy === row.name
-
-
 
       // 状态只在「需要你看一眼」的时候出现：
 
@@ -13782,8 +13175,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
             : null
 
-
-
       const selfRow = row.name === 'dsh-concierge'
 
       const canToggle = !selfRow
@@ -13807,8 +13198,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       )
 
       const open = extraOpen === row.name
-
-
 
       return h('div', { key: row.name, className: 'uc-row' },
 
@@ -14008,8 +13397,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     }
 
-
-
     function UpdateBanner(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -14019,8 +13406,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [actionError, setActionError] = React.useState(null)
 
       React.useEffect(() => bannerStore.subscribe(() => setState(bannerStore.get())), [])
-
-
 
       const runAction = async () => {
 
@@ -14042,8 +13427,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       // Success banners go away on their own even when they carry an action, so
 
       // a finished update cannot keep covering the chat.
@@ -14057,8 +13440,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         return () => clearTimeout(timer)
 
       }, [state])
-
-
 
       // The download/install progress lives inside this same top popup.
 
@@ -14099,8 +13480,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [])
-
-
 
       const phase = desktop && desktop.phase
 
@@ -14186,17 +13565,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       if (!state) return null
-
-
 
       const isUpdate = state.kind === 'update' || state.kind === 'restart' || state.kind === 'refresh'
 
       if (!isUpdate && (!Array.isArray(state.items) || state.items.length === 0)) return null
-
-
 
       const failed = isUpdate ? 0 : state.items.filter((item) => !item.ok).length
 
@@ -14225,8 +13598,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           ? 'uc-banner uc-banner-error'
 
           : 'uc-banner uc-banner-update'
-
-
 
       // 失败用 alert（立即打断播报）；成功和「有新版本」用 status（等当前播完再说）。
 
@@ -14352,8 +13723,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     }
 
-
-
     const SIDE_CSS = `
 
 .uc-help { position: relative; display: flex; }
@@ -14388,8 +13757,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 `
 
-
-
     function SidebarActions(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -14403,8 +13770,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const wrapRef = React.useRef(null)
 
       const btnRef = React.useRef(null)
-
-
 
       React.useEffect(() => {
 
@@ -14435,8 +13800,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
 
       }, [open])
-
-
 
       const toggle = () => {
 
@@ -14474,8 +13837,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       const reload = () => {
 
         try {
@@ -14490,8 +13851,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       }
 
-
-
       const restart = async () => {
 
         if (restarting) return
@@ -14503,8 +13862,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         if (!result.ok) setRestarting(false)
 
       }
-
-
 
       return h('div', { className: 'uc-help', ref: wrapRef },
 
@@ -14664,8 +14021,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     }
 
-
-
     return {
 
       inject: ['slots', 'theme'],
@@ -14677,8 +14032,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         // Access `locale` through get(): a service not named in `inject` throws on property access.
 
         const loc = typeof ctx.get === 'function' ? ctx.get('locale') : undefined
-
-
 
         readPerfPrefs()
 
@@ -14714,8 +14067,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         installResizeShield()
 
-
-
         readTyperPrefs()
 
         const typerRestores = []
@@ -14744,11 +14095,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         }
 
-
-
         if (!slots || typeof slots.inject !== 'function') return
-
-
 
         let t = (key, vars) => {
 
@@ -14806,13 +14153,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         }
 
-
-
         startBackgroundCheck(t)
-
-
-
-
 
         if (loc && typeof loc.register === 'function') {
 
@@ -14842,8 +14183,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         }
 
-
-
         slots.inject('settings.section', () => slots.register({
 
           name: 'settings.section',
@@ -14859,8 +14198,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           inject: () => ({ t, locale: loc }),
 
         }, UpdateCenter))
-
-
 
         slots.inject('sidebar.footer.action', () => slots.register({
 
@@ -14878,8 +14215,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         }, SidebarActions))
 
-
-
         slots.inject('shell.overlay', () => slots.register({
 
           name: 'shell.overlay',
@@ -14896,10 +14231,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         }, UpdateBanner))
 
-
-
-
-
       },
 
     }
@@ -14907,5 +14238,4 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   },
 
 })
-
-
+

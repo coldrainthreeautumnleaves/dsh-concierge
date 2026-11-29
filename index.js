@@ -1542,15 +1542,19 @@ async function listWeWallpapers() {
     const type = String(project.type || '').toLowerCase()
     const file = String(project.file || '')
     const media = WE_MEDIA.test(file) ? path.join(dir, file) : ''
-    // 优先用转好的 1080p 版本（同目录下的 1080p.mp4）。
-    // 4K60 源在 2560 宽的窗口里每帧解码 712 万像素、丢掉一半再缩，
-    // 而且 20 秒就循环一次、每次回头都是一次 seek —— 这是卡顿的根源。
-    // 转码后体积约 1/25、解码量约 1/7，体感差别很大。
+    // 优先 1440p（2560×1676），其次 1080p，最后原片。
+    // 1440p 和 2560 宽的窗口是 1:1，不放大；1080p 要放大 1.33 倍，所以糊。
+    // 原片 3300×2160 @60fps 实时解码撑不住（实测会顿），所以不用。
     let mediaPath = media
     if (media) {
-      const scaled = path.join(path.dirname(media), '1080p.mp4')
-      const scaledInfo = await statOf(scaled).catch(() => null)
-      if (scaledInfo && scaledInfo.isFile()) mediaPath = scaled
+      for (const name of ['1440p.mp4', '1080p.mp4']) {
+        const scaled = path.join(path.dirname(media), name)
+        const scaledInfo = await statOf(scaled).catch(() => null)
+        if (scaledInfo && scaledInfo.isFile()) {
+          mediaPath = scaled
+          break
+        }
+      }
     }
     const mediaInfo = mediaPath ? await statOf(mediaPath).catch(() => null) : null
     const mediaOk = Boolean(mediaInfo && mediaInfo.isFile())

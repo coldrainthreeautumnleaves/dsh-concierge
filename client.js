@@ -2229,9 +2229,10 @@ function stopFpsProbe() {
 
     // 像素总量上限。这不是「能画多大」的余量，而是「能画多快」的账：
     // 壁纸每帧要铺满整屏，和界面合成抢同一块核显，像素数直接换算成每帧的
-    // 填充时间。3840×2160（830 万）在核显上会把整页压到二十几帧；封到
-    // 2560×1440（370 万）之后，2K 屏正好是物理像素 1:1，既不过采样也不糊。
-    const SCENE_MAX_PIXELS = 2560 * 1440
+    // 填充时间。3840×2160（830 万）会把整页压到二十几帧，2560×1440（370 万）
+    // 也还不够，先按 1920×1080（207 万）来 —— 在 2K 屏上是 1.33 倍放大，
+    // 肉眼能看出软一点，但这是能换到的帧率。
+    const SCENE_MAX_PIXELS = 1920 * 1080
 
     // 降分辨率重试的总次数上限。超过就认了，退回静态图。
     const SCENE_MAX_RETRIES = 2
@@ -2669,7 +2670,9 @@ function stopFpsProbe() {
           // 面积封顶：满 DPR 在 2K 窗口上就是 1470 万像素，核显跑不动、首帧超时。
           // 封到 4K 量级之后仍然比 1 倍清晰得多。
           const areaCap = Math.sqrt(SCENE_MAX_PIXELS / (cssW * cssH))
-          const dpr = Math.max(1, Math.min(hostDpr, areaCap, sceneDprScale))
+          // 下限放到 0.5：封顶到 1080p 之后，2560 宽的窗口算出来是 0.75 倍，
+          // 比 1 还小 —— 这不是笔误，是「宁可放大也别掉帧」的取舍。
+          const dpr = Math.max(0.5, Math.min(hostDpr, areaCap, sceneDprScale))
           live.dpr = dpr
           post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS, dpr })
           return

@@ -1871,6 +1871,89 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
+/* ── 帧率诊断 ────────────────────────────────────────────────────────────
+   每 5 秒打一行，回答「卡的是壁纸还是整页」这个反复争论的问题：
+
+     ui   整页帧率（requestAnimationFrame 实际回调次数）
+     web  壁纸视频自己真正呈现的帧数（requestVideoFrameCallback）
+     cap  当前上限
+
+   判读：
+     web 低、ui 正常  → 壁纸自己的开销（解码/合成跟不上）
+     ui 也低          → 整页代价（正文重绘、滚动、布局在抢）
+
+   只在有视频壁纸时跑，没有视频就完全不启动，不占任何东西。 */
+let fpsProbe = null
+
+function startFpsProbe() {
+  if (fpsProbe || typeof window === 'undefined') return
+  if (typeof window.requestAnimationFrame !== 'function') return
+  const probe = { raf: 0, frames: 0, webFrames: 0, last: performance.now(), timer: 0, video: null, rvfcId: 0, alive: true }
+  fpsProbe = probe
+
+  const tick = () => {
+    if (!probe.alive) return
+    probe.frames += 1
+    probe.raf = window.requestAnimationFrame(tick)
+  }
+  probe.raf = window.requestAnimationFrame(tick)
+
+  // 视频真正呈现的帧数。没有 rVFC 就退回 getVideoPlaybackQuality。
+  const watchVideo = () => {
+    if (!probe.alive) return
+    const video = document.querySelector('#dsh-concierge-glass video')
+    if (video !== probe.video) {
+      probe.video = video
+      probe.webFrames = 0
+      if (video && typeof video.requestVideoFrameCallback === 'function') {
+        const onFrame = () => {
+          if (!probe.alive || probe.video !== video) return
+          probe.webFrames += 1
+          video.requestVideoFrameCallback(onFrame)
+        }
+        video.requestVideoFrameCallback(onFrame)
+      }
+    }
+    probe.timer = setTimeout(watchVideo, 1000)
+  }
+  watchVideo()
+
+  const report = setInterval(() => {
+    if (!probe.alive) return
+    const now = performance.now()
+    const elapsed = (now - probe.last) / 1000
+    if (elapsed < 4) return
+    const ui = Math.round(probe.frames / elapsed)
+    let web = null
+    const video = probe.video
+    if (video && typeof video.requestVideoFrameCallback === 'function') {
+      web = Math.round(probe.webFrames / elapsed)
+    } else if (video && typeof video.getVideoPlaybackQuality === 'function') {
+      const q = video.getVideoPlaybackQuality()
+      web = Math.round((q.totalVideoFrames - (probe.lastQuality || 0)) / elapsed)
+      probe.lastQuality = q.totalVideoFrames
+    }
+    const capped = video && video.playbackRate !== 1 ? String(video.playbackRate) : '—'
+    console.log('[concierge:fps] ui=' + ui + ' web=' + (web === null ? '—' : web) + ' cap=' + capped + ' paused=' + (video ? video.paused : '—'))
+    probe.frames = 0
+    probe.webFrames = 0
+    probe.last = now
+  }, 5000)
+
+  probe.stop = () => {
+    probe.alive = false
+    try { window.cancelAnimationFrame(probe.raf) } catch { /* 忽略 */ }
+    try { clearTimeout(probe.timer) } catch { /* 忽略 */ }
+    try { clearInterval(report) } catch { /* 忽略 */ }
+    fpsProbe = null
+  }
+}
+
+function stopFpsProbe() {
+  if (fpsProbe && typeof fpsProbe.stop === 'function') fpsProbe.stop()
+  fpsProbe = null
+}
+
     function syncWallVideo() {
 
       const node = typeof document !== 'undefined' && document.querySelector('#dsh-concierge-glass video')
@@ -2050,6 +2133,7 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
           video.load()
         } catch { /* 忽略 */ }
         video.remove()
+        stopFpsProbe()
 
       }
 
@@ -2247,6 +2331,7 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         }, { once: true })
 
         media.appendChild(node)
+        startFpsProbe()
 
         bindWallVideo(node)
 

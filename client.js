@@ -2207,11 +2207,12 @@ function stopFpsProbe() {
     const SCENE_FAIL_LIMIT = 50
 
     // 壁纸帧率。分辨率不降，清晰度不动；能让给界面的只有「每秒画几次」。
-    // 15 帧对场景壁纸来说是「能看出在动、但不是丝滑」，比糊强。
     const SCENE_FPS = 15
 
-    // 交互进行中的壁纸帧率。界面在这几秒里比壁纸重要，把 GPU 让出去。
-    const SCENE_FPS_BUSY = 10
+    // 交互时也**不再降档**。原来这里是 10，想让界面优先；实际效果是帧率在
+    // 两档之间来回切，而每次 setFps 都会重排引擎的渲染循环 —— 画面看着像
+    // 卡住。帧率稳定比「省那几帧」重要得多。
+    const SCENE_FPS_BUSY = 15
 
     // 最后一次交互多久之后算「静止」。1.2 秒：够覆盖一次滚动的惯性尾巴，
     // 又不会让用户觉得壁纸反应迟钝。
@@ -2643,25 +2644,38 @@ function stopFpsProbe() {
       document.addEventListener('input', markActive, { passive: true })
 
       // 流式输出：对话区每个 token 都会改 DOM。只更新时间戳，别的什么都不做。
+      //
+      // 注意这里**不能**拿 document.body 兜底。页面本身一直在变（状态栏的
+      // token 计数、缓存命中率、时钟），监听 body 等于把「整页任何动静」都
+      // 当成「用户在操作」，于是帧率在两个档之间反复切换，每切一次引擎都要
+      // 重排渲染循环 —— 表现就是画面卡住不动。找不到对话区就不监听。
       if (typeof MutationObserver === 'function') {
-        activityObserver = new MutationObserver(markActive)
         try {
-          const flow = document.querySelector('[data-slot="conversation.chat.flow"]') || document.body
-          activityObserver.observe(flow, { childList: true, subtree: true, characterData: true })
+          const flow = document.querySelector('[data-slot="conversation.chat.flow"]')
+          if (flow) {
+            activityObserver = new MutationObserver(markActive)
+            activityObserver.observe(flow, { childList: true, subtree: true, characterData: true })
+          }
         } catch {
           /* 结构不认识就算了，剩下那几个事件也够用 */
         }
       }
 
+      // 帧率切换要克制。setFps 会重排引擎的渲染循环，来回切等于不断打断它；
+      // 两次切换之间至少隔 3 秒，且只在档位真的变了才发。
+      let lastFpsSwitch = 0
       const syncFps = () => {
         if (sceneLive !== live || live.stopped) return
         const busy = Date.now() - lastActivity < SCENE_BUSY_MS
         const want = busy ? SCENE_FPS_BUSY : SCENE_FPS
         if (want === currentFps) return
+        const now = Date.now()
+        if (now - lastFpsSwitch < 3000) return
+        lastFpsSwitch = now
         currentFps = want
         post({ type: 'fps', fps: want })
       }
-      live.fpsTimer = setInterval(syncFps, 400)
+      live.fpsTimer = setInterval(syncFps, 500)
 
       const onVisibility = () => setReason('hidden', document.visibilityState === 'hidden')
       const onBlur = () => setReason('blur', true)

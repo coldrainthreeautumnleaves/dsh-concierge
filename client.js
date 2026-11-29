@@ -2206,10 +2206,12 @@ function stopFpsProbe() {
 
     const SCENE_FAIL_LIMIT = 50
 
-    const SCENE_FPS = 24
+    // 壁纸帧率。分辨率不降，清晰度不动；能让给界面的只有「每秒画几次」。
+    // 15 帧对场景壁纸来说是「能看出在动、但不是丝滑」，比糊强。
+    const SCENE_FPS = 15
 
     // 交互进行中的壁纸帧率。界面在这几秒里比壁纸重要，把 GPU 让出去。
-    const SCENE_FPS_BUSY = 12
+    const SCENE_FPS_BUSY = 10
 
     // 最后一次交互多久之后算「静止」。1.2 秒：够覆盖一次滚动的惯性尾巴，
     // 又不会让用户觉得壁纸反应迟钝。
@@ -2228,11 +2230,10 @@ function stopFpsProbe() {
     const SCENE_STALL_FAIL_TICKS = 10
 
     // 像素总量上限。这不是「能画多大」的余量，而是「能画多快」的账：
-    // 壁纸每帧要铺满整屏，和界面合成抢同一块核显，像素数直接换算成每帧的
-    // 填充时间。3840×2160（830 万）会把整页压到二十几帧，2560×1440（370 万）
-    // 也还不够，先按 1920×1080（207 万）来 —— 在 2K 屏上是 1.33 倍放大，
-    // 肉眼能看出软一点，但这是能换到的帧率。
-    const SCENE_MAX_PIXELS = 1920 * 1080
+    // 壁纸每帧要铺满整屏，和界面合成抢同一块核显。3840×2160（830 万）会把
+    // 整页压到二十几帧；2560×1440（370 万）是 2K 屏的物理像素 1:1 —— 再往下
+    // 就是拿清晰度换帧率，那条不换。帧率才是可以动的那一项。
+    const SCENE_MAX_PIXELS = 2560 * 1440
 
     // 降分辨率重试的总次数上限。超过就认了，退回静态图。
     const SCENE_MAX_RETRIES = 2
@@ -2670,9 +2671,8 @@ function stopFpsProbe() {
           // 面积封顶：满 DPR 在 2K 窗口上就是 1470 万像素，核显跑不动、首帧超时。
           // 封到 4K 量级之后仍然比 1 倍清晰得多。
           const areaCap = Math.sqrt(SCENE_MAX_PIXELS / (cssW * cssH))
-          // 下限放到 0.5：封顶到 1080p 之后，2560 宽的窗口算出来是 0.75 倍，
-          // 比 1 还小 —— 这不是笔误，是「宁可放大也别掉帧」的取舍。
-          const dpr = Math.max(0.5, Math.min(hostDpr, areaCap, sceneDprScale))
+          // 下限保 1：不做低于 1 倍的降采样。宁可壁纸帧率低，也不让它糊。
+          const dpr = Math.max(1, Math.min(hostDpr, areaCap, sceneDprScale))
           live.dpr = dpr
           post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS, dpr })
           return

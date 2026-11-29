@@ -6494,6 +6494,7 @@ window.addEventListener('resize', () => {
       tabPlugins: '插件',
 
       tabLook: '外观',
+    tabPrompts: '提示词',
 
       tabPerf: '性能',
 
@@ -7113,6 +7114,7 @@ window.addEventListener('resize', () => {
       tabPlugins: 'Plugins',
 
       tabLook: 'Appearance',
+    tabPrompts: 'Prompts',
 
       tabPerf: 'Performance',
 
@@ -10244,7 +10246,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
       // 之前只有 role="tab" 和 aria-selected，键盘进不去也切不动。
 
-      const TAB_ORDER = ['update', 'plugins', 'look', 'perf', 'about']
+      const TAB_ORDER = ['update', 'plugins', 'look', 'prompts', 'perf', 'about']
 
       const tabButton = (key, label) => h('button', {
 
@@ -10325,6 +10327,8 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           tabButton('plugins', t('tabPlugins')),
 
           tabButton('look', t('tabLook')),
+
+          tabButton('prompts', t('tabPrompts')),
 
           tabButton('perf', t('tabPerf')),
 
@@ -10610,7 +10614,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 
 
-        tab === 'update' ? h('div', { className: 'uc-toolbar' },
+        tab === 'prompts' ? h('div', { className: 'uc-stack' },
+              h('section', { className: 'uc-card' },
+                h('div', { className: 'uc-group-head' }, h('h3', null, t('tabPrompts'))),
+                h('p', { className: 'uc-note' },
+                  '提示词、全局记忆、知识库、索引 —— 四块分别对应「每轮注入」和「按需检索」两类。'),
+                h('p', { className: 'uc-note' },
+                  '骨架已就位，存储和界面在下几轮接上。'),
+              ),
+            ) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
 
           h('button', {
 

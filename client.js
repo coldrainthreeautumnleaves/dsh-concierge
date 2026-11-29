@@ -2202,6 +2202,13 @@ function stopFpsProbe() {
 
     const SCENE_FPS = 30
 
+    // 交互进行中的壁纸帧率。界面在这几秒里比壁纸重要，把 GPU 让出去。
+    const SCENE_FPS_BUSY = 15
+
+    // 最后一次交互多久之后算「静止」。1.2 秒：够覆盖一次滚动的惯性尾巴，
+    // 又不会让用户觉得壁纸反应迟钝。
+    const SCENE_BUSY_MS = 1200
+
     const SCENE_FIRST_FRAME_MS = 12000
 
     // 首帧预算会被「载荷还在传」延长：130MB 的包冷读要 4s+，慢盘上超 8s 很正常。
@@ -2214,9 +2221,11 @@ function stopFpsProbe() {
 
     const SCENE_STALL_FAIL_TICKS = 10
 
-    // 像素总量上限。DPR 2 的 2560 宽窗口是 5120×2880（1470 万像素），核显
-    // 扛不住，首帧直接超时。这里按面积封顶到 4K 量级，清晰度仍然远好于 1 倍。
-    const SCENE_MAX_PIXELS = 3840 * 2160
+    // 像素总量上限。这不是「能画多大」的余量，而是「能画多快」的账：
+    // 壁纸每帧要铺满整屏，和界面合成抢同一块核显，像素数直接换算成每帧的
+    // 填充时间。3840×2160（830 万）在核显上会把整页压到二十几帧；封到
+    // 2560×1440（370 万）之后，2K 屏正好是物理像素 1:1，既不过采样也不糊。
+    const SCENE_MAX_PIXELS = 2560 * 1440
 
     // 降分辨率重试的总次数上限。超过就认了，退回静态图。
     const SCENE_MAX_RETRIES = 2
@@ -2574,6 +2583,50 @@ function stopFpsProbe() {
         syncPause()
       }
 
+      /* ── 交互让路 ─────────────────────────────────────────────────────
+       *
+       * 整页掉到二十几帧，瓶颈在 GPU 填充率：壁纸每帧要铺满整屏，和界面
+       * 合成抢同一块核显。沙箱 iframe 隔离的是**主线程**，隔离不了 GPU，
+       * 所以光靠进程隔离治不好这个。
+       *
+       * 但看壁纸和用界面不是同时发生的：静止时该给满帧，一旦开始滚动、
+       * 打字、或者模型正在流式输出，界面比壁纸重要得多。这里在这些时刻
+       * 把壁纸降到一半帧率，把 GPU 让回去。
+       */
+      let lastActivity = Date.now()
+      let currentFps = SCENE_FPS
+      let activityObserver = null
+
+      const markActive = () => {
+        lastActivity = Date.now()
+      }
+
+      window.addEventListener('scroll', markActive, { passive: true, capture: true })
+      window.addEventListener('wheel', markActive, { passive: true, capture: true })
+      window.addEventListener('keydown', markActive, { passive: true })
+      document.addEventListener('input', markActive, { passive: true })
+
+      // 流式输出：对话区每个 token 都会改 DOM。只更新时间戳，别的什么都不做。
+      if (typeof MutationObserver === 'function') {
+        activityObserver = new MutationObserver(markActive)
+        try {
+          const flow = document.querySelector('[data-slot="conversation.chat.flow"]') || document.body
+          activityObserver.observe(flow, { childList: true, subtree: true, characterData: true })
+        } catch {
+          /* 结构不认识就算了，剩下那几个事件也够用 */
+        }
+      }
+
+      const syncFps = () => {
+        if (sceneLive !== live || live.stopped) return
+        const busy = Date.now() - lastActivity < SCENE_BUSY_MS
+        const want = busy ? SCENE_FPS_BUSY : SCENE_FPS
+        if (want === currentFps) return
+        currentFps = want
+        post({ type: 'fps', fps: want })
+      }
+      live.fpsTimer = setInterval(syncFps, 400)
+
       const onVisibility = () => setReason('hidden', document.visibilityState === 'hidden')
       const onBlur = () => setReason('blur', true)
       const onFocus = () => setReason('blur', false)
@@ -2651,6 +2704,20 @@ function stopFpsProbe() {
         live.watchdog = 0
         if (live.frameReadyTimer) clearTimeout(live.frameReadyTimer)
         live.frameReadyTimer = 0
+        if (live.fpsTimer) clearInterval(live.fpsTimer)
+        live.fpsTimer = 0
+        if (activityObserver) {
+          try {
+            activityObserver.disconnect()
+          } catch {
+            /* ignore */
+          }
+          activityObserver = null
+        }
+        window.removeEventListener('scroll', markActive, { capture: true })
+        window.removeEventListener('wheel', markActive, { capture: true })
+        window.removeEventListener('keydown', markActive)
+        document.removeEventListener('input', markActive)
         document.removeEventListener('visibilitychange', onVisibility)
         window.removeEventListener('blur', onBlur)
         window.removeEventListener('focus', onFocus)

@@ -8492,6 +8492,19 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-field-note { margin: 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
 
+
+/* 这四条原来被塞进 BANNER_CSS（按需挂载的横幅样式表），
+   没横幅时整段不在 DOM 里，所以它们一直没生效。放回主样式表。 */
+.uc-stack { display: flex; flex-direction: column; gap: 12px; }
+
+.uc-note { margin: 0; padding: 12px 16px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+
+.uc-notice-inline { margin: 0 16px 12px; }
+
+.uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
+
+
+
 `
 
 
@@ -8557,15 +8570,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 @keyframes uc-indeterminate{0%{margin-left:-30%}100%{margin-left:100%}}
 
 /* 提示词页：四块共用的堆叠、说明文字与表单骨架。沿用上面的 token，不引入新色板。 */
-
-.uc-stack { display: flex; flex-direction: column; gap: 12px; }
-
-.uc-note { margin: 0; padding: 12px 16px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
-
-.uc-notice-inline { margin: 0 16px 12px; }
-
-.uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
-
 
 `
 

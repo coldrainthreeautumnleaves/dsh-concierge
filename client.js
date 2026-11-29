@@ -1862,6 +1862,18 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     let wallVideoBattery = null
 
+    // 窗口有没有焦点。用事件维护而不是每次问 document.hasFocus()：
+    // webview 里的 hasFocus 偶尔滞后一拍，blur/focus 事件更及时。
+    let wallFocused = true
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+
+      window.addEventListener('blur', () => { wallFocused = false; syncWallVideo() })
+
+      window.addEventListener('focus', () => { wallFocused = true; syncWallVideo() })
+
+    }
+
     function wallVideoShouldPause() {
 
       // 壁纸不再因为「电池」暂停。
@@ -1880,7 +1892,12 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
       // 真要省电，用户可以直接把壁纸切成预设渐变或图片，比这条不可靠的判断靠谱。
 
-      return false
+      // 但「窗口看不见」这条是可靠的，必须停：最小化、切到别的应用、被完全
+      // 遮住时，视频还在按源帧率解码 —— 白烧核显和内存带宽。场景壁纸的暂停
+      // 策略也是 visibilitychange + blur，两边保持一致。
+      if (typeof document !== 'undefined' && document.hidden) return true
+
+      return !wallFocused
 
     }
 
@@ -2052,6 +2069,20 @@ function stopFpsProbe() {
           syncWallVideo()
 
         }).catch(() => {})
+
+      }
+
+      // 页签切回来 / 页面重新可见时立刻同步一次，不用等两秒的看门狗。
+      if (typeof document !== 'undefined') {
+
+        document.addEventListener('visibilitychange', syncWallVideo)
+
+      }
+
+      // 启动时校准一次焦点：如果窗口本来就在后台，第一帧就别启动解码。
+      if (typeof document !== 'undefined' && typeof document.hasFocus === 'function') {
+
+        wallFocused = document.hasFocus()
 
       }
 
@@ -2742,6 +2773,29 @@ function stopFpsProbe() {
         // 加载失败就保持原样，别留一块黑的
 
         node.addEventListener('error', () => {
+
+          // 解不了时把原因说出来，别只留一块预览图让人猜。
+          // WE 里 HEVC(H.265) 的视频壁纸不少：Chrome 带解码器能播，Edge 不带就黑屏。
+          // canPlayType 返回空串 = 这个浏览器没有对应解码器。
+          try {
+
+            const mime = node.currentSrc || node.src || ''
+
+            const hevc = /\.(hevc|h265)/i.test(mime) || (!node.canPlayType('video/mp4; codecs="hvc1"') && !node.canPlayType('video/mp4; codecs="hev1"'))
+
+            if (hevc && /\.(mp4|mov)/i.test(mime)) {
+
+              console.warn('[dsh-concierge] 视频壁纸解码失败：这张可能是 HEVC/H.265，当前浏览器不带该解码器。已退回预览图。')
+
+            } else {
+
+              const detail = node.error && node.error.message ? node.error.message : (node.error && node.error.code) || '未知错误'
+
+              console.warn('[dsh-concierge] 视频壁纸解码失败：' + detail + '。已退回预览图。')
+
+            }
+
+          } catch { /* 诊断本身不能影响退回 */ }
 
           node.remove()
 

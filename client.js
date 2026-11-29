@@ -2206,18 +2206,6 @@ function stopFpsProbe() {
           media.style.backgroundPosition = 'center'
 
           markCustom(true)
-          // 非视频类壁纸（scene / web / 动图）只能拿到 WE 的 preview 缩略图，
-          // 有时只有 192×192，铺满 2560 宽等于放大十几倍，看着就是一片软/糊。
-          // 这种图放大后没有可看的信息，模糊处理之后反而像有意为之的柔和背景，
-          // 比硬放大清楚得多。只对真正的小图这么做，够大的图不动。
-          if (probe.naturalWidth && probe.naturalWidth < 1400) {
-            media.style.filter = 'blur(26px) saturate(1.08)'
-            media.dataset.dshSoftWall = '1'
-            } else {
-              // 换到一张够大的图时必须撤掉模糊，否则会一直糊着。
-              media.style.filter = ''
-              delete media.dataset.dshSoftWall
-            }
 
         }
 

@@ -10827,7 +10827,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
               h('span', { className: 'uc-sr-only' }, t('loading')),
 
-              [0, 1, 2, 3].map((i) => h('div', { key: i, className: 'uc-skeleton-row' },
+              // 一张占位卡片就够。原来画了四张，看起来像「有四个东西在加载」，
+          // 实际只有一个检查请求在跑。
+          [0].map((i) => h('div', { key: i, className: 'uc-skeleton-row' },
 
                 h('div', { className: 'uc-skeleton-bar', style: { width: '38%' } }),
 

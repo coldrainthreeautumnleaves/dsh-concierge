@@ -2007,6 +2007,28 @@ function stopFpsProbe() {
   fpsProbe = null
 }
 
+/* 量一段窗口内的真实帧率。用 rAF 的回报次数算 —— 它就是「浏览器实际画了
+ * 多少帧」，比任何估算都直接。动态壁纸该不该留，判据是这个数。 */
+function measurePageFps(ms, done) {
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    done(0)
+    return
+  }
+  let frames = 0
+  let raf = 0
+  const start = performance.now()
+  const tick = () => {
+    frames += 1
+    const elapsed = performance.now() - start
+    if (elapsed >= ms) {
+      done(Math.round(frames / (elapsed / 1000)))
+      return
+    }
+    raf = window.requestAnimationFrame(tick)
+  }
+  raf = window.requestAnimationFrame(tick)
+}
+
     function syncWallVideo() {
 
       const node = typeof document !== 'undefined' && document.querySelector('#dsh-concierge-glass video')
@@ -2207,12 +2229,23 @@ function stopFpsProbe() {
     const SCENE_FAIL_LIMIT = 50
 
     // 壁纸帧率。分辨率不降，清晰度不动；能让给界面的只有「每秒画几次」。
-    const SCENE_FPS = 15
+    const SCENE_FPS = 24
 
     // 交互时也**不再降档**。原来这里是 10，想让界面优先；实际效果是帧率在
     // 两档之间来回切，而每次 setFps 都会重排引擎的渲染循环 —— 画面看着像
     // 卡住。帧率稳定比「省那几帧」重要得多。
-    const SCENE_FPS_BUSY = 15
+    const SCENE_FPS_BUSY = 24
+
+    // 动态壁纸的准入线：开起来之后整页还保不住这个帧率，就说明它不值得，
+    // 直接退回静态图。120Hz 屏满血是 110 左右，掉到 45 以下已经是肉眼可感的卡。
+    const SCENE_MIN_PAGE_FPS = 45
+
+    // 挂载后等多久再测。要给首帧、纹理上传、粒子装配留出时间，
+    // 太早测到的都是启动开销。
+    const SCENE_FPS_SETTLE_MS = 3500
+
+    // 测多久。2 秒足够滤掉单帧抖动，又不至于让用户等太久。
+    const SCENE_FPS_SAMPLE_MS = 2000
 
     // 最后一次交互多久之后算「静止」。1.2 秒：够覆盖一次滚动的惯性尾巴，
     // 又不会让用户觉得壁纸反应迟钝。
@@ -2294,14 +2327,21 @@ function stopFpsProbe() {
     }
 
     // 动态壁纸（视频 / 场景）现在允不允许。
-    //   'auto' = 按显卡：核显和软渲染只给静态图，独显放开
-    //   'on'   = 强制允许（用户自己承担帧率）
+    //   'auto' = 允许尝试，由**实测帧率**裁决去留（挂载后量整页帧率，
+    //            保不住 SCENE_MIN_PAGE_FPS 就退回静态并记住这张）。
+    //            只有软件渲染直接不给 —— 那个必然跑不动，没必要试。
+    //   'on'   = 强制保留，跳过帧率检查
     //   'off'  = 强制只给静态图
     function dynamicWallpapersAllowed() {
       const pref = look && look.wallDynamic
       if (pref === 'on') return true
       if (pref === 'off') return false
-      return gpuInfo().tier === 'discrete'
+      return !gpuInfo().software
+    }
+
+    // 是否跳过帧率准入检查（用户明确要求强制保留时才跳）。
+    function dynamicFpsGateDisabled() {
+      return look && look.wallDynamic === 'on'
     }
 
     let sceneLive = null
@@ -2553,6 +2593,21 @@ function stopFpsProbe() {
         return true
       }
 
+      // 太慢，主动退回静态图。和 fail 的区别是：这不是「渲染失败」，是
+      // 「不值得」—— 降分辨率能救，但那要拿清晰度换，用户已经说了不换。
+      // 所以直接认了，并记进失败记忆，下次选这张直接给静态图。
+      const giveUpToStatic = (reason) => {
+        if (live.failed || sceneLive !== live) return
+        live.failed = true
+        rememberSceneFailure(id)
+        disposeSceneLive()
+        restoreFallback()
+        if (typeof document !== 'undefined') delete document.documentElement.dataset.dshWallVideo
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[dsh-concierge] 动态壁纸' + reason + '，已退回静态图')
+        }
+      }
+
       const armWatchdog = () => {
         if (live.watchdog) clearTimeout(live.watchdog)
         live.watchdog = setTimeout(async () => {
@@ -2729,6 +2784,26 @@ function stopFpsProbe() {
           media.style.removeProperty('background-size')
           media.style.removeProperty('background-position')
           syncPause()
+          // 出画之后验一次「值不值」：等它稳定下来，量整页真实帧率。
+          // 壁纸自己跑得动不代表整页还能用 —— 判据必须是界面还顺不顺。
+          live.fpsCheckTimer = setTimeout(() => {
+            if (sceneLive !== live || live.failed || live.stopped) return
+            // 用户明确要求「始终允许」时不测，直接留。
+            if (dynamicFpsGateDisabled()) return
+            measurePageFps(SCENE_FPS_SAMPLE_MS, (fps) => {
+              if (sceneLive !== live || live.failed || live.stopped) return
+              if (fps >= SCENE_MIN_PAGE_FPS) {
+                live.pageFps = fps
+                if (typeof console !== 'undefined' && console.log) {
+                  console.log('[dsh-concierge] 动态壁纸准入：整页 ' + fps + ' 帧，保留')
+                }
+                return
+              }
+              // 太慢。记进失败记忆，下次选这张直接给静态图，不再重复试。
+              live.pageFps = fps
+              giveUpToStatic('整页只有 ' + fps + ' 帧（门槛 ' + SCENE_MIN_PAGE_FPS + '）')
+            })
+          }, SCENE_FPS_SETTLE_MS)
           return
         }
         if (data.type === 'failed') {
@@ -2757,6 +2832,8 @@ function stopFpsProbe() {
         live.frameReadyTimer = 0
         if (live.fpsTimer) clearInterval(live.fpsTimer)
         live.fpsTimer = 0
+        if (live.fpsCheckTimer) clearTimeout(live.fpsCheckTimer)
+        live.fpsCheckTimer = 0
         sceneFpsForProbe = -1
         stopFpsProbe()
         if (activityObserver) {
@@ -6930,7 +7007,7 @@ window.addEventListener('resize', () => {
 
       lookWallDynamic: '动态壁纸',
 
-      lookWallDynamicHint: '自动：核显只给静态图，独显才放开动态。核显跑 2K 场景只有个位数帧，画面会看着像静止，不如直接给静态图。',
+      lookWallDynamicHint: '自动：开起来之后量整页帧率，保不住 45 帧就退回静态图，并记住这张壁纸不再重试。始终允许会跳过这个检查。',
 
       lookWallDynamicAuto: '自动（按显卡）',
 
@@ -7628,7 +7705,7 @@ window.addEventListener('resize', () => {
 
       lookWallDynamic: 'Animated wallpapers',
 
-      lookWallDynamicHint: 'Auto: still images only on integrated graphics, animated allowed on discrete cards. A 2K scene runs at single-digit frames on integrated graphics, which reads as frozen.',
+      lookWallDynamicHint: 'Auto: measures the page frame rate after it starts and falls back to a still image below 45 frames, remembering that wallpaper. Always allow skips the check.',
 
       lookWallDynamicAuto: 'Auto (by graphics)',
 

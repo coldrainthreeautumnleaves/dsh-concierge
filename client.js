@@ -2202,7 +2202,7 @@ function stopFpsProbe() {
 
     const SCENE_FPS = 30
 
-    const SCENE_FIRST_FRAME_MS = 8000
+    const SCENE_FIRST_FRAME_MS = 12000
 
     // 首帧预算会被「载荷还在传」延长：130MB 的包冷读要 4s+，慢盘上超 8s 很正常。
     // 把「在下载」误判成「渲染不出来」会永久拉黑这张壁纸，所以最多再给 6 轮。
@@ -2213,6 +2213,19 @@ function stopFpsProbe() {
     const SCENE_STALL_RESUME_TICKS = 5
 
     const SCENE_STALL_FAIL_TICKS = 10
+
+    // 像素总量上限。DPR 2 的 2560 宽窗口是 5120×2880（1470 万像素），核显
+    // 扛不住，首帧直接超时。这里按面积封顶到 4K 量级，清晰度仍然远好于 1 倍。
+    const SCENE_MAX_PIXELS = 3840 * 2160
+
+    // 降分辨率重试的总次数上限。超过就认了，退回静态图。
+    const SCENE_MAX_RETRIES = 2
+
+    // 这次会话里的降级上限：初始不限制，超时一次后压到 1 倍（DPR 1 是实测能跑的下限，
+    // 再低就比静态图还糊）。不写进存储 —— 换机器、换壁纸都该从满分辨率重新试。
+    let sceneDprScale = Number.POSITIVE_INFINITY
+
+    let sceneRetryCount = 0
 
     let sceneEnginePromise = null
 
@@ -2248,20 +2261,40 @@ function stopFpsProbe() {
 
     let sceneLive = null
 
-    function sceneFailedIds() {
+    // 失败记忆带时间戳，一天后自动过期。原来的实现是纯 id 数组、永久有效：
+    // 一次首帧超时（比如分辨率太高、机器正忙）就永久拉黑这张壁纸，用户只能
+    // 手工清 localStorage。现在超时只是「这次不行」，明天还会再试。
+    const SCENE_FAIL_TTL_MS = 24 * 60 * 60 * 1000
+
+    function sceneFailEntries() {
       try {
         const raw = JSON.parse(localStorage.getItem(SCENE_FAIL_KEY) || '[]')
-        return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && /^\d+$/.test(id)) : []
+        if (!Array.isArray(raw)) return []
+        const now = Date.now()
+        const out = []
+        for (const entry of raw) {
+          // 旧格式是纯字符串、没有时间戳 —— 一律当作过期，给它重新试一次的机会。
+          if (!entry || typeof entry !== 'object') continue
+          if (typeof entry.id !== 'string' || !/^\d+$/.test(entry.id)) continue
+          if (typeof entry.at !== 'number' || now - entry.at >= SCENE_FAIL_TTL_MS) continue
+          out.push(entry)
+        }
+        return out
       } catch {
         return []
       }
     }
 
+    function sceneFailedIds() {
+      return sceneFailEntries().map((entry) => entry.id)
+    }
+
     function rememberSceneFailure(id) {
       try {
-        const next = sceneFailedIds().filter((entry) => entry !== id)
-        next.push(id)
-        localStorage.setItem(SCENE_FAIL_KEY, JSON.stringify(next.slice(-SCENE_FAIL_LIMIT)))
+        const now = Date.now()
+        const kept = sceneFailEntries().filter((entry) => entry.id !== id)
+        kept.push({ id, at: now })
+        localStorage.setItem(SCENE_FAIL_KEY, JSON.stringify(kept.slice(-SCENE_FAIL_LIMIT)))
       } catch {
         /* 存不进去只影响这一次 */
       }
@@ -2431,8 +2464,11 @@ function stopFpsProbe() {
         media.style.backgroundPosition = 'center'
       }
 
-      const fail = (reason) => {
+      const fail = (reason, options) => {
         if (live.failed || sceneLive !== live) return
+        // 超时类失败先降一档分辨率重试：多半是这台机器扛不住当前像素量
+        // （核显 + DPR 2 = 四倍像素），不是这张壁纸坏了。
+        if (!(options && options.noRetry) && retryLowerDpr(reason)) return
         live.failed = true
         // 引擎自己没加载起来（依赖没装 / 脚本 404）是环境问题，不是这张壁纸的问题。
         // 写进失败记忆的话，用户补装依赖之后它还躺在黑名单里，只能手工清。
@@ -2445,6 +2481,28 @@ function stopFpsProbe() {
         if (typeof console !== 'undefined' && console.warn) {
           console.warn('[dsh-concierge] 场景壁纸渲染失败，已退回静态图：' + reason)
         }
+      }
+
+      // 降分辨率重试。只对「跑不动」这类失败用：第一次超时直接把 DPR 压到 1 ——
+      // 那是实测能跑的下限，再低就比静态图还糊，不如退回静态图。
+      const retryLowerDpr = (reason) => {
+        if (live.retried) return false
+        if (sceneRetryCount >= SCENE_MAX_RETRIES) return false
+        if (sceneDprScale <= 1) return false
+        live.retried = true
+        sceneRetryCount += 1
+        sceneDprScale = 1
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[dsh-concierge] 场景壁纸' + reason + '，降到 1 倍分辨率重试')
+        }
+        // 摘掉这一次，让 applyWallpaper 用新倍率重挂
+        setTimeout(() => {
+          if (sceneLive === live) {
+            disposeSceneLive()
+            applyWallpaper()
+          }
+        }, 0)
+        return true
       }
 
       const armWatchdog = () => {
@@ -2543,7 +2601,14 @@ function stopFpsProbe() {
           // dpr 必须由宿主传：沙箱 iframe 是不透明源，里面 window.devicePixelRatio
           // 恒为 1，引擎按它算画布就只有一半分辨率。
           const hostDpr = typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1
-          post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS, dpr: hostDpr })
+          const cssW = Math.max(1, Number(window.innerWidth) || 1)
+          const cssH = Math.max(1, Number(window.innerHeight) || 1)
+          // 面积封顶：满 DPR 在 2K 窗口上就是 1470 万像素，核显跑不动、首帧超时。
+          // 封到 4K 量级之后仍然比 1 倍清晰得多。
+          const areaCap = Math.sqrt(SCENE_MAX_PIXELS / (cssW * cssH))
+          const dpr = Math.max(1, Math.min(hostDpr, areaCap, sceneDprScale))
+          live.dpr = dpr
+          post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS, dpr })
           return
         }
         if (data.type === 'loaded') {
@@ -2562,7 +2627,9 @@ function stopFpsProbe() {
         if (data.type === 'failed') {
           const reason = String(data.reason || '')
           if (/引擎/.test(reason)) live.engineMissing = true
-          fail('渲染失败：' + reason)
+          // 引擎明确报错（贴图缺失、pkg 读不出来）不是分辨率问题，降 DPR 也救不回来，
+          // 别浪费两轮重试。
+          fail('渲染失败：' + reason, { noRetry: true })
           return
         }
         if (data.type === 'diag') {

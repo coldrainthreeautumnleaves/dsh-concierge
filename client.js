@@ -828,9 +828,18 @@ html[data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] {
   --dsh-concierge-veil-2: .17;
 }
 
+/* 这里原来在动态壁纸下给会话区加 position: relative，为了给蒙层的 ::before
+   做定位参照。那个 ::before 后来被预模糊层取代（见下面的 content: none），
+   参照已经没有用户了，这条规则却还在。
+
+   它有害：relative 让会话区成为包含块，而输入框座位（composerSeat）是靠
+   JS 写 transform 固定在滚动口底部的 —— 包含块一变，它算出来的位置就跟着
+   正文走。这也正好解释「只有动态壁纸时才有」：这条规则挂在
+   [data-dsh-wall-video="1"] 上。 */
+
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region],
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] {
-  position: relative;
+  /* 不再改 position —— 保持宿主自己的布局。 */
 }
 
 /* 视频壁纸下不改文字颜色。
@@ -6321,14 +6330,16 @@ window.addEventListener('resize', () => {
     /* 临时诊断：把输入框的祖先链抓一份交给宿主落文件。
      * 排查「输入框跟着正文滚」用 —— 这个现象只在玻璃皮肤下出现，
      * 但静态读 CSS 找不到是哪条规则干的，只能看真机的计算样式。 */
-    let composerReported = false
+    let lastComposerReport = 0
 
     function reportComposerTree() {
-      if (composerReported) return
+      const now = Date.now()
+      // 2 秒一次就够：换壁纸会重新触发 applyLook，能覆盖到动态/静态两种状态。
+      if (now - lastComposerReport < 2000) return
       if (typeof document === 'undefined') return
       const card = document.querySelector('[data-composer-card]')
       if (!card) return
-      composerReported = true
+      lastComposerReport = now
       const chain = []
       let node = card
       for (let i = 0; i < 10 && node; i += 1) {
@@ -6360,6 +6371,8 @@ window.addEventListener('resize', () => {
         body: JSON.stringify({
           at: new Date().toISOString(),
           glass: document.documentElement.dataset.dshGlass || '',
+          wallVideo: document.documentElement.dataset.dshWallVideo || '',
+          wall: document.documentElement.dataset.dshWall || '',
           winH: window.innerHeight,
           scrollY: window.scrollY,
           chain,

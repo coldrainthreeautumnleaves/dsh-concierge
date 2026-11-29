@@ -1874,6 +1874,23 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
+    // 低频复核：原生模态（confirm / alert）会把焦点交给它自己的窗口，
+    // 而回头的 focus 事件不保证送达 —— 只靠事件的话判定会永久停在「失焦」，
+    // 壁纸停住、直到重载才恢复。每 5 秒问一次真实的 hasFocus，只在
+    // 「事件说失焦、实际却拿着焦点」时纠正；反方向不纠正，免得 hasFocus
+    // 本身不可靠时把该有的暂停吃掉。
+    if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+
+      window.setInterval(() => {
+
+        if (typeof document === 'undefined' || typeof document.hasFocus !== 'function') return
+
+        if (!wallFocused && document.hasFocus()) { wallFocused = true; syncWallVideo() }
+
+      }, 5000)
+
+    }
+
     function wallVideoShouldPause() {
 
       // 壁纸不再因为「电池」暂停。
@@ -2745,7 +2762,15 @@ function stopFpsProbe() {
 
         }
 
+        // 幂等：三条「有帧了」的信号和定时检查可能同时到；重复撤背景图没事，
+        // 但重复触发淡入会闪一下。
+        let revealed = false
+
         const reveal = () => {
+
+          if (revealed) return
+
+          revealed = true
 
           node.style.opacity = '1'
 
@@ -2760,15 +2785,44 @@ function stopFpsProbe() {
         }
 
         // canplay 不一定会触发（大文件、或浏览器挂起解码），所以多留几条路：
-        // loadeddata（有第一帧了）、playing、以及 3 秒兜底。
+        // loadeddata（有第一帧了）、playing、以及定时检查兜底。
         // 之前只挂 canplay，一旦它不触发，视频就永远停在 opacity 0，
         // 表现就是「一直加载」。
         node.addEventListener('loadeddata', reveal, { once: true })
+
         node.addEventListener('canplay', reveal, { once: true })
-        node.addEventListener('playing', reveal, { once: true })
-        setTimeout(reveal, 3000)
 
         node.addEventListener('playing', reveal, { once: true })
+
+        // 不能 3 秒无条件 reveal：preload=metadata 时 3 秒内很可能还没解出第一帧，
+        // 这时把预览图撤掉就是露出底下一块黑。每秒看一次 readyState
+        // （≥2 = HAVE_CURRENT_DATA，手上确实有帧了），15 秒还没有就按解码失败
+        // 退回预览图 —— 和上面 error 分支同一个收尾。
+        const firstFrameDeadline = Date.now() + 15000
+
+        const checkFirstFrame = () => {
+
+          if (revealed) return
+
+          if (node.readyState >= 2) { reveal(); return }
+
+          if (Date.now() > firstFrameDeadline) {
+
+            console.warn('[dsh-concierge] 视频壁纸 15 秒内没解出首帧，已退回预览图。')
+
+            node.remove()
+
+            if (previousBg && previousBg !== 'none') media.style.backgroundImage = previousBg
+
+            return
+
+          }
+
+          setTimeout(checkFirstFrame, 1000)
+
+        }
+
+        setTimeout(checkFirstFrame, 3000)
 
         // 加载失败就保持原样，别留一块黑的
 

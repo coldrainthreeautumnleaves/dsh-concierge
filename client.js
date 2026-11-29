@@ -8486,6 +8486,70 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-prompt-foot { display: flex; gap: 8px; padding: 12px 16px 16px; }
 
+/* 提示词面板的编辑器布局。
+   之前这些类没有任何样式，所以两个字段直接叠在一起、输入框宽度不受限，
+   横向溢出把整张卡片顶出了视口左边。 */
+.uc-prompt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+.uc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.uc-field-label {
+  font-size: var(--uc-fs-small);
+  line-height: var(--uc-lh-small);
+  color: var(--dsw-alias-label-secondary);
+}
+.uc-field input,
+.uc-field textarea,
+.uc-field select {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: var(--uc-surface-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--uc-r-control);
+  padding: 8px 10px;
+}
+.uc-field textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+.uc-field input:focus-visible,
+.uc-field textarea:focus-visible,
+.uc-field select:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #2a6df4);
+  outline-offset: 1px;
+}
+.uc-prompt-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.uc-prompt-editor-actions {
+  display: flex;
+  gap: 8px;
+}
+/* 行内的输入组（地址 / 模型 / 密钥这种并排的） */
+.uc-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
 .uc-field { display: flex; flex-direction: column; gap: 6px; }
 
 .uc-field-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-secondary); }

@@ -3072,12 +3072,10 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
             // 源、浏览器把 CacheStorage 整个禁掉了（读一下都抛）。关掉只是少一次
             // PNG 内嵌图的磁盘缓存，画面不变。
             bake: false,
-            // 后处理是每帧几个全屏 pass，在核显上是整个场景里最贵的一块，
-            // 而它换来的是泛光、锐化这类「好看一点」的效果。场景动起来之后
-            // 界面掉到二十几帧，这笔账就不划算了：先保界面流畅。
-            // 显式给 quality 同时会让 autoQuality 不再覆盖这几项 —— 我们要的
-            // 就是这个确定的下限，而不是「它自己看着办」。
-            quality: { antiAliasing: 'off', particles: 'medium', postProcessing: 'off' },
+            // 不要传 quality。试过关后处理省性能，结果是有些场景**整个不动了**
+            // ——WE 的动画有不少是挂在效果链上的，关掉后处理等于关掉动画本身。
+            // 省性能只能从分辨率和帧率上省，那两项不影响画面内容。
+            // 画质交给引擎自己的 autoQuality，它只在实测掉帧时才降。
             // 显式给 DPR：**必须由宿主传**。沙箱 iframe 是不透明源，里面
             // window.devicePixelRatio 恒为 1 —— 引擎按它算画布尺寸，DPR 2 的
             // 屏幕上就只画了一半分辨率，表现就是「能动，但糊」。同一个值还决定

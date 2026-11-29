@@ -37,6 +37,7 @@ import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { deflateSync, inflateSync } from 'node:zlib'
 
 // webServer：那组 /prompts/* 路由。
 // tools：注册 concierge_remember / concierge_add_knowledge，让模型自己往里写。
@@ -1529,6 +1530,1253 @@ async function readWeProject(dir) {
   }
 }
 
+/* ------------------------------------------- Wallpaper Engine scene.pkg --
+ *
+ * 从 scene.pkg 里解出**一张静态主图**，替掉 WE 只给 192×192 的 preview 封面。
+ * 全部零依赖：LZ4 块解压、DXT1/3/5 解码、PNG 编码都是手写的，只用 node 内建。
+ *
+ * 格式依据（对着真实样本逐字节核对，另有公开实现旁证，不是凭印象编的）：
+ *
+ *   PKG 容器（scene.pkg）
+ *     [i32 串长][magic "PKGV####"]
+ *     [i32 条目数]
+ *     { [i32 名字长][名字][u32 offset][u32 size] } * 条目数
+ *     offset 相对「条目表末尾」，条目数据紧随其后。
+ *     条目内容可能是 LZ4 块链：
+ *       [u64 原始长度] { [i32 解压后长][i32 压缩后长][LZ4 block] } *
+ *     判断依据不是 magic，而是「这条链能不能严丝合缝地还原出 u64 声明的长度」——
+ *     真机语料里 PKGV 包的条目常常整条不压缩，所以逐条探测才是唯一可靠判据。
+ *     旁证：notscuffed/repkg（MIT, .NET，PKG/TEX 的权威逆向实现）；
+ *           elysia395/dsh-wallpaper-engine 的 lib/pkg-extract.js（MIT，同格式）。
+ *
+ *   TEX 纹理
+ *     "TEXV0005\0" "TEXI0001\0"
+ *     i32 format / i32 flags / i32 纹理宽 / i32 纹理高 / i32 图宽 / i32 图高 / u32 未知
+ *     "TEXB0001..0004\0"  mipmap 容器
+ *     i32 图数
+ *     每张图：[i32 mip 数] { 宽 i32, 高 i32,
+ *                            v1: [i32 字节长][载荷]
+ *                            v2+: [i32 是否LZ4][i32 解压长][i32 存储长][载荷] } *
+ *     v3 在「图数」后多一个 i32；v4 多 [i32 自由格式][i32 是否视频]，
+ *     且每个 mip 记录前多 [i32=1][i32=2][NUL 串][i32=1]。
+ *     载荷可能是：原始像素、内嵌完整 JPEG、内嵌完整 PNG、内嵌 MP4（视频纹理）。
+ *
+ *   像素格式（WE 自己的编号，不是 D3D 的）
+ *     0 RGBA8888  1 RGB888  2 RGB565  4 DXT5(BC3)  6 DXT3(BC2)  7 DXT1(BC1)
+ *     8 RG88      9 R8      12 BC7    13 RGBA1010102  10/11/14/15 浮点
+ *   只解 0/1/2/4/6/7/8/9，其余（BC7、浮点）**跳过该纹理**而不是崩。
+ *
+ * 主纹理怎么选（参考实现的思路：面积 × 格式权重 × 路径惩罚）
+ *   分数 = 像素面积 × 格式权重 × 路径惩罚 × 被 scene.json 引用加成 × 内嵌图加成
+ *   · 面积大优先；
+ *   · 有损压缩格式（DXT 系列）权重 0.5，全彩 RGBA/RGB 权重 1；
+ *   · 路径带 mask / normal / depth / effect / workshop / _n / _m / emissive 这类字样
+ *     的是辅助贴图，权重打到 0.02；UI 覆盖层（提示框/按钮/水印/logo…）再 ×0.02；
+ *   · 解出来之后还有一道质量闸：>88% 像素接近灰阶、或方差极低（纯色/渐变）的帧
+ *     直接判死（mask/depth 永远过不了），换下一个候选；
+ *   · 宽高比 <0.45 或 >3 的窄条（图集条带、粒子拖尾）也判死。
+ */
+
+/** WE 的 TEX 像素格式编号 → 名字。表外的格式一律当「不认识」，跳过不崩。 */
+const WE_TEX_FORMAT_NAMES = {
+  0: 'RGBA8888',
+  1: 'RGB888',
+  2: 'RGB565',
+  4: 'DXT5',
+  6: 'DXT3',
+  7: 'DXT1',
+  8: 'RG88',
+  9: 'R8',
+  10: 'RG1616F',
+  11: 'R16F',
+  12: 'BC7',
+  13: 'RGBA1010102',
+  14: 'RGBA16161616F',
+  15: 'RGB161616F',
+}
+
+/** TEXI0001 的 flags：bit2 = 动图（精灵表 / 逐帧）。这种不是静态主图，降权。 */
+const WE_TEX_FLAG_ANIMATED = 4
+
+const WE_TEXT = new TextDecoder('utf-8')
+
+/** 面积上限（解码前就挡住超巨纹理，防 OOM）。 */
+const WE_MAX_AREA = 100 * 1024 * 1024
+/** 压缩后超过这个数的条目 = 视频纹理 / 巨型图，打分和解码都跳过。 */
+const WE_MAX_ENTRY_BYTES = 64 * 1024 * 1024
+/** 最多尝试解码多少个候选（大纹理解码慢，不无限试）。 */
+const WE_MAX_TRIES = 14
+/** 候选分数下限：低于它说明主图全是视频纹理，剩下的只有粒子/流星碎片。 */
+const WE_MIN_TOP_SCORE = 120_000
+
+/** 格式 → 像「画面」的可能性权重。 */
+const WE_FORMAT_WEIGHT = {
+  0: 1, // RGBA8888
+  1: 1, // RGB888
+  2: 0.15, // RGB565
+  4: 0.5, // DXT5
+  6: 0.5, // DXT3
+  7: 0.5, // DXT1
+  8: 0.02, // RG88  —— 灰阶辅助贴图
+  9: 0.02, // R8    —— 灰阶辅助贴图
+  12: 0.1, // BC7   —— 解不了，别让它抢第一
+  13: 0.15,
+  10: 0.05,
+  11: 0.05,
+  14: 0.05,
+  15: 0.05,
+}
+
+/** 辅助贴图的路径特征：这些纹理不是画面本身。 */
+const WE_PATH_PENALTY =
+  /(^|[\\/])(masks?|effects?)([\\/]|$)|[\\/]workshop[\\/]|_mask|mask_|normal|depth|ripple|foliagesway|cloudmotion|shake|pulse|xray|opacity|lens|cursor|flow|grad|noise|particle|vignette|blur|sync|_anim|frame|seq|emissive|_n\.tex|_m\.tex/i
+
+/** UI 覆盖层纹理：提示框、赞助、水印、按钮、图标…… 永远不是壁纸主图。 */
+const WE_UI_PENALTY =
+  /提示框|赞助|水印|按钮|图标|边框|弹窗|文字|角标|鼠标|指针|网盘|箭头|prompt|text_|button|icon|logo|dialog|input|chat|badge|bubble|tooltip|border|sponsor|watermark|topbar|titlebar|headbar|notify|hud|overlay|panel|label|cursor|pointer|drive|arrow|hand/i
+
+/** 边界检查的小端二进制读取器；任何越界读都抛带标签的错误。 */
+class WeReader {
+  constructor(data, label) {
+    this.data = data
+    this.label = label
+    this.view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    this.pos = 0
+  }
+
+  get remaining() {
+    return this.view.byteLength - this.pos
+  }
+
+  need(n) {
+    if (n < 0 || this.pos + n > this.view.byteLength) {
+      throw new Error(this.label + ': unexpected end of data')
+    }
+  }
+
+  u8() {
+    this.need(1)
+    return this.view.getUint8(this.pos++)
+  }
+
+  i32() {
+    this.need(4)
+    const value = this.view.getInt32(this.pos, true)
+    this.pos += 4
+    return value
+  }
+
+  u32() {
+    this.need(4)
+    const value = this.view.getUint32(this.pos, true)
+    this.pos += 4
+    return value
+  }
+
+  /** 无符号 64 位；2^53 以内安全（PKG 条目长度远小于它）。 */
+  u64() {
+    const low = this.u32()
+    return this.u32() * 4294967296 + low
+  }
+
+  f32() {
+    this.need(4)
+    const value = this.view.getFloat32(this.pos, true)
+    this.pos += 4
+    return value
+  }
+
+  bytes(n) {
+    this.need(n)
+    const out = this.data.subarray(this.pos, this.pos + n)
+    this.pos += n
+    return out
+  }
+
+  /** i32 长度前缀的 UTF-8 串（PKG magic 与条目路径）。 */
+  sizedString(maxLength) {
+    const length = this.i32()
+    if (length < 0 || length > maxLength) {
+      throw new Error(this.label + ': invalid string length ' + length)
+    }
+    return WE_TEXT.decode(this.bytes(length))
+  }
+
+  /** NUL 结尾的串（所有 TEX magic）。 */
+  nstring(maxLength) {
+    const start = this.pos
+    const limit = Math.min(this.view.byteLength, start + maxLength)
+    let end = start
+    while (end < limit && this.view.getUint8(end) !== 0) end++
+    if (end >= limit) throw new Error(this.label + ': unterminated string')
+    const out = WE_TEXT.decode(this.data.subarray(start, end))
+    this.pos = end + 1
+    return out
+  }
+}
+
+/**
+ * 解一个裸 LZ4 block（PKG 条目链和 TEX mip 载荷里用的就是这个）。
+ * 按官方 block 格式：token 高 4 位字面量长、低 4 位匹配长（都带 255 续长），
+ * 字面量之后是 u16 小端 offset，匹配长再 +4，overlap 必须逐字节复制。
+ */
+function weLz4Block(src, dstSize) {
+  const dst = new Uint8Array(dstSize)
+  let ip = 0
+  let op = 0
+  while (ip < src.length) {
+    const token = src[ip++]
+    let literals = token >> 4
+    if (literals === 15) {
+      let extra = 0
+      do {
+        if (ip >= src.length) throw new Error('lz4: truncated literal length')
+        extra = src[ip++]
+        literals += extra
+      } while (extra === 255)
+    }
+    if (ip + literals > src.length || op + literals > dstSize) {
+      throw new Error('lz4: literal run out of bounds')
+    }
+    dst.set(src.subarray(ip, ip + literals), op)
+    ip += literals
+    op += literals
+    if (ip >= src.length) break
+    if (ip + 2 > src.length) throw new Error('lz4: truncated match offset')
+    const offset = src[ip] | (src[ip + 1] << 8)
+    ip += 2
+    if (offset === 0 || offset > op) throw new Error('lz4: invalid match offset ' + offset)
+    let matchLength = token & 15
+    if (matchLength === 15) {
+      let extra = 0
+      do {
+        if (ip >= src.length) throw new Error('lz4: truncated match length')
+        extra = src[ip++]
+        matchLength += extra
+      } while (extra === 255)
+    }
+    matchLength += 4
+    if (op + matchLength > dstSize) throw new Error('lz4: match run out of bounds')
+    for (let i = 0; i < matchLength; i++) {
+      dst[op] = dst[op - offset]
+      op++
+    }
+  }
+  if (op !== dstSize) {
+    throw new Error('lz4: decompressed size mismatch (got ' + op + ', expected ' + dstSize + ')')
+  }
+  return dst
+}
+
+/**
+ * 探测 [abs, abs+length) 是不是一条 LZ4 块链：u64 原始长 + 若干 [解压长][压缩长][块]，
+ * 必须正好还原 originalSize 且正好吃掉整条条目。是就返回原始长度，不是返回 null。
+ * 不靠 magic、不靠版本号 —— 这是「这条到底压没压」的唯一判据。
+ */
+function weProbeCompressed(data, abs, length) {
+  if (length < 8) return null
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const originalSize = view.getUint32(abs, true) + view.getUint32(abs + 4, true) * 4294967296
+  if (originalSize <= length || originalSize > 2147483647) return null
+  let pos = abs + 8
+  let total = 0
+  while (total < originalSize) {
+    if (pos + 8 > abs + length) return null
+    const uncompressed = view.getInt32(pos, true)
+    const compressed = view.getInt32(pos + 4, true)
+    if (uncompressed <= 0 || compressed <= 0 || pos + 8 + compressed > abs + length) return null
+    total += uncompressed
+    pos += 8 + compressed
+  }
+  return total === originalSize && pos === abs + length ? originalSize : null
+}
+
+/**
+ * 解 PKG 目录表。返回条目列表，offset 是**文件内的绝对位置**。
+ * magic 只认 PKGV####（scene.pkg）；mpkg 的 PKGM 这里用不上，不装懂。
+ */
+function weParsePkg(data) {
+  const reader = new WeReader(data, 'pkg')
+  const magic = reader.sizedString(32)
+  if (!/^PKGV\d{4}$/.test(magic)) throw new Error("pkg: bad magic '" + magic + "'")
+  const count = reader.i32()
+  if (count < 0 || count > 1048576) throw new Error('pkg: invalid entry count ' + count)
+  const table = []
+  for (let i = 0; i < count; i++) {
+    table.push({ path: reader.sizedString(1024), offset: reader.u32(), length: reader.u32() })
+  }
+  const dataStart = reader.pos
+  return table.map(({ path, offset, length }) => {
+    const abs = dataStart + offset
+    if (abs + length > data.byteLength) throw new Error("pkg: entry '" + path + "' out of bounds")
+    const originalSize = weProbeCompressed(data, abs, length)
+    return originalSize === null
+      ? { path, offset: abs, compressedSize: length, size: length, compressed: false }
+      : { path, offset: abs, compressedSize: length, size: originalSize, compressed: true }
+  })
+}
+
+/** 取一条 PKG 条目（压缩的就解压）。返回恰好 entry.size 字节的新缓冲。 */
+function weReadPkgEntry(data, entry) {
+  const abs = entry.offset
+  if (abs < 0 || abs + entry.compressedSize > data.byteLength) {
+    throw new Error("pkg: entry '" + entry.path + "' out of bounds")
+  }
+  if (!entry.compressed) return data.slice(abs, abs + entry.compressedSize)
+  const reader = new WeReader(data.subarray(abs, abs + entry.compressedSize), 'pkg')
+  if (reader.u64() !== entry.size) throw new Error("pkg: entry '" + entry.path + "' size mismatch")
+  const out = new Uint8Array(entry.size)
+  let written = 0
+  while (written < entry.size) {
+    const uncompressed = reader.i32()
+    const compressed = reader.i32()
+    if (uncompressed <= 0 || compressed <= 0 || written + uncompressed > entry.size) {
+      throw new Error("pkg: corrupt compressed entry '" + entry.path + "'")
+    }
+    out.set(weLz4Block(reader.bytes(compressed), uncompressed), written)
+    written += uncompressed
+  }
+  if (reader.remaining !== 0) throw new Error("pkg: corrupt compressed entry '" + entry.path + "'")
+  return out
+}
+
+/**
+ * 只解出条目的前 maxBytes 字节（压缩条目按块解到够用就停）。
+ * 打分阶段只需要 TEX 头部，没必要把 100MB+ 的视频纹理整块解出来。
+ */
+function weReadPkgEntryHead(data, entry, maxBytes) {
+  const abs = entry.offset
+  if (abs < 0 || abs + entry.compressedSize > data.byteLength) {
+    throw new Error("pkg: entry '" + entry.path + "' out of bounds")
+  }
+  if (!entry.compressed) return data.slice(abs, abs + Math.min(entry.compressedSize, maxBytes))
+  const reader = new WeReader(data.subarray(abs, abs + entry.compressedSize), 'pkg')
+  if (reader.u64() !== entry.size) throw new Error("pkg: entry '" + entry.path + "' size mismatch")
+  const want = Math.min(entry.size, maxBytes)
+  const out = new Uint8Array(want)
+  let written = 0
+  while (written < want) {
+    const uncompressed = reader.i32()
+    const compressed = reader.i32()
+    if (uncompressed <= 0 || compressed <= 0) throw new Error("pkg: corrupt compressed entry '" + entry.path + "'")
+    const block = weLz4Block(reader.bytes(compressed), uncompressed)
+    const take = Math.min(uncompressed, want - written)
+    out.set(block.subarray(0, take), written)
+    written += take
+  }
+  return out
+}
+
+/** 载荷开头是不是完整的内嵌 JPEG / PNG（WE 会把摄影图整张塞进 TEX）。 */
+function weSniffImage(bytes, at) {
+  if (at + 2 <= bytes.length && bytes[at] === 0xff && bytes[at + 1] === 0xd8) return 'jpeg'
+  if (
+    at + 8 <= bytes.length &&
+    bytes[at] === 0x89 && bytes[at + 1] === 0x50 && bytes[at + 2] === 0x4e && bytes[at + 3] === 0x47
+  ) {
+    return 'png'
+  }
+  return null
+}
+
+/** 读一条 mipmap 记录；containerVersion 决定 TEXB 的布局差异。 */
+function weReadMipmap(reader, containerVersion) {
+  if (containerVersion === 4) {
+    const param1 = reader.i32()
+    const param2 = reader.i32()
+    reader.nstring(1 << 20)
+    const param3 = reader.i32()
+    if (param1 !== 1 || param2 !== 2 || param3 !== 1) {
+      throw new Error('tex: bad TEXB0004 mipmap params')
+    }
+  }
+  const width = reader.i32()
+  const height = reader.i32()
+  if (width <= 0 || height <= 0 || width > 16384 || height > 16384) {
+    throw new Error('tex: invalid mipmap dimensions ' + width + 'x' + height)
+  }
+  if (containerVersion === 1) {
+    return { width, height, bytes: reader.bytes(reader.i32()) }
+  }
+  const isLz4 = reader.i32() === 1
+  const decompressedCount = reader.i32()
+  const stored = reader.bytes(reader.i32())
+  if (isLz4) return { width, height, bytes: weLz4Block(stored, decompressedCount) }
+  return { width, height, bytes: stored }
+}
+
+/**
+ * 只读 TEX 头部：格式、宽高、是否视频纹理、载荷是不是内嵌 JPEG/PNG。
+ * 打分循环用（只解压条目头几百字节），绝不整块解压大纹理。
+ */
+function weParseTexHeader(data) {
+  const reader = new WeReader(data, 'texhdr')
+  const magic1 = reader.nstring(16)
+  if (magic1 !== 'TEXV0005') throw new Error("tex: bad magic '" + magic1 + "'")
+  const magic2 = reader.nstring(16)
+  if (magic2 !== 'TEXI0001') throw new Error("tex: bad image-info magic '" + magic2 + "'")
+  const format = reader.i32()
+  const flags = reader.i32()
+  const textureWidth = reader.i32()
+  const textureHeight = reader.i32()
+  const imageWidth = reader.i32()
+  const imageHeight = reader.i32()
+  reader.u32()
+  const containerMagic = reader.nstring(16)
+  const containerMatch = /^TEXB000([1-4])$/.exec(containerMagic)
+  if (!containerMatch) throw new Error("tex: bad mipmap container magic '" + containerMagic + "'")
+  const containerVersion = Number(containerMatch[1])
+  const imageCount = reader.i32()
+  if (imageCount <= 0 || imageCount > 256) throw new Error('tex: invalid image count ' + imageCount)
+  let isVideoMp4 = false
+  if (containerVersion === 3) reader.i32()
+  else if (containerVersion === 4) {
+    const freeFormat = reader.i32()
+    isVideoMp4 = reader.i32() === 1 && freeFormat === -1
+  }
+  let mipWidth = 0
+  let mipHeight = 0
+  let embedded = null
+  try {
+    const mipmapCount = reader.i32()
+    if (mipmapCount <= 0 || mipmapCount > 32) throw new Error('tex: invalid mipmap count ' + mipmapCount)
+    if (containerVersion === 4) {
+      const param1 = reader.i32()
+      const param2 = reader.i32()
+      reader.nstring(1 << 20)
+      const param3 = reader.i32()
+      if (param1 !== 1 || param2 !== 2 || param3 !== 1) throw new Error('tex: bad TEXB0004 mipmap params')
+    }
+    mipWidth = reader.i32()
+    mipHeight = reader.i32()
+    if (mipWidth <= 0 || mipHeight <= 0 || mipWidth > 16384 || mipHeight > 16384) {
+      throw new Error('tex: invalid mipmap dimensions')
+    }
+    if (containerVersion === 1) {
+      reader.i32()
+    } else {
+      const isLz4 = reader.i32() === 1
+      reader.i32()
+      reader.i32()
+      // 没压缩才看得到载荷开头；压缩的看不到，就按格式权重排。
+      if (!isLz4 && reader.remaining >= 8) embedded = weSniffImage(reader.data, reader.pos)
+    }
+  } catch {
+    /* 头部读到这里也算拿到了宽高/格式，打分照用 */
+  }
+  return {
+    format,
+    flags,
+    width: imageWidth > 0 ? imageWidth : textureWidth > 0 ? textureWidth : mipWidth,
+    height: imageHeight > 0 ? imageHeight : textureHeight > 0 ? textureHeight : mipHeight,
+    isVideoMp4,
+    isAnimated: (flags & WE_TEX_FLAG_ANIMATED) !== 0,
+    embedded,
+  }
+}
+
+/** 完整解一个 TEX：元信息 + 第一张图的 mipmap 列表。 */
+function weParseTexInternal(data) {
+  const reader = new WeReader(data, 'tex')
+  const magic1 = reader.nstring(16)
+  if (magic1 !== 'TEXV0005') throw new Error("tex: bad magic '" + magic1 + "'")
+  const magic2 = reader.nstring(16)
+  if (magic2 !== 'TEXI0001') throw new Error("tex: bad image-info magic '" + magic2 + "'")
+  const format = reader.i32()
+  const flags = reader.i32()
+  const textureWidth = reader.i32()
+  const textureHeight = reader.i32()
+  const imageWidth = reader.i32()
+  const imageHeight = reader.i32()
+  reader.u32()
+  const containerMagic = reader.nstring(16)
+  const containerMatch = /^TEXB000([1-4])$/.exec(containerMagic)
+  if (!containerMatch) throw new Error("tex: bad mipmap container magic '" + containerMagic + "'")
+  let containerVersion = Number(containerMatch[1])
+  const imageCount = reader.i32()
+  if (imageCount <= 0 || imageCount > 256) throw new Error('tex: invalid image count ' + imageCount)
+  let isVideoMp4 = false
+  if (containerVersion === 3) reader.i32()
+  else if (containerVersion === 4) {
+    const freeFormat = reader.i32()
+    isVideoMp4 = reader.i32() === 1
+    // 只有「自由格式 = -1 且视频 = 1」才是真 v4 布局，否则按 v3 读。
+    if (!(freeFormat === -1 && isVideoMp4)) containerVersion = 3
+  }
+  let firstImage = null
+  for (let i = 0; i < imageCount; i++) {
+    const mipmapCount = reader.i32()
+    if (mipmapCount <= 0 || mipmapCount > 32) throw new Error('tex: invalid mipmap count ' + mipmapCount)
+    const mipmaps = []
+    for (let j = 0; j < mipmapCount; j++) mipmaps.push(weReadMipmap(reader, containerVersion))
+    if (firstImage === null) firstImage = mipmaps
+  }
+  const mip0 = firstImage[0]
+  return {
+    format,
+    flags,
+    width: imageWidth > 0 ? imageWidth : textureWidth > 0 ? textureWidth : mip0.width,
+    height: imageHeight > 0 ? imageHeight : textureHeight > 0 ? textureHeight : mip0.height,
+    isVideoMp4,
+    mipmaps: firstImage,
+  }
+}
+
+function weRgb565(value) {
+  const r = (value >> 11) & 31
+  const g = (value >> 5) & 63
+  const b = value & 31
+  return [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+}
+
+/** 建 BC 调色板；DXT1 在 c0 <= c1 时是三色 + 透明。 */
+function weColorPalette(c0, c1, fourColor) {
+  const palette = new Uint8Array(16)
+  const [r0, g0, b0] = weRgb565(c0)
+  const [r1, g1, b1] = weRgb565(c1)
+  palette.set([r0, g0, b0, 255], 0)
+  palette.set([r1, g1, b1, 255], 4)
+  if (fourColor) {
+    palette.set([((2 * r0 + r1) / 3) | 0, ((2 * g0 + g1) / 3) | 0, ((2 * b0 + b1) / 3) | 0, 255], 8)
+    palette.set([((r0 + 2 * r1) / 3) | 0, ((g0 + 2 * g1) / 3) | 0, ((b0 + 2 * b1) / 3) | 0, 255], 12)
+  } else {
+    palette.set([((r0 + r1) / 2) | 0, ((g0 + g1) / 2) | 0, ((b0 + b1) / 2) | 0, 255], 8)
+    palette.set([0, 0, 0, 0], 12)
+  }
+  return palette
+}
+
+/** BC1/BC2/BC3 共用的颜色块遍历（BC1 块 8 字节，BC2/BC3 块 16 字节）。 */
+function weDecodeColorBlocks(src, out, width, height, blockStride, colorOffset, dxt1Alpha) {
+  const view = new DataView(src.buffer, src.byteOffset, src.byteLength)
+  const blocksX = Math.ceil(width / 4)
+  const blocksY = Math.ceil(height / 4)
+  for (let by = 0; by < blocksY; by++) {
+    for (let bx = 0; bx < blocksX; bx++) {
+      const base = (by * blocksX + bx) * blockStride
+      const c0 = view.getUint16(base + colorOffset, true)
+      const c1 = view.getUint16(base + colorOffset + 2, true)
+      const palette = weColorPalette(c0, c1, dxt1Alpha ? c0 > c1 : true)
+      const indices = view.getUint32(base + colorOffset + 4, true)
+      for (let py = 0; py < 4; py++) {
+        for (let px = 0; px < 4; px++) {
+          const x = bx * 4 + px
+          const y = by * 4 + py
+          if (x >= width || y >= height) continue
+          const selector = (indices >> (2 * (py * 4 + px))) & 3
+          const dst = (y * width + x) * 4
+          out[dst] = palette[selector * 4]
+          out[dst + 1] = palette[selector * 4 + 1]
+          out[dst + 2] = palette[selector * 4 + 2]
+          out[dst + 3] = palette[selector * 4 + 3]
+        }
+      }
+    }
+  }
+}
+
+/** BC1 (DXT1)：8 字节一块，4×4 像素，1 位 alpha。 */
+function weDecodeDxt1(src, width, height) {
+  const out = new Uint8Array(width * height * 4)
+  weDecodeColorBlocks(src, out, width, height, 8, 0, true)
+  return out
+}
+
+/** BC2 (DXT3)：16 字节一块，4 位显式 alpha + BC1 颜色。 */
+function weDecodeDxt3(src, width, height) {
+  const out = new Uint8Array(width * height * 4)
+  weDecodeColorBlocks(src, out, width, height, 16, 8, false)
+  const view = new DataView(src.buffer, src.byteOffset, src.byteLength)
+  const blocksX = Math.ceil(width / 4)
+  const blocksY = Math.ceil(height / 4)
+  for (let by = 0; by < blocksY; by++) {
+    for (let bx = 0; bx < blocksX; bx++) {
+      const base = (by * blocksX + bx) * 16
+      const alphaLo = view.getUint32(base, true)
+      const alphaHi = view.getUint32(base + 4, true)
+      for (let i = 0; i < 16; i++) {
+        const x = bx * 4 + (i % 4)
+        const y = by * 4 + ((i / 4) | 0)
+        if (x >= width || y >= height) continue
+        const nibble = i < 8 ? (alphaLo >> (4 * i)) & 15 : (alphaHi >> (4 * (i - 8))) & 15
+        out[(y * width + x) * 4 + 3] = nibble * 17
+      }
+    }
+  }
+  return out
+}
+
+/** BC3 (DXT5)：16 字节一块，3 位插值 alpha + BC1 颜色。 */
+function weDecodeDxt5(src, width, height) {
+  const out = new Uint8Array(width * height * 4)
+  weDecodeColorBlocks(src, out, width, height, 16, 8, false)
+  const blocksX = Math.ceil(width / 4)
+  const blocksY = Math.ceil(height / 4)
+  for (let by = 0; by < blocksY; by++) {
+    for (let bx = 0; bx < blocksX; bx++) {
+      const base = (by * blocksX + bx) * 16
+      const a0 = src[base]
+      const a1 = src[base + 1]
+      const alphas = new Uint8Array(8)
+      alphas[0] = a0
+      alphas[1] = a1
+      if (a0 > a1) {
+        for (let k = 2; k < 8; k++) alphas[k] = (((8 - k) * a0 + (k - 1) * a1) / 7) | 0
+      } else {
+        for (let k = 2; k < 6; k++) alphas[k] = (((6 - k) * a0 + (k - 2) * a1) / 5) | 0
+        alphas[6] = 0
+        alphas[7] = 255
+      }
+      // 48 位索引在 JS 里超过 32 位，用普通 number 逐位取（精度足够到 2^48）。
+      let bits =
+        src[base + 2] +
+        src[base + 3] * 256 +
+        src[base + 4] * 65536 +
+        src[base + 5] * 16777216 +
+        src[base + 6] * 4294967296 +
+        src[base + 7] * 1099511627776
+      for (let i = 0; i < 16; i++) {
+        const x = bx * 4 + (i % 4)
+        const y = by * 4 + ((i / 4) | 0)
+        const index = bits % 8
+        bits = Math.floor(bits / 8)
+        if (x >= width || y >= height) continue
+        out[(y * width + x) * 4 + 3] = alphas[index]
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * 声明的宽高和实际字节数对不上时（WE 有时存的是缩过一档的 mip，头部还是原尺寸），
+ * 按字节数反推真实宽高；推不出来就返回 null。
+ */
+function weDeriveDims(storedBytes, width, height, bpp) {
+  for (let w = width; w >= 16; w = Math.floor(w / 2)) {
+    const bytesPerRow = w * bpp
+    if (storedBytes % bytesPerRow !== 0) continue
+    const h = storedBytes / bytesPerRow
+    if (Number.isInteger(h) && h > 0 && h <= height * 2) return { width: w, height: h }
+  }
+  return null
+}
+
+/**
+ * 解第一张图（最大的 mip）。
+ *
+ * 返回：
+ *   { kind: 'jpeg', bytes, width, height }     内嵌完整 JPEG —— 原样透传，画质最好
+ *   { kind: 'png-pass', bytes, width, height } 内嵌完整 PNG —— 原样透传
+ *   { kind: 'rgba', width, height, rgba }      像素格式解出来的 RGBA
+ * 内嵌 MP4 视频纹理、BC7、浮点格式都抛错，由调用方换下一个候选。
+ */
+function weDecodeTex(data) {
+  const parsed = weParseTexInternal(data)
+  if (parsed.isVideoMp4) {
+    throw new Error('tex: video mp4 texture cannot be decoded to a still')
+  }
+  const mip0 = parsed.mipmaps[0]
+  if (mip0.bytes.length >= 2 && mip0.bytes[0] === 0xff && mip0.bytes[1] === 0xd8) {
+    const dims = weJpegDims(mip0.bytes)
+    return {
+      kind: 'jpeg',
+      bytes: mip0.bytes,
+      width: dims ? dims.width : parsed.width,
+      height: dims ? dims.height : parsed.height,
+    }
+  }
+  if (
+    mip0.bytes.length >= 24 &&
+    mip0.bytes[0] === 0x89 && mip0.bytes[1] === 0x50 && mip0.bytes[2] === 0x4e && mip0.bytes[3] === 0x47
+  ) {
+    // PNG 的 IHDR 宽高是大端，在 16..23 字节。
+    const ihdrW = (mip0.bytes[16] << 24) | (mip0.bytes[17] << 16) | (mip0.bytes[18] << 8) | mip0.bytes[19]
+    const ihdrH = (mip0.bytes[20] << 24) | (mip0.bytes[21] << 16) | (mip0.bytes[22] << 8) | mip0.bytes[23]
+    return {
+      kind: 'png-pass',
+      bytes: mip0.bytes,
+      width: ihdrW > 0 ? ihdrW : parsed.width,
+      height: ihdrH > 0 ? ihdrH : parsed.height,
+    }
+  }
+  // 内嵌 MP4：以 [u32 大端 box 长]['ftyp'] 开头。长度要合理，否则可能只是像素凑巧。
+  if (mip0.bytes.length >= 12) {
+    const boxSize = (mip0.bytes[0] << 24) | (mip0.bytes[1] << 16) | (mip0.bytes[2] << 8) | mip0.bytes[3]
+    if (
+      boxSize >= 12 && boxSize <= mip0.bytes.length &&
+      mip0.bytes[4] === 0x66 && mip0.bytes[5] === 0x74 && mip0.bytes[6] === 0x79 && mip0.bytes[7] === 0x70
+    ) {
+      throw new Error('tex: embedded mp4 video texture cannot be decoded to a still')
+    }
+  }
+  let { width, height } = mip0
+  const bytes = mip0.bytes
+  switch (parsed.format) {
+    case 0: {
+      if (bytes.length < width * height * 4) {
+        const derived = weDeriveDims(bytes.length, width, height, 4)
+        if (!derived) throw new Error('tex: mipmap size mismatch for RGBA8888')
+        width = derived.width
+        height = derived.height
+      }
+      return { kind: 'rgba', width, height, rgba: bytes.slice(0, width * height * 4) }
+    }
+    case 1: {
+      if (bytes.length < width * height * 3) {
+        const derived = weDeriveDims(bytes.length, width, height, 3)
+        if (!derived) throw new Error('tex: mipmap size mismatch for RGB888')
+        width = derived.width
+        height = derived.height
+      }
+      const rgba = new Uint8Array(width * height * 4)
+      for (let i = 0; i < width * height; i++) {
+        rgba[i * 4] = bytes[i * 3]
+        rgba[i * 4 + 1] = bytes[i * 3 + 1]
+        rgba[i * 4 + 2] = bytes[i * 3 + 2]
+        rgba[i * 4 + 3] = 255
+      }
+      return { kind: 'rgba', width, height, rgba }
+    }
+    case 2: {
+      if (bytes.length < width * height * 2) {
+        const derived = weDeriveDims(bytes.length, width, height, 2)
+        if (!derived) throw new Error('tex: mipmap size mismatch for RGB565')
+        width = derived.width
+        height = derived.height
+      }
+      const rgba = new Uint8Array(width * height * 4)
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      for (let i = 0; i < width * height; i++) {
+        const [r, g, b] = weRgb565(view.getUint16(i * 2, true))
+        rgba[i * 4] = r
+        rgba[i * 4 + 1] = g
+        rgba[i * 4 + 2] = b
+        rgba[i * 4 + 3] = 255
+      }
+      return { kind: 'rgba', width, height, rgba }
+    }
+    case 8: {
+      if (bytes.length < width * height * 2) {
+        const derived = weDeriveDims(bytes.length, width, height, 2)
+        if (!derived) throw new Error('tex: mipmap size mismatch for RG88')
+        width = derived.width
+        height = derived.height
+      }
+      const rgba = new Uint8Array(width * height * 4)
+      for (let i = 0; i < width * height; i++) {
+        rgba[i * 4] = bytes[i * 2]
+        rgba[i * 4 + 1] = bytes[i * 2 + 1]
+        rgba[i * 4 + 2] = 0
+        rgba[i * 4 + 3] = 255
+      }
+      return { kind: 'rgba', width, height, rgba }
+    }
+    case 9: {
+      if (bytes.length < width * height) {
+        const derived = weDeriveDims(bytes.length, width, height, 1)
+        if (!derived) throw new Error('tex: mipmap size mismatch for R8')
+        width = derived.width
+        height = derived.height
+      }
+      const rgba = new Uint8Array(width * height * 4)
+      for (let i = 0; i < width * height; i++) {
+        rgba[i * 4] = bytes[i]
+        rgba[i * 4 + 1] = bytes[i]
+        rgba[i * 4 + 2] = bytes[i]
+        rgba[i * 4 + 3] = 255
+      }
+      return { kind: 'rgba', width, height, rgba }
+    }
+    case 7: {
+      if (bytes.length < Math.ceil(width / 4) * Math.ceil(height / 4) * 8) {
+        throw new Error('tex: mipmap size mismatch for DXT1')
+      }
+      return { kind: 'rgba', width, height, rgba: weDecodeDxt1(bytes, width, height) }
+    }
+    case 6: {
+      if (bytes.length < Math.ceil(width / 4) * Math.ceil(height / 4) * 16) {
+        throw new Error('tex: mipmap size mismatch for DXT3')
+      }
+      return { kind: 'rgba', width, height, rgba: weDecodeDxt3(bytes, width, height) }
+    }
+    case 4: {
+      if (bytes.length < Math.ceil(width / 4) * Math.ceil(height / 4) * 16) {
+        throw new Error('tex: mipmap size mismatch for DXT5')
+      }
+      return { kind: 'rgba', width, height, rgba: weDecodeDxt5(bytes, width, height) }
+    }
+    default:
+      throw new Error(
+        'tex: unsupported format ' + parsed.format + ' (' + (WE_TEX_FORMAT_NAMES[parsed.format] || 'unknown') + ')',
+      )
+  }
+}
+
+/** 扫 JPEG 段找第一个 SOF，拿真实宽高；不是能解析的 JPEG 就返回 null。 */
+function weJpegDims(bytes) {
+  const len = bytes.length
+  let p = 2
+  while (p + 9 < len) {
+    if (bytes[p] !== 0xff) {
+      p++
+      continue
+    }
+    const marker = bytes[p + 1]
+    if (marker === 0xd8) {
+      p += 2
+      continue
+    }
+    if (marker === 0xd9 || marker === 0xda) return null // 到 EOI / SOS 都没见到 SOF
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (p + 9 > len) return null
+      return {
+        height: ((bytes[p + 5] << 8) | bytes[p + 6]) & 0xffff,
+        width: ((bytes[p + 7] << 8) | bytes[p + 8]) & 0xffff,
+      }
+    }
+    const segmentLength = ((bytes[p + 2] << 8) | bytes[p + 3]) & 0xffff
+    if (segmentLength < 2) return null
+    p += 2 + segmentLength
+  }
+  return null
+}
+
+/* ------------------------------------------------------------ PNG 编码 --
+ * 零依赖：手搓 CRC32，压缩用 node:zlib。只写 8 位 RGBA、filter 0。
+ */
+const WE_CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    table[n] = c >>> 0
+  }
+  return table
+})()
+
+function weCrc32(bytes) {
+  let c = 0xffffffff
+  for (let i = 0; i < bytes.length; i++) c = WE_CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function wePngChunk(type, data) {
+  const out = Buffer.alloc(12 + data.length)
+  out.writeUInt32BE(data.length, 0)
+  out.write(type, 4, 'ascii')
+  out.set(data, 8)
+  out.writeUInt32BE(weCrc32(out.subarray(4, 8 + data.length)), 8 + data.length)
+  return out
+}
+
+/** 把 RGBA8888 像素编成最小 PNG。 */
+function weEncodePng(width, height, rgba) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new Error('png: invalid dimensions ' + width + 'x' + height)
+  }
+  if (rgba.length !== width * height * 4) throw new Error('png: rgba buffer size mismatch')
+  const stride = width * 4 + 1
+  const raw = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    raw[y * stride] = 0
+    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), y * stride + 1)
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 6 // color type: truecolor + alpha
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    wePngChunk('IHDR', ihdr),
+    wePngChunk('IDAT', deflateSync(raw, { level: 9 })),
+    wePngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+/* ------------------------------------------------------- 质量闸（防黑图） --
+ * 抽样看两件事：多少像素接近灰阶、颜色方差有多大。
+ * mask / depth / 纯色底 过不了这一关 —— 它们永远不是壁纸画面。
+ */
+function weFrameQuality(width, height, rgba) {
+  const total = width * height
+  if (total <= 0) return { grayRatio: 1, meanVar: 0 }
+  const samples = Math.min(2000, total)
+  const step = Math.max(1, Math.floor(total / samples))
+  let gray = 0
+  let count = 0
+  let sumR = 0
+  let sumG = 0
+  let sumB = 0
+  const offsets = []
+  for (let i = 0; i < total && count < samples; i += step) {
+    const o = i * 4
+    const r = rgba[o]
+    const g = rgba[o + 1]
+    const b = rgba[o + 2]
+    sumR += r
+    sumG += g
+    sumB += b
+    if (Math.max(r, g, b) - Math.min(r, g, b) <= 24) gray++
+    offsets.push(o)
+    count++
+  }
+  if (count === 0) return { grayRatio: 1, meanVar: 0 }
+  const meanR = sumR / count
+  const meanG = sumG / count
+  const meanB = sumB / count
+  let variance = 0
+  for (const o of offsets) {
+    variance += Math.abs(rgba[o] - meanR) + Math.abs(rgba[o + 1] - meanG) + Math.abs(rgba[o + 2] - meanB)
+  }
+  return { grayRatio: gray / count, meanVar: variance / (count * 3) }
+}
+
+/** 灰阶 >88% 或几乎没变化 ⇒ 不是画面。 */
+function weAcceptableFrame(quality) {
+  if (quality.grayRatio > 0.88) return false
+  if (quality.meanVar < 3) return false
+  return true
+}
+
+/** 内嵌 PNG 超过这个像素数就不解码验证了（省内存），直接信它是画。 */
+const WE_PNG_GATE_MAX_PIXELS = 12 * 1024 * 1024
+
+/**
+ * 内嵌 PNG 的质量闸：解出 8 位 RGB/RGBA 再跑同一套判据。
+ * 解析不了 / 太大 / 非常规色型 一律返回 null，调用方把 null 当「放行」。
+ */
+function wePngQuality(bytes) {
+  const b = Buffer.from(bytes)
+  if (!(b.length >= 33 && b[0] === 0x89 && b.toString('ascii', 1, 4) === 'PNG')) return null
+  const width = b.readUInt32BE(16)
+  const height = b.readUInt32BE(20)
+  const colorType = b[25]
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0
+  if (!channels || width <= 0 || height <= 0 || width > 16384 || height > 16384) return null
+  if (width * height > WE_PNG_GATE_MAX_PIXELS) return null
+  const idats = []
+  let p = 8
+  while (p < b.length) {
+    if (p + 12 > b.length) return null
+    const length = b.readUInt32BE(p)
+    const type = b.toString('ascii', p + 4, p + 8)
+    if (p + 12 + length > b.length) return null
+    if (type === 'IDAT') idats.push(b.subarray(p + 8, p + 8 + length))
+    if (type === 'IEND') break
+    p += 12 + length
+  }
+  if (!idats.length) return null
+  let raw
+  try {
+    raw = inflateSync(Buffer.concat(idats))
+  } catch {
+    return null
+  }
+  const stride = width * channels + 1
+  if (raw.length < stride * height) return null
+  const planes = Buffer.alloc(width * channels * height)
+  const bpp = channels
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * stride]
+    const rowStart = y * width * channels
+    for (let x = 0; x < width * channels; x++) {
+      const left = x >= bpp ? planes[rowStart + x - bpp] : 0
+      const up = y > 0 ? planes[rowStart - width * channels + x] : 0
+      const upLeft = y > 0 && x >= bpp ? planes[rowStart - width * channels + x - bpp] : 0
+      let value = raw[y * stride + 1 + x]
+      if (filter === 1) value = (value + left) & 255
+      else if (filter === 2) value = (value + up) & 255
+      else if (filter === 3) value = (value + ((left + up) >> 1)) & 255
+      else if (filter === 4) {
+        const p0 = left + up - upLeft
+        const pa = Math.abs(p0 - left)
+        const pb = Math.abs(p0 - up)
+        const pc = Math.abs(p0 - upLeft)
+        value = (value + (pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft)) & 255
+      }
+      planes[rowStart + x] = value
+    }
+  }
+  const rgba = new Uint8Array(width * height * 4)
+  for (let i = 0; i < width * height; i++) {
+    rgba[i * 4] = planes[i * channels]
+    rgba[i * 4 + 1] = planes[i * channels + 1]
+    rgba[i * 4 + 2] = channels === 4 ? planes[i * channels + 2] : planes[i * channels + 1]
+    rgba[i * 4 + 3] = channels === 4 ? planes[i * channels + 3] : 255
+  }
+  return weFrameQuality(width, height, rgba)
+}
+
+/* ---------------------------------------------------------- scene.json -- */
+
+/** WE 的 json 允许尾逗号，官方解析器也吃；JSON.parse 不行，所以兜一层。 */
+function weParseSceneJson(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    try {
+      return JSON.parse(text.replace(/,(\s*[}\]])/g, '$1'))
+    } catch {
+      return null
+    }
+  }
+}
+
+/** 一个 scene.json 的 image 对象引用了哪些 .tex（可能隔着 material.json）。 */
+function weCollectImageTextures(imageObject, readJson) {
+  const out = []
+  const pushList = (list) => {
+    if (!Array.isArray(list)) return
+    for (const item of list) {
+      const name =
+        typeof item === 'string'
+          ? item
+          : item && typeof item === 'object' && typeof item.name === 'string'
+            ? item.name
+            : null
+      if (name && name.toLowerCase().endsWith('.tex')) out.push(name)
+    }
+  }
+  const ref = typeof imageObject.image === 'string' ? imageObject.image : ''
+  if (ref.toLowerCase().endsWith('.tex')) out.push(ref)
+  else if (ref) {
+    const material = readJson(ref)
+    if (material && Array.isArray(material.passes)) {
+      for (const pass of material.passes) pushList(pass && pass.textures)
+    }
+  }
+  const instance = imageObject.instance
+  if (instance && typeof instance === 'object') pushList(instance.textures)
+  return out
+}
+
+/* -------------------------------------------------------- 主图提取入口 -- */
+
+/**
+ * 从一个 scene.pkg 的完整字节里解出静态主图。
+ *
+ * 成功返回 { mime, bytes, width, height, texturePath }；失败抛错（调用方静默降级）。
+ * `log` 可选，收一行行诊断文字（自检脚本用）。
+ */
+function weExtractMainStill(pkgData, log) {
+  const note = typeof log === 'function' ? log : () => {}
+  const entries = weParsePkg(pkgData)
+  note('entries=' + entries.length)
+  const byPath = new Map(entries.map((entry) => [entry.path.toLowerCase(), entry]))
+  const readJson = (target) => {
+    const entry = byPath.get(String(target).toLowerCase())
+    if (!entry) return null
+    try {
+      return weParseSceneJson(WE_TEXT.decode(weReadPkgEntry(pkgData, entry)))
+    } catch {
+      return null
+    }
+  }
+
+  // scene.json 里第一个 image 对象引用的纹理给个加成（不是独占，只是加权）。
+  const imageObjectPaths = new Set()
+  const scene = readJson('scene.json')
+  if (scene && Array.isArray(scene.objects)) {
+    const imageObject = scene.objects.find(
+      (item) => !!item && typeof item === 'object' && typeof item.image === 'string',
+    )
+    if (imageObject) {
+      for (const p of weCollectImageTextures(imageObject, readJson)) imageObjectPaths.add(p.toLowerCase())
+      note('scene.image=' + imageObject.image)
+    }
+  } else {
+    note('scene.json 缺失或解析失败，只按面积/格式/路径排序')
+  }
+
+  const texEntries = entries.filter((entry) => entry.path.toLowerCase().endsWith('.tex'))
+  note('tex entries=' + texEntries.length)
+
+  const ranked = []
+  const seen = new Set()
+  for (const entry of texEntries) {
+    const lower = entry.path.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    let score = 0
+    let info = null
+    try {
+      if (entry.compressedSize <= WE_MAX_ENTRY_BYTES) {
+        info = weParseTexHeader(weReadPkgEntryHead(pkgData, entry, 640))
+        if (!info.isVideoMp4) {
+          const area = info.width * info.height
+          if (area > 0 && area <= WE_MAX_AREA) {
+            const formatWeight = WE_FORMAT_WEIGHT[info.format] ?? 0.3
+            let penalty = WE_PATH_PENALTY.test(entry.path) ? 0.02 : 1
+            if (WE_UI_PENALTY.test(entry.path)) penalty *= 0.02
+            const boost = imageObjectPaths.has(lower) ? 2 : 1
+            const embedded = info.embedded ? 3 : 1
+            const animated = info.isAnimated ? 0.3 : 1
+            score = area * formatWeight * penalty * boost * embedded * animated
+          }
+        }
+      }
+    } catch {
+      score = 0
+    }
+    if (score > 0) ranked.push({ entry, info, score })
+  }
+  ranked.sort((a, b) => b.score - a.score)
+  for (const row of ranked.slice(0, 8)) {
+    note(
+      'candidate ' + Math.round(row.score) + ' ' + row.info.width + 'x' + row.info.height + ' ' +
+      (WE_TEX_FORMAT_NAMES[row.info.format] || row.info.format) + (row.info.embedded ? ' ' + row.info.embedded : '') +
+      ' ' + row.entry.path,
+    )
+  }
+
+  if (!ranked.length || ranked[0].score < WE_MIN_TOP_SCORE) {
+    throw new Error('pkg: no art-like texture candidate (best score ' + (ranked[0] ? Math.round(ranked[0].score) : 0) + ')')
+  }
+
+  let lastError = null
+  let tried = 0
+  for (const { entry } of ranked) {
+    if (tried >= WE_MAX_TRIES) break
+    tried++
+    // UI 覆盖层纹理（提示框/水印/按钮）宁可不要，也不要一堆文字框。
+    if (WE_UI_PENALTY.test(entry.path)) {
+      lastError = new Error('pkg: UI overlay texture skipped (' + entry.path + ')')
+      continue
+    }
+    if (entry.compressedSize > WE_MAX_ENTRY_BYTES) {
+      lastError = new Error('pkg: oversized entry skipped (' + entry.path + ')')
+      continue
+    }
+    try {
+      const decoded = weDecodeTex(weReadPkgEntry(pkgData, entry))
+      // 极端宽高比 = 图集条带 / 粒子拖尾，不是壁纸。竖版 9:16≈0.56 保留。
+      const ratio = decoded.width > 0 && decoded.height > 0 ? decoded.width / decoded.height : 0
+      if (ratio > 3 || (ratio > 0 && ratio < 0.45)) {
+        lastError = new Error('pkg: atlas/particle strip rejected (' + entry.path + '): ' + decoded.width + 'x' + decoded.height)
+        continue
+      }
+      if (decoded.kind === 'jpeg') {
+        // WE 只把摄影图存成内嵌 JPEG —— 按构造就是画，直接透传，零损失。
+        note('picked jpeg ' + decoded.width + 'x' + decoded.height + ' ' + entry.path)
+        return { mime: 'image/jpeg', bytes: decoded.bytes, width: decoded.width, height: decoded.height, texturePath: entry.path }
+      }
+      if (decoded.kind === 'png-pass') {
+        const quality = wePngQuality(decoded.bytes)
+        if (quality && !weAcceptableFrame(quality)) {
+          lastError = new Error(
+            'pkg: frame rejected (' + entry.path + '): gray=' + Math.round(quality.grayRatio * 100) + '% var=' + quality.meanVar.toFixed(1),
+          )
+          continue
+        }
+        note('picked png ' + decoded.width + 'x' + decoded.height + ' ' + entry.path)
+        return { mime: 'image/png', bytes: decoded.bytes, width: decoded.width, height: decoded.height, texturePath: entry.path }
+      }
+      const quality = weFrameQuality(decoded.width, decoded.height, decoded.rgba)
+      if (!weAcceptableFrame(quality)) {
+        lastError = new Error(
+          'pkg: frame rejected (' + entry.path + '): gray=' + Math.round(quality.grayRatio * 100) + '% var=' + quality.meanVar.toFixed(1),
+        )
+        continue
+      }
+      note('picked rgba ' + decoded.width + 'x' + decoded.height + ' ' + entry.path)
+      return {
+        mime: 'image/png',
+        bytes: weEncodePng(decoded.width, decoded.height, decoded.rgba),
+        width: decoded.width,
+        height: decoded.height,
+        texturePath: entry.path,
+      }
+    } catch (error) {
+      lastError = error
+      note('skip ' + entry.path + ': ' + (error && error.message ? error.message : String(error)))
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('pkg: no decodable texture found')
+}
+
+// 自检脚本 scripts/we-pkg-probe.mjs 用得到；DSH 只认 inject/apply，多导出无副作用。
+export {
+  weParsePkg,
+  weReadPkgEntry,
+  weReadPkgEntryHead,
+  weParseTexHeader,
+  weDecodeTex,
+  weEncodePng,
+  weFrameQuality,
+  weExtractMainStill,
+  weLz4Block,
+}
+
+/* 解出来的静态主图落盘缓存：同一个壁纸只解一次。
+ * 目录跟 prompts / kb 一样在 profile 的 data 下，清缓存 = 删这个文件夹。
+ * 解码在后台串行排队、一次一张：列表先返回，不阻塞对话和其它请求。
+ */
+const WE_STILL_DIR = path.join(DATA_DIR, 'we-thumbs')
+/** 超过这个大小的包不碰（几百 MB 的包解起来太慢，收益也低）。 */
+const WE_STILL_MAX_PKG_BYTES = 768 * 1024 * 1024
+/** 列表返回后等这么久再开工，先让列表 / 对话的请求走完。 */
+const WE_STILL_START_DELAY_MS = 1500
+
+const weStillQueue = []
+const weStillQueued = new Set()
+const weStillFailed = new Set()
+let weStillDraining = false
+
+/** 缓存里这张壁纸的静态主图（.png 或 .jpg）；没有就返回空串。 */
+async function weStillFile(id) {
+  for (const ext of ['.png', '.jpg']) {
+    const file = path.join(WE_STILL_DIR, id + ext)
+    const info = await statOf(file).catch(() => null)
+    if (info && info.isFile() && info.size > 0) return file
+  }
+  return ''
+}
+
+function weQueueStill(id, dir) {
+  if (weStillQueued.has(id) || weStillFailed.has(id)) return
+  weStillQueued.add(id)
+  weStillQueue.push({ id, dir })
+  if (!weStillDraining) {
+    weStillDraining = true
+    setTimeout(weStillDrain, WE_STILL_START_DELAY_MS)
+  }
+}
+
+async function weStillDrain() {
+  while (weStillQueue.length) {
+    const job = weStillQueue.shift()
+    try {
+      await weStillBuild(job.id, job.dir)
+    } catch {
+      // 解不出来就记住，别每次刷新列表都重试 —— 一次 100MB+ 的包很贵。
+      weStillFailed.add(job.id)
+    } finally {
+      weStillQueued.delete(job.id)
+    }
+    // 让出事件循环：解码是同步 CPU 活，连续解会把宿主的事件循环堵住。
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  weStillDraining = false
+}
+
+async function weStillBuild(id, dir) {
+  const pkg = path.join(dir, 'scene.pkg')
+  const info = await statOf(pkg).catch(() => null)
+  if (!info || !info.isFile() || info.size <= 0) throw new Error('no scene.pkg')
+  if (info.size > WE_STILL_MAX_PKG_BYTES) throw new Error('scene.pkg too big')
+  const data = await readFile(pkg)
+  const still = weExtractMainStill(data)
+  await mkdir(WE_STILL_DIR, { recursive: true })
+  const ext = still.mime === 'image/jpeg' ? '.jpg' : '.png'
+  const target = path.join(WE_STILL_DIR, id + ext)
+  const temp = target + '.tmp'
+  // 复制一份再写：still.bytes 可能只是那个 100MB+ 包缓冲的子视图。
+  await writeFile(temp, Buffer.from(still.bytes))
+  await rename(temp, target)
+}
+
 async function listWeWallpapers() {
   const library = await findWeLibrary()
   if (!library) return { library: null, items: [] }
@@ -1569,7 +2817,15 @@ async function listWeWallpapers() {
     const playable = type === 'video' && mediaOk
     const previewExt = path.extname(previewName).toLowerCase()
     const animated = previewExt === '.gif' || previewExt === '.webp' || previewExt === '.apng'
-    const capability = playable ? 'video' : animated ? 'animated' : 'static'
+    // scene + 动图封面 = 现在只能拿 192×192 的封面缩略图。先看缓存里有没有从
+    // scene.pkg 解出来的静态主图：有就当静态壁纸用（capability 变 static，
+    // preview 指过去）；没有就先照原样返回，后台排队去解，下次刷新就能看到。
+    let still = ''
+    if (type === 'scene' && animated) {
+      still = await weStillFile(entry.name)
+      if (!still) weQueueStill(entry.name, dir)
+    }
+    const capability = playable ? 'video' : still ? 'static' : animated ? 'animated' : 'static'
     items.push({
       id: entry.name,
       title: String(project.title || entry.name),
@@ -1579,7 +2835,9 @@ async function listWeWallpapers() {
       media: mediaOk ? mediaPath : '',
       // 视频壁纸动辄两三百 MB，客户端要能把「为什么点了要等」说清楚
       bytes: mediaInfo && mediaInfo.isFile() ? mediaInfo.size : 0,
-      preview: previewOk ? preview : '',
+      // 有解出来的静态主图就用它；没有才退回 WE 自己那张封面。
+      preview: still || (previewOk ? preview : ''),
+      still,
     })
   }
   // 能动的排前面，其余按标题
@@ -1598,10 +2856,16 @@ async function handleWeList(request, response) {
         title: item.title,
         type: item.type,
         playable: item.playable,
+        // 客户端靠这个区分「可播放 / 静态图 / 动态但播不了」。
+        // 之前没带出去 ⇒ 设置里「隐藏播不了的动态壁纸」那个开关一直是空转
+        // （客户端拿 item.capability !== 'animated' 过滤，字段永远 undefined）。
+        capability: item.capability,
         // 缩略图走插件路由；视频文件本身走已有的 /wallpaper?path=
         thumb: item.preview ? `${ROUTE}/wallpaper-engine/thumb?id=${encodeURIComponent(item.id)}` : '',
         // scene 型没有视频，客户端拿预览图的绝对路径当静态背景
         preview: item.preview,
+        // 从 scene.pkg 解出来的静态主图（解不出来就是空串，客户端照旧用 preview 兜底）
+        still: item.still,
         media: item.media,
         bytes: item.bytes,
       })),
@@ -1632,6 +2896,18 @@ async function handleWeThumb(request, response) {
       response.statusCode = 404
       response.end('not found')
       return
+    }
+    // 解出来的静态主图优先：WE 那张 192×192 的封面糊得没法看。
+    const still = await weStillFile(id)
+    if (still) {
+      const stillInfo = await statOf(still).catch(() => null)
+      if (stillInfo && stillInfo.isFile()) {
+        response.setHeader('content-type', path.extname(still).toLowerCase() === '.jpg' ? 'image/jpeg' : 'image/png')
+        response.setHeader('content-length', String(stillInfo.size))
+        response.setHeader('cache-control', 'max-age=3600')
+        createReadStream(still).pipe(response)
+        return
+      }
     }
     const preview = path.join(dir, String(project.preview || 'preview.jpg'))
     const type = WALLPAPER_TYPES[path.extname(preview).toLowerCase()]

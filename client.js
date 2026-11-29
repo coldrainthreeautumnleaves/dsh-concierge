@@ -2379,7 +2379,11 @@ function stopFpsProbe() {
       frame.setAttribute('referrerpolicy', 'no-referrer')
       frame.setAttribute('title', 'scene wallpaper')
       frame.src = SCENE_FRAME_URL
-      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;opacity:0;transition:opacity 320ms ease-out;pointer-events:none'
+      // 注意最后两条：`.dsh-concierge-scene` 那条旧样式带着 translateZ(0) 和
+      // contain，它们是给同页面 canvas 用的。套在 OOPIF 上会把 iframe 变成一个
+      // 独立的合成层，而跨进程 iframe 在这个层里经常按 1x 光栅化 —— DPR 2 的
+      // 屏幕上就是「能动，但糊」。这里用内联样式显式压回去。
+      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;opacity:0;transition:opacity 320ms ease-out;pointer-events:none;transform:none;contain:none'
       media.appendChild(frame)
       // 预览图先铺上：它就是这次渲染的兜底，引擎出画后再撤。
       if (fallback) {
@@ -2463,6 +2467,17 @@ function stopFpsProbe() {
       // 宿主看不到引擎内部状态，只能靠它自己报。
       const beat = (data) => {
         if (sceneLive !== live || !live.ready) return
+        // 第一次拿到画布尺寸时核对一次：明显小于窗口 = 渲染分辨率不够，
+        // 直接说出来。「糊」最容易被误判成纹理问题，其实是画布被缩了。
+        if (!live.sizeChecked && data && data.canvasW) {
+          live.sizeChecked = true
+          const cssW = Number(data.cssW) || (typeof window !== 'undefined' ? window.innerWidth : 0)
+          if (cssW && Number(data.canvasW) < cssW * 0.9) {
+            if (typeof console !== 'undefined' && console.warn) {
+              console.warn('[dsh-concierge] 场景画布 ' + data.canvasW + 'px 宽，窗口 ' + cssW + 'px（dpr ' + data.dpr + '），渲染分辨率不足，画面会糊。')
+            }
+          }
+        }
         // 我们自己停的（失焦/遮挡）不算「没帧」
         if (live.pausedByUs) return
         // 头两拍跳过：引擎的 fps 是一秒滑动平均，刚出首帧时还是 0
@@ -2525,7 +2540,10 @@ function stopFpsProbe() {
         const data = event.data || {}
         if (data.type === 'frame-ready') {
           live.frameReady = true
-          post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS })
+          // dpr 必须由宿主传：沙箱 iframe 是不透明源，里面 window.devicePixelRatio
+          // 恒为 1，引擎按它算画布就只有一半分辨率。
+          const hostDpr = typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1
+          post({ type: 'load', base: sceneFrameBase(), id, fps: SCENE_FPS, dpr: hostDpr })
           return
         }
         if (data.type === 'loaded') {

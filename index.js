@@ -3036,11 +3036,19 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
       var stats = inst && inst.stats ? inst.stats : null
       var paused = false
       try { paused = Boolean(inst && inst.paused) } catch (error) { /* ignore */ }
+      var canvas = stage.querySelector('canvas')
       report({
         type: 'beat',
         fps: stats ? Number(stats.fps) || 0 : 0,
         running: Boolean(stats && stats.running),
         paused: paused,
+        // 诊断用：canvas 的像素尺寸和 DPR。宿主拿它和窗口尺寸一比就知道
+        // 「糊」是渲染分辨率不够，还是别的东西。
+        canvasW: canvas ? canvas.width : 0,
+        canvasH: canvas ? canvas.height : 0,
+        dpr: window.devicePixelRatio || 1,
+        cssW: window.innerWidth || 0,
+        cssH: window.innerHeight || 0,
       })
     }, 1000)
   }
@@ -3064,6 +3072,14 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
             // 源、浏览器把 CacheStorage 整个禁掉了（读一下都抛）。关掉只是少一次
             // PNG 内嵌图的磁盘缓存，画面不变。
             bake: false,
+            // 自适应降质默认是开的，会自动把后处理往下压；在核显上它先降的是
+            // 观感。这里固定住：要降就在 fps 上降，不动画质。
+            autoQuality: false,
+            // 显式给 DPR：**必须由宿主传**。沙箱 iframe 是不透明源，里面
+            // window.devicePixelRatio 恒为 1 —— 引擎按它算画布尺寸，DPR 2 的
+            // 屏幕上就只画了一半分辨率，表现就是「能动，但糊」。同一个值还决定
+            // 纹理资源倍率（>=1.5 才给满档），所以传错会同时毁分辨率和贴图精度。
+            renderDpr: Number(data.dpr) > 0 ? Number(data.dpr) : 1,
             onDiagnostic: function (message, level) {
               if (level === 'error') report({ type: 'diag', message: String(message) })
             },

@@ -6214,6 +6214,11 @@ function roundHit(hit) {
   }
 }
 
+// 向量检索的最低相似度。低于它的结果不是「相关性弱」，是「不相关」——
+// 余弦相似度排出来的前 k 名里，永远有 k 个东西，哪怕问的和库里一点关系都没有。
+// bge-m3 这类模型上，0.45 大致是「同一主题」的下沿。
+const KB_VECTOR_MIN_SCORE = 0.45
+
 function rankByVector(docs, index, queryVec, k, deadline) {
   const byId = new Map(docs.map((doc) => [doc.id, doc]))
   const scored = []
@@ -6225,7 +6230,10 @@ function rankByVector(docs, index, queryVec, k, deadline) {
       if (!row || !Array.isArray(row.vec)) continue
       const text = doc.chunks[Number(row.seq)]
       if (!text) continue
-      scored.push({ docId, title: doc.title, text, score: cosine(queryVec, row.vec) })
+      const score = cosine(queryVec, row.vec)
+      // 阈值在这里就丢掉，免得下游还要判一次
+      if (score < KB_VECTOR_MIN_SCORE) continue
+      scored.push({ docId, title: doc.title, text, score })
       // deadline 只有每轮注入会传（检索页不传，行为不变）：扫到预算就停，
       // 返回已经找到的命中，别把这一轮对话拖死。
       if (deadline !== undefined && ((scanned += 1) & 511) === 0 && Date.now() > deadline) {

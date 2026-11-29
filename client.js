@@ -6108,7 +6108,7 @@ window.addEventListener('resize', () => {
       weStatic: '静态预览',
 
       weStaticOnly: '仅静态图',
-    weHiddenHint: '另有 {n} 张没有列出：scene / web 型壁纸要 Wallpaper Engine 自己的渲染引擎才能动，这里播不了。',
+    weHiddenHint: '另有 {n} 张没有列出：scene / web 型要 Wallpaper Engine 的渲染引擎才能动，这里播不了；也可能是源文件缺失。',
 
       weActive: '使用中',
 
@@ -6787,7 +6787,7 @@ window.addEventListener('resize', () => {
       weStatic: 'Static preview',
 
       weStaticOnly: 'Static image only',
-    weHiddenHint: '{n} more are not listed: scene and web wallpapers need Wallpaper Engine\'s own renderer, which cannot run here.',
+    weHiddenHint: '{n} more are not listed: scene and web wallpapers need Wallpaper Engine\'s own renderer, which cannot run here, or their source file is missing.',
 
       weActive: 'In use',
 

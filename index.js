@@ -719,6 +719,20 @@ export function apply(ctx) {
     'dsh-concierge: wallpaper engine scene files route',
   )
 
+  // 场景渲染的自述状态。iframe 每几秒 POST 一次引擎的真实状况（帧率、是否
+  // 暂停、收到过什么指令），宿主落到一个文件里。
+  //
+  // 为什么要有这条：headless 里量出来的帧率不可信（iframe 的 rAF 会被节流到
+  // 固定几帧），而真机的 console 我读不到。写文件是唯一能拿到真数据的路。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: WE_SCENE_DEBUG,
+      handler: withGuard(ctx, (request, response) => handleWeSceneDebug(request, response)),
+    }),
+    'dsh-concierge: wallpaper engine scene debug route',
+  )
+
   // 载荷传输进度：客户端首帧看门狗的判活依据（「在下载」不等于「渲染不出来」）。
   ctx.effect(
     () => ctx.webServer.register({
@@ -2923,6 +2937,10 @@ const WE_ENGINE_URL = `${ROUTE}/wallpaper-engine/engine/webwallgl.global.min.js`
 const WE_SCENE_FILES = `${ROUTE}/wallpaper-engine/scene-files`
 const WE_SCENE_PROGRESS = `${ROUTE}/wallpaper-engine/scene-files-progress`
 const WE_SCENE_FRAME = `${ROUTE}/wallpaper-engine/scene-frame`
+const WE_SCENE_DEBUG = `${ROUTE}/wallpaper-engine/scene-debug`
+
+// 场景渲染的自述状态落点。排障时直接读这个文件。
+const WE_SCENE_DEBUG_FILE = path.join(homedir(), '.dsh', 'dsh-concierge-scene-debug.json')
 
 /* 场景渲染跑在一个**跨源沙箱 iframe** 里，不在宿主的渲染主线程上。
  *
@@ -2995,6 +3013,12 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
   var inst = null
   var stage = document.getElementById('stage')
   var beatTimer = 0
+  var beatTick = 0
+  var currentId = ''
+  var frameBase = ''
+  // 一开始就建好，否则 frame-ready / load 这些早期消息到达时还没有地方记，
+  // 诊断里 received 会是空的 —— 那正是最需要看的那几条。
+  window.__wwgState = { paused: false, fps: 0, running: false, frames: 0, canvas: null, received: [] }
 
   function report(message) {
     try { parent.postMessage(message, '*') } catch (error) { /* 父页已经不在了 */ }
@@ -3039,13 +3063,28 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
       var canvas = stage.querySelector('canvas')
       // 诊断快照：窗口里能直接读到「引擎当前什么状态、收到过什么指令」。
       // 判断「不动」到底是宿主叫它停，还是引擎自己不出帧，只看这个就够。
-      window.__wwgState = {
-        paused: paused,
-        fps: stats ? Number(stats.fps) || 0 : 0,
-        running: Boolean(stats && stats.running),
-        frames: stats ? Number(stats.frames) || 0 : 0,
-        canvas: canvas ? canvas.width + 'x' + canvas.height : null,
-        received: (window.__wwgState && window.__wwgState.received) || [],
+      window.__wwgState.paused = paused
+      window.__wwgState.fps = stats ? Number(stats.fps) || 0 : 0
+      window.__wwgState.running = Boolean(stats && stats.running)
+      window.__wwgState.frames = stats ? Number(stats.frames) || 0 : 0
+      window.__wwgState.canvas = canvas ? canvas.width + 'x' + canvas.height : null
+      // 每 5 拍上报一次真实状态到宿主，落到文件里。
+      // headless 量不准（iframe 的 rAF 会被节流），真机 console 又读不到，
+      // 写文件是唯一能拿到真数据的方式。
+      beatTick += 1
+      if (beatTick % 5 === 1 && currentId) {
+        try {
+          fetch(String(frameBase || '') + '${WE_SCENE_DEBUG}', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              id: currentId,
+              state: window.__wwgState,
+              innerSize: innerWidth + 'x' + innerHeight,
+              dpr: window.devicePixelRatio || 1,
+            }),
+          }).catch(function () { /* 上报失败不影响渲染 */ })
+        } catch (error) { /* ignore */ }
       }
       report({
         type: 'beat',
@@ -3073,6 +3112,8 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
     }
     if (data.type === 'load') {
       destroyInstance()
+      currentId = String(data.id || '')
+      frameBase = String(data.base || '')
       loadEngine(String(data.base || ''))
         .then(function (api) {
           if (typeof api.mount !== 'function' || typeof api.httpSource !== 'function') {
@@ -3474,6 +3515,46 @@ function handleWeSceneFrame(request, response) {
   response.setHeader('content-type', 'text/html; charset=utf-8')
   response.setHeader('cache-control', 'no-store')
   response.end(method === 'HEAD' ? '' : WE_SCENE_FRAME_HTML)
+}
+
+// 场景渲染的自述状态：iframe 每几秒 POST 一次，落到一个文件里。
+// 排障时读 ~/.dsh/dsh-concierge-scene-debug.json 就能知道引擎在做什么。
+function handleWeSceneDebug(request, response) {
+  const method = String(request.method || 'GET').toUpperCase()
+  if (method === 'OPTIONS') {
+    response.statusCode = 204
+    response.setHeader('access-control-allow-origin', '*')
+    response.setHeader('access-control-allow-methods', 'POST, OPTIONS')
+    response.setHeader('access-control-allow-headers', 'content-type')
+    response.end()
+    return
+  }
+  if (method !== 'POST') {
+    response.statusCode = 405
+    response.end()
+    return
+  }
+  let body = ''
+  request.on('data', (chunk) => {
+    // 只留够诊断的量，别让人往里灌东西把磁盘写满
+    if (body.length < 64 * 1024) body += chunk
+  })
+  request.on('end', () => {
+    try {
+      const payload = JSON.parse(body || '{}')
+      writeFile(
+        WE_SCENE_DEBUG_FILE,
+        JSON.stringify({ at: new Date().toISOString(), ...payload }, null, 2),
+        'utf8',
+      ).catch(() => {})
+      response.statusCode = 204
+      response.setHeader('access-control-allow-origin', '*')
+      response.end()
+    } catch {
+      response.statusCode = 400
+      response.end('bad json')
+    }
+  })
 }
 
 function handleWeSceneProgress(request, response) {

@@ -5,6 +5,21 @@
  *   GET  /dsh-concierge/status[?refresh=1]  app + plugin update status
  *   POST /dsh-concierge/update               { name } -> plugin update
  *
+ * Prompts / global memory / knowledge base / retrieval index (all JSON files
+ * under the profile data directory, see DATA_DIR):
+ *   GET  /dsh-concierge/prompts/list?kind=prompt|memory
+ *   POST /dsh-concierge/prompts/save         { kind, id?, name, text, enabled }
+ *   POST /dsh-concierge/prompts/delete       { kind, id }
+ *   GET  /dsh-concierge/prompts/kb/list
+ *   POST /dsh-concierge/prompts/kb/upload    { title, text }
+ *   POST /dsh-concierge/prompts/kb/delete    { id }
+ *   GET  /dsh-concierge/prompts/embedding/config
+ *   POST /dsh-concierge/prompts/embedding/config  { baseUrl, model, key? }
+ *   POST /dsh-concierge/prompts/embedding/test
+ *   POST /dsh-concierge/prompts/index/build
+ *   GET  /dsh-concierge/prompts/index/status
+ *   POST /dsh-concierge/prompts/search       { query, k }
+ *
  * Sources:
  *   - app:      resources/app-update.yml + the generic feed it names
  *   - plugins:  pluginManager.listBundles() / listVersions()
@@ -15,8 +30,9 @@
  * failure and restart reporting stay owned by the plugin manager.
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
-import { appendFile, mkdir, readFile, readdir, rm, stat as statOf, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -42,6 +58,28 @@ const PENDING_FILE = path.join(homedir(), '.dsh', 'update-center', 'pending.json
 // double-click scripts that disable third-party bundles before launch.
 const SAFE_DIR = path.join(homedir(), '.dsh', 'update-center')
 const SETTINGS_FILE = path.join(SAFE_DIR, 'settings.json')
+
+// 提示词 / 全局记忆 / 知识库 / 索引的数据目录。全部是普通 JSON 文件，放在 profile
+// 的 data 目录下，备份或清空都只是动一个文件夹。
+const DATA_DIR = path.join(
+  process.env.DSH_HOME || path.join(homedir(), '.dsh'),
+  'profiles',
+  'desktop',
+  'data',
+  'dsh-concierge',
+)
+const PROMPTS_FILE = path.join(DATA_DIR, 'prompts.json')
+const MEMORY_FILE = path.join(DATA_DIR, 'memory.json')
+const KB_DIR = path.join(DATA_DIR, 'kb')
+const KB_INDEX_FILE = path.join(DATA_DIR, 'kb-index.json')
+const EMBEDDING_FILE = path.join(DATA_DIR, 'embedding.json')
+const KIND_FILES = { prompt: PROMPTS_FILE, memory: MEMORY_FILE }
+const EMBED_TIMEOUT_MS = 20_000
+const EMBED_BATCH = 16
+const CHUNK_TARGET = 500
+const CHUNK_MAX = 600
+const CHUNK_OVERLAP = 80
+const KB_TEXT_MAX = 8_000_000
 
 // A GitHub token raises the anonymous 60 requests/hour to 5,000. It can come
 // from the environment or from the settings file the page writes.
@@ -678,6 +716,108 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handlePerfReport(request, response)),
     }),
     'dsh-concierge: perf report route',
+  )
+
+  // 提示词 / 全局记忆 / 知识库 / 索引。宿主侧是唯一实现，页面只负责展示和调用；
+  // 每一条都是 exact 路由，handler 内部再判断方法（GET 查、POST 改）。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/list`,
+      handler: withGuard(ctx, (request, response) => handlePromptsList(request, response)),
+    }),
+    'dsh-concierge: prompts list route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/save`,
+      handler: withGuard(ctx, (request, response) => handlePromptsSave(request, response)),
+    }),
+    'dsh-concierge: prompts save route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/delete`,
+      handler: withGuard(ctx, (request, response) => handlePromptsDelete(request, response)),
+    }),
+    'dsh-concierge: prompts delete route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/kb/list`,
+      handler: withGuard(ctx, (request, response) => handleKbList(request, response)),
+    }),
+    'dsh-concierge: kb list route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/kb/upload`,
+      handler: withGuard(ctx, (request, response) => handleKbUpload(request, response)),
+    }),
+    'dsh-concierge: kb upload route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/kb/delete`,
+      handler: withGuard(ctx, (request, response) => handleKbDelete(request, response)),
+    }),
+    'dsh-concierge: kb delete route',
+  )
+
+  // embedding 的地址/模型/密钥：GET 只回 hasKey，密钥本身永远不出宿主进程。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/embedding/config`,
+      handler: withGuard(ctx, (request, response) => handleEmbeddingConfig(request, response)),
+    }),
+    'dsh-concierge: embedding config route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/embedding/test`,
+      handler: withGuard(ctx, (request, response) => handleEmbeddingTest(request, response)),
+    }),
+    'dsh-concierge: embedding test route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/index/build`,
+      handler: withGuard(ctx, (request, response) => handleIndexBuild(request, response)),
+    }),
+    'dsh-concierge: index build route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/index/status`,
+      handler: withGuard(ctx, (request, response) => handleIndexStatus(request, response)),
+    }),
+    'dsh-concierge: index status route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/search`,
+      handler: withGuard(ctx, (request, response) => handlePromptsSearch(request, response)),
+    }),
+    'dsh-concierge: prompts search route',
   )
 
   // A plugin updated into a broken state should not keep breaking every start.
@@ -2122,13 +2262,13 @@ async function handleUpdate(ctx, state, request, response) {
   }
 }
 
-function readNodeJson(request) {
+function readNodeJson(request, maxBytes = 1_000_000) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
     request.on('data', (chunk) => {
       size += chunk.length
-      if (size > 1_000_000) {
+      if (size > maxBytes) {
         request.destroy()
         reject(new Error('request body too large'))
         return
@@ -3282,3 +3422,785 @@ function compareVersions(left, right) {
   }
   return 0
 }
+
+// ───────────────────────────────────────────────────────────────────────────
+// 提示词 / 全局记忆 / 知识库 / 索引
+//
+// 数据全是普通 JSON 文件，落在 profile 的 data 目录里：
+//
+//   prompts.json   { items: [{ id, name, text, enabled, updatedAt }] }
+//   memory.json    同上
+//   kb/<id>.json   { id, title, text, chunks: ['…'], updatedAt }
+//   kb-index.json  { model, dim, updatedAt, vectors: { <docId>: [{ seq, vec }] } }
+//   embedding.json { baseUrl, model, key, dim }
+//
+// 写文件一律先写 .tmp 再 rename，崩溃不会留下半截 JSON。embedding 的密钥只在
+// 本进程里用：响应里只出现 hasKey，任何要回给页面的错误串都先过 redactSecret()。
+// ───────────────────────────────────────────────────────────────────────────
+
+// 同一个文件的读-改-写要排队，否则两个保存请求会互相覆盖。
+const storeLocks = new Map()
+
+function withStoreLock(file, task) {
+  const previous = storeLocks.get(file) || Promise.resolve()
+  const run = previous.then(task, task)
+  storeLocks.set(file, run.then(() => {}, () => {}))
+  return run
+}
+
+async function readStore(file, fallback) {
+  let text
+  try {
+    text = await readFile(file, 'utf8')
+  } catch {
+    return fallback
+  }
+  if (!text.trim()) return fallback
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    // 坏文件不能当成空文件：静默返回空，下一次保存就把旧数据整份盖掉了。
+    throw new Error(`${path.basename(file)} 不是有效的 JSON：${messageOf(error)}`)
+  }
+}
+
+async function writeStore(file, value) {
+  await mkdir(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`
+  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  try {
+    await rename(tmp, file)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+function allowMethod(request, response, method) {
+  if (request.method === method) return true
+  response.statusCode = 405
+  response.setHeader('allow', method)
+  response.end()
+  return false
+}
+
+function sendJsonError(response, status, error) {
+  sendNodeJson(response, { ok: false, error }, status)
+}
+
+function kindFile(kind) {
+  const file = KIND_FILES[String(kind || '').trim()]
+  if (!file) throw new Error('kind 只能是 prompt 或 memory')
+  return file
+}
+
+function normalizePromptItem(item) {
+  const source = item && typeof item === 'object' ? item : {}
+  return {
+    id: String(source.id || ''),
+    name: String(source.name || ''),
+    text: String(source.text || ''),
+    enabled: source.enabled !== false,
+    updatedAt: String(source.updatedAt || ''),
+  }
+}
+
+async function handlePromptsList(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const url = new URL(request.url, 'http://127.0.0.1')
+    const file = kindFile(url.searchParams.get('kind') || 'prompt')
+    const store = await readStore(file, { items: [] })
+    const items = Array.isArray(store && store.items) ? store.items : []
+    sendNodeJson(response, { ok: true, items: items.map(normalizePromptItem) }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handlePromptsSave(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const file = kindFile((body && body.kind) || 'prompt')
+    const name = String((body && body.name) || '').trim()
+    if (!name) throw new Error('name 不能为空')
+    if (name.length > 200) throw new Error('name 太长（最多 200 字）')
+    // text 允许为空：页面可以先存一条草稿，再回来补内容。
+    const text = typeof (body && body.text) === 'string' ? body.text : ''
+    const enabled = !(body && body.enabled === false)
+    const id = String((body && body.id) || '').trim()
+    const result = await withStoreLock(file, async () => {
+      const store = await readStore(file, { items: [] })
+      const items = Array.isArray(store && store.items) ? store.items.slice() : []
+      const at = id ? items.findIndex((row) => row && row.id === id) : -1
+      if (id && at < 0) return { ok: false, error: 'not-found' }
+      const item = {
+        id: at >= 0 ? String(items[at].id) : randomUUID(),
+        name,
+        text,
+        enabled,
+        updatedAt: new Date().toISOString(),
+      }
+      if (at >= 0) items[at] = item
+      else items.push(item)
+      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items })
+      return { ok: true, item }
+    })
+    if (!result.ok) {
+      sendJsonError(response, 404, result.error)
+      return
+    }
+    sendNodeJson(response, { ok: true, item: normalizePromptItem(result.item) }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handlePromptsDelete(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const file = kindFile((body && body.kind) || 'prompt')
+    const id = String((body && body.id) || '').trim()
+    if (!id) throw new Error('id 不能为空')
+    // 删除做成幂等：已经不在了也回 ok，`removed` 说明这一次到底删掉没有。
+    const removed = await withStoreLock(file, async () => {
+      const store = await readStore(file, { items: [] })
+      const items = Array.isArray(store && store.items) ? store.items.slice() : []
+      const at = items.findIndex((row) => row && row.id === id)
+      if (at < 0) return false
+      items.splice(at, 1)
+      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items })
+      return true
+    })
+    sendNodeJson(response, { ok: true, removed }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// ── 知识库文档 ──────────────────────────────────────────────────────────────
+
+function safeKbId(raw) {
+  const id = String(raw || '').trim()
+  // id 会拼进文件名，只放行自己生成的那种 UUID 形状，挡住 ../ 之类的路径。
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('id 不合法')
+  return id
+}
+
+function kbFile(id) {
+  return path.join(KB_DIR, `${safeKbId(id)}.json`)
+}
+
+async function readKbDoc(id) {
+  const doc = await readStore(kbFile(id), null)
+  if (!doc || typeof doc !== 'object') return null
+  return {
+    id: String(doc.id || id),
+    title: String(doc.title || ''),
+    text: String(doc.text || ''),
+    chunks: Array.isArray(doc.chunks) ? doc.chunks.map((chunk) => String(chunk)).filter(Boolean) : [],
+    updatedAt: String(doc.updatedAt || ''),
+  }
+}
+
+async function listKbDocs() {
+  let names = []
+  try {
+    names = await readdir(KB_DIR)
+  } catch {
+    return []
+  }
+  const docs = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    try {
+      const doc = await readKbDoc(name.slice(0, -'.json'.length))
+      if (doc) docs.push(doc)
+    } catch {
+      /* 单个坏文件不影响整份列表 */
+    }
+  }
+  docs.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return docs
+}
+
+function kbSummary(doc, index, config) {
+  return {
+    id: doc.id,
+    title: doc.title,
+    bytes: Buffer.byteLength(doc.text, 'utf8'),
+    chunks: doc.chunks.length,
+    indexed: indexMatchesConfig(index, config) ? countIndexed(index, doc.id) : 0,
+    updatedAt: doc.updatedAt,
+  }
+}
+
+async function handleKbList(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
+    sendNodeJson(response, { ok: true, items: docs.map((doc) => kbSummary(doc, index, config)) }, 200)
+  } catch (error) {
+    sendJsonError(response, 500, messageOf(error))
+  }
+}
+
+async function handleKbUpload(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request, KB_TEXT_MAX)
+    const title = String((body && body.title) || '').trim()
+    if (!title) throw new Error('title 不能为空')
+    if (title.length > 300) throw new Error('title 太长（最多 300 字）')
+    const text = typeof (body && body.text) === 'string' ? body.text : ''
+    if (!text.trim()) throw new Error('text 不能为空')
+    const chunks = chunkText(text)
+    if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
+    const doc = {
+      id: randomUUID(),
+      title,
+      text,
+      chunks,
+      updatedAt: new Date().toISOString(),
+    }
+    await writeStore(kbFile(doc.id), doc)
+    sendNodeJson(response, {
+      ok: true,
+      item: { id: doc.id, title: doc.title, bytes: Buffer.byteLength(text, 'utf8'), chunks: chunks.length, indexed: 0, updatedAt: doc.updatedAt },
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handleKbDelete(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const id = safeKbId(body && body.id)
+    const file = kbFile(id)
+    const removed = existsSync(file)
+    if (removed) await rm(file, { force: true })
+    // 索引里这份文档的向量也一起清掉，免得 status 里数出已经不存在的块。
+    const index = await readIndex()
+    if (index.vectors[id]) {
+      const vectors = { ...index.vectors }
+      delete vectors[id]
+      await writeStore(KB_INDEX_FILE, { ...index, vectors })
+    }
+    sendNodeJson(response, { ok: true, removed }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// ── 切块 ────────────────────────────────────────────────────────────────────
+
+// 句末：中文的 。！？；… 、英文的 !? 和后面跟空白的句点。标点后面的引号/括号
+// 跟着前一句走，这样块与块之间不会出现半截引号。
+const SENTENCE_END = /[。！？；…!?]+[”’"'）)」』】]*|\.[”’"'）)」』】]*(?=\s|$)/g
+
+function splitSentences(text) {
+  const source = String(text || '')
+  const ends = []
+  SENTENCE_END.lastIndex = 0
+  let match
+  while ((match = SENTENCE_END.exec(source))) {
+    ends.push(match.index + match[0].length)
+    // 零宽匹配不该发生，保险起见往前推一格，避免死循环。
+    if (match[0].length === 0) SENTENCE_END.lastIndex += 1
+  }
+  if (!ends.length) {
+    const only = source.trim()
+    return only ? [only] : []
+  }
+  const parts = []
+  let cursor = 0
+  for (const end of ends) {
+    const piece = source.slice(cursor, end).trim()
+    if (piece) parts.push(piece)
+    cursor = end
+  }
+  const tail = source.slice(cursor).trim()
+  if (tail) parts.push(tail)
+  return parts
+}
+
+// 单句超过 CHUNK_MAX 时硬拆，尽量断在空格上，不把英文单词劈两半。
+function capSentence(sentence) {
+  const value = String(sentence || '').trim()
+  if (!value) return []
+  if (value.length <= CHUNK_MAX) return [value]
+  const pieces = []
+  let cursor = 0
+  while (cursor < value.length) {
+    let end = Math.min(value.length, cursor + CHUNK_MAX)
+    if (end < value.length) {
+      const space = value.lastIndexOf(' ', end)
+      if (space > cursor + Math.floor(CHUNK_TARGET / 2)) end = space
+    }
+    pieces.push(value.slice(cursor, end).trim())
+    cursor = end
+  }
+  return pieces.filter(Boolean)
+}
+
+function collectSentences(text) {
+  const source = String(text || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ')
+  const sentences = []
+  for (const paragraph of source.split(/\n{2,}/)) {
+    const trimmed = paragraph.trim()
+    if (!trimmed) continue
+    for (const sentence of splitSentences(trimmed)) {
+      for (const piece of capSentence(sentence)) sentences.push(piece)
+    }
+  }
+  return sentences
+}
+
+// 中文句子直接相连，英文句子之间留一个空格。
+function joinSentences(list) {
+  let out = ''
+  for (const sentence of list) {
+    if (!out) {
+      out = sentence
+      continue
+    }
+    out += /[.!?:;”’"'）)」』】]/.test(out[out.length - 1]) ? ` ${sentence}` : sentence
+  }
+  return out
+}
+
+// 按段落切成 400~600 字的块，块之间回退若干整句做 80 字重叠。重叠只落在整句
+// 边界上，所以任何一块都不会从半句话开始。
+function chunkText(text) {
+  const sentences = collectSentences(text)
+  if (!sentences.length) return []
+  const chunks = []
+  let start = 0
+  while (start < sentences.length) {
+    let end = start
+    let size = 0
+    while (end < sentences.length) {
+      const next = size === 0 ? sentences[end].length : size + 1 + sentences[end].length
+      if (size > 0 && next > CHUNK_MAX) break
+      size = next
+      end += 1
+      if (size >= CHUNK_TARGET) break
+    }
+    chunks.push(joinSentences(sentences.slice(start, end)))
+    if (end >= sentences.length) break
+    let nextStart = end
+    let overlap = 0
+    while (nextStart - 1 > start && overlap < CHUNK_OVERLAP) {
+      nextStart -= 1
+      overlap += sentences[nextStart].length
+    }
+    start = nextStart
+  }
+  return chunks.filter(Boolean)
+}
+
+// ── embedding ───────────────────────────────────────────────────────────────
+
+function sanitizeEmbeddingConfig(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const dim = Number(source.dim)
+  return {
+    baseUrl: typeof source.baseUrl === 'string' ? source.baseUrl.trim() : '',
+    model: typeof source.model === 'string' ? source.model.trim() : '',
+    key: typeof source.key === 'string' ? source.key : '',
+    dim: Number.isFinite(dim) && dim > 0 ? Math.round(dim) : 0,
+  }
+}
+
+async function readEmbeddingConfig() {
+  return sanitizeEmbeddingConfig(await readStore(EMBEDDING_FILE, {}))
+}
+
+// 密钥可能出现在上游返回的错误串里（有些网关会把请求头回显出来），统一抹掉。
+function redactSecret(text, secret) {
+  let out = String(text == null ? '' : text)
+  const key = String(secret || '').trim()
+  if (key.length >= 4) out = out.split(key).join('***')
+  out = out.replace(/Bearer\s+[A-Za-z0-9._\-+/=]{6,}/gi, 'Bearer ***')
+  out = out.replace(/sk-[A-Za-z0-9._\-]{6,}/g, 'sk-***')
+  return out
+}
+
+function providerMessageOf(parsed, text) {
+  if (parsed && typeof parsed === 'object') {
+    const error = parsed.error
+    if (error && typeof error === 'object' && error.message) return String(error.message)
+    if (typeof error === 'string' && error) return error
+    if (typeof parsed.message === 'string' && parsed.message) return parsed.message
+  }
+  const raw = String(text || '').trim()
+  return raw ? raw.slice(0, 300) : ''
+}
+
+// 把 HTTP 状态码翻成用户能照做的说法：401 是密钥，404 是地址，400 多半是模型名。
+function embeddingEndpointError(status, providerMessage) {
+  const detail = providerMessage ? `：${providerMessage}` : ''
+  if (status === 401 || status === 403) return `密钥无效或没有权限（HTTP ${status}），检查一下 key${detail}`
+  if (status === 404) {
+    return `地址不对（HTTP 404）：baseUrl 要填完整的 embeddings 接口地址，例如 https://api.xxx.com/v1/embeddings${detail}`
+  }
+  if (status === 400 || status === 422) return `请求被拒绝（HTTP ${status}），通常是模型名不对${detail}`
+  if (status === 429) return `调用太频繁或额度不足（HTTP 429）${detail}`
+  if (status >= 500) return `embedding 服务自己出错了（HTTP ${status}）${detail}`
+  return `embedding 请求失败（HTTP ${status}）${detail}`
+}
+
+// OpenAI 兼容格式：POST {baseUrl}，body 里带 model 和 input 数组。baseUrl 是用户
+// 填的完整地址，这里不拼任何路径。
+async function requestEmbeddings(config, inputs) {
+  const url = String(config.baseUrl || '').trim()
+  const model = String(config.model || '').trim()
+  const key = String(config.key || '').trim()
+  if (!url) return { ok: false, error: '还没有填 embedding 接口地址（baseUrl）' }
+  if (!model) return { ok: false, error: '还没有填 embedding 模型名（model）' }
+  if (!key) return { ok: false, error: '还没有填 embedding 密钥（key）' }
+  let response
+  try {
+    response = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({ model, input: inputs }),
+    }, EMBED_TIMEOUT_MS)
+  } catch (error) {
+    const message = messageOf(error)
+    const hint = /超时/.test(message) ? '（超时：网络不可达，或者服务太慢）' : ''
+    return { ok: false, error: redactSecret(`embedding 请求失败${hint}：${message}`, key) }
+  }
+  const text = await response.text().catch(() => '')
+  let parsed = null
+  try {
+    parsed = text ? JSON.parse(text) : null
+  } catch {
+    parsed = null
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      error: redactSecret(embeddingEndpointError(response.status, providerMessageOf(parsed, text)), key),
+    }
+  }
+  const rows = parsed && Array.isArray(parsed.data) ? parsed.data : null
+  if (!rows) {
+    return { ok: false, error: redactSecret(`embedding 接口没有返回 data 数组：${String(text).slice(0, 200)}`, key) }
+  }
+  const vectors = []
+  for (const row of rows) {
+    const vec = row && Array.isArray(row.embedding) ? row.embedding : null
+    if (!vec || !vec.length || !vec.every((value) => Number.isFinite(Number(value)))) {
+      return { ok: false, error: 'embedding 返回的向量格式不对：data[].embedding 应该是数字数组' }
+    }
+    vectors.push(vec.map(Number))
+  }
+  if (vectors.length !== inputs.length) {
+    return { ok: false, error: `embedding 返回条数不对：发了 ${inputs.length} 条，回来 ${vectors.length} 条` }
+  }
+  return { ok: true, vectors }
+}
+
+async function handleEmbeddingConfig(request, response) {
+  if (request.method === 'GET') {
+    try {
+      const config = await readEmbeddingConfig()
+      // 只回 hasKey。密钥本身永远不出宿主进程。
+      sendNodeJson(response, {
+        ok: true,
+        baseUrl: config.baseUrl,
+        model: config.model,
+        hasKey: Boolean(config.key),
+        dim: config.dim,
+      }, 200)
+    } catch (error) {
+      sendJsonError(response, 500, messageOf(error))
+    }
+    return
+  }
+  if (request.method !== 'POST') {
+    response.statusCode = 405
+    response.setHeader('allow', 'GET, POST')
+    response.end()
+    return
+  }
+  try {
+    const body = await readNodeJson(request)
+    const current = await readEmbeddingConfig()
+    const next = { ...current }
+    if (body && typeof body.baseUrl === 'string') {
+      const baseUrl = body.baseUrl.trim()
+      if (baseUrl && !/^https?:\/\//i.test(baseUrl)) throw new Error('baseUrl 要以 http:// 或 https:// 开头')
+      next.baseUrl = baseUrl
+    }
+    if (body && typeof body.model === 'string') next.model = body.model.trim()
+    // key 省略（或空串）表示不改：页面永远拿不到旧密钥，也就不可能回填它。
+    if (body && typeof body.key === 'string' && body.key.trim()) next.key = body.key.trim()
+    // 地址或模型换了，之前探测的维度就不作数；索引文件里记着自己的 model/dim，
+    // 检索时一比对就知道要不要重建。
+    if (next.baseUrl !== current.baseUrl || next.model !== current.model) next.dim = 0
+    await writeStore(EMBEDDING_FILE, next)
+    sendNodeJson(response, { ok: true }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handleEmbeddingTest(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const config = await readEmbeddingConfig()
+    const started = Date.now()
+    const result = await requestEmbeddings(config, ['concierge embedding probe'])
+    const ms = Date.now() - started
+    if (!result.ok) {
+      sendNodeJson(response, { ok: false, dim: 0, ms, error: result.error }, 400)
+      return
+    }
+    const dim = result.vectors[0] ? result.vectors[0].length : 0
+    // 探测成功就把维度记下来，页面不用再跑一次才知道 dim。
+    await writeStore(EMBEDDING_FILE, { ...config, dim }).catch(() => {})
+    sendNodeJson(response, { ok: true, dim, ms }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, dim: 0, ms: 0, error: messageOf(error) }, 500)
+  }
+}
+
+// ── 索引 ────────────────────────────────────────────────────────────────────
+
+async function readIndex() {
+  const index = await readStore(KB_INDEX_FILE, null)
+  if (!index || typeof index !== 'object') {
+    return { model: '', dim: 0, updatedAt: '', vectors: {} }
+  }
+  return {
+    model: String(index.model || ''),
+    dim: Number(index.dim) || 0,
+    updatedAt: String(index.updatedAt || ''),
+    vectors: index.vectors && typeof index.vectors === 'object' ? index.vectors : {},
+  }
+}
+
+// 索引里的向量只有在「模型和维度都还是当前这套」时才算数。
+function indexMatchesConfig(index, config) {
+  if (!index.model || !index.dim) return false
+  if (!config.model) return false
+  if (index.model !== config.model) return false
+  return !config.dim || index.dim === config.dim
+}
+
+function countIndexed(index, docId) {
+  const rows = index.vectors[docId]
+  return Array.isArray(rows) ? rows.length : 0
+}
+
+async function handleIndexBuild(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  const started = Date.now()
+  try {
+    const config = await readEmbeddingConfig()
+    if (!config.baseUrl || !config.model || !config.key) {
+      throw new Error('还没有配置 embedding（baseUrl / model / key），没法建索引')
+    }
+    const docs = await listKbDocs()
+    // 先把所有块摊平成任务表，再分批向量化；中途失败就整份不写，旧索引原样留着。
+    const tasks = []
+    for (const doc of docs) {
+      const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
+      if (!chunks.length) continue
+      if (chunks.length !== doc.chunks.length) {
+        // 老文件可能没存 chunks（或切块规则变过），顺手补上，检索时就不用再切。
+        await writeStore(kbFile(doc.id), { ...doc, chunks })
+      }
+      chunks.forEach((text, seq) => tasks.push({ docId: doc.id, seq, text }))
+    }
+    if (!tasks.length) throw new Error('知识库还没有内容，先上传文档')
+    const vectors = {}
+    let dim = 0
+    for (let offset = 0; offset < tasks.length; offset += EMBED_BATCH) {
+      const batch = tasks.slice(offset, offset + EMBED_BATCH)
+      const result = await requestEmbeddings(config, batch.map((task) => task.text))
+      if (!result.ok) {
+        throw new Error(`${result.error}（已处理 ${offset} / ${tasks.length} 块，索引没有写入）`)
+      }
+      result.vectors.forEach((vec, at) => {
+        const task = batch[at]
+        if (!vectors[task.docId]) vectors[task.docId] = []
+        vectors[task.docId].push({ seq: task.seq, vec })
+        dim = vec.length
+      })
+    }
+    await writeStore(KB_INDEX_FILE, { model: config.model, dim, updatedAt: new Date().toISOString(), vectors })
+    await writeStore(EMBEDDING_FILE, { ...config, dim }).catch(() => {})
+    sendNodeJson(response, { ok: true, chunks: tasks.length, ms: Date.now() - started }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handleIndexStatus(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
+    const chunks = docs.reduce((sum, doc) => sum + (doc.chunks.length || chunkText(doc.text).length), 0)
+    const indexed = Object.values(index.vectors).reduce((sum, rows) => sum + (Array.isArray(rows) ? rows.length : 0), 0)
+    const matches = indexMatchesConfig(index, config)
+    sendNodeJson(response, {
+      ok: true,
+      chunks,
+      // 模型或维度对不上时旧向量一律作废，这里直接回 0，页面据此提示重建。
+      indexed: matches ? indexed : 0,
+      model: index.model || config.model || '',
+      dim: index.dim || config.dim || 0,
+      updatedAt: index.updatedAt || '',
+      stale: indexed > 0 && !matches,
+      configured: Boolean(config.baseUrl && config.model && config.key),
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 500, messageOf(error))
+  }
+}
+
+// ── 检索 ────────────────────────────────────────────────────────────────────
+
+function cosine(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || !a.length || a.length !== b.length) return 0
+  let dot = 0
+  let na = 0
+  let nb = 0
+  for (let i = 0; i < a.length; i += 1) {
+    const x = Number(a[i])
+    const y = Number(b[i])
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+    dot += x * y
+    na += x * x
+    nb += y * y
+  }
+  if (!na || !nb) return 0
+  return dot / Math.sqrt(na * nb)
+}
+
+// 关键词检索的切词：按非字母数字断开，中文长串再补二元组，让「知识库检索」也能
+// 命中「知识库的全文检索」。
+function queryTerms(query) {
+  const terms = new Set()
+  for (const part of String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (!part) continue
+    if (part.length >= 2) terms.add(part)
+    if (part.length >= 4 && /[\u3400-\u9fff]/.test(part)) {
+      for (let i = 0; i + 2 <= part.length; i += 1) terms.add(part.slice(i, i + 2))
+    }
+  }
+  return [...terms].slice(0, 40)
+}
+
+function keywordScore(terms, text) {
+  if (!terms.length) return 0
+  const hay = String(text || '').toLowerCase()
+  if (!hay) return 0
+  let matched = 0
+  let weight = 0
+  for (const term of terms) {
+    let count = 0
+    let from = 0
+    while (count < 6) {
+      const at = hay.indexOf(term, from)
+      if (at < 0) break
+      count += 1
+      from = at + term.length
+    }
+    if (count > 0) {
+      matched += 1
+      weight += 1 + Math.log(count)
+    }
+  }
+  return (weight / terms.length) * (1 + Math.min(matched, 5) / 10)
+}
+
+function roundHit(hit) {
+  return {
+    docId: hit.docId,
+    title: hit.title,
+    text: hit.text,
+    score: Math.round(hit.score * 10000) / 10000,
+  }
+}
+
+function rankByVector(docs, index, queryVec, k) {
+  const byId = new Map(docs.map((doc) => [doc.id, doc]))
+  const scored = []
+  for (const [docId, rows] of Object.entries(index.vectors)) {
+    const doc = byId.get(docId)
+    if (!doc || !Array.isArray(rows)) continue
+    for (const row of rows) {
+      if (!row || !Array.isArray(row.vec)) continue
+      const text = doc.chunks[Number(row.seq)]
+      if (!text) continue
+      scored.push({ docId, title: doc.title, text, score: cosine(queryVec, row.vec) })
+    }
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, k).map(roundHit)
+}
+
+function rankByKeyword(docs, query, k) {
+  const terms = queryTerms(query)
+  const scored = []
+  for (const doc of docs) {
+    const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
+    for (const text of chunks) {
+      const score = keywordScore(terms, text)
+      if (score > 0) scored.push({ docId: doc.id, title: doc.title, text, score })
+    }
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, k).map(roundHit)
+}
+
+// 没配 embedding、索引过期或者向量请求失败，都退回关键词匹配 —— 检索永远能用。
+async function handlePromptsSearch(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const query = String((body && body.query) || '').trim()
+    if (!query) throw new Error('query 不能为空')
+    const rawK = Math.round(Number(body && body.k))
+    const k = Number.isFinite(rawK) ? Math.max(1, Math.min(20, rawK)) : 5
+    const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
+    const configured = Boolean(config.baseUrl && config.model && config.key)
+    if (!docs.length) {
+      sendNodeJson(response, { ok: true, hits: [], mode: 'keyword', note: '知识库还是空的' }, 200)
+      return
+    }
+    if (configured && indexMatchesConfig(index, config)) {
+      const embedded = await requestEmbeddings(config, [query])
+      if (embedded.ok) {
+        sendNodeJson(response, { ok: true, hits: rankByVector(docs, index, embedded.vectors[0], k), mode: 'vector' }, 200)
+        return
+      }
+      // 向量这一路走不通就降级，但把原因带回去，页面可以提示「本次是关键词结果」。
+      sendNodeJson(response, {
+        ok: true,
+        hits: rankByKeyword(docs, query, k),
+        mode: 'keyword',
+        error: embedded.error,
+      }, 200)
+      return
+    }
+    const payload = { ok: true, hits: rankByKeyword(docs, query, k), mode: 'keyword' }
+    if (!configured) payload.note = '还没有配置 embedding，这次用的是关键词匹配'
+    else if (!indexMatchesConfig(index, config)) payload.needsRebuild = true
+    sendNodeJson(response, payload, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+

@@ -7071,48 +7071,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         startBackgroundCheck(t)
 
-        /* 浮层预览剥掉 markdown 记号。
-           浮层里的内容是宿主的纯文本摘要，不走 markdown 渲染，所以 ** 和反引号
-           会原样显示出来。这里在浮层出现时把记号去掉 —— 只处理 [role="tooltip"]
-           里的文字节点，绝不碰消息正文。 */
-        const stripTipMarks = (scope) => {
-          if (!scope || typeof scope.querySelectorAll !== 'function') return
-          for (const tip of scope.querySelectorAll('[role="tooltip"]')) {
-            const walk = (n) => {
-              for (const child of Array.from(n.childNodes)) {
-                if (child.nodeType === 3) {
-                  const before = child.textContent
-                  const after = before
-                    .replace(/\*\*(.+?)\*\*/g, '$1')
-                    .replace(/`([^`]+)`/g, '$1')
-                    .replace(/^#{1,6}\s+/gm, '')
-                    .replace(/^\s*[-*]\s+/gm, '')
-                  if (after !== before) child.textContent = after
-                } else if (child.nodeType === 1) {
-                  walk(child)
-                }
-              }
-            }
-            walk(tip)
-          }
-        }
-        try {
-          const tipObserver = new MutationObserver((records) => {
-            for (const r of records) {
-              for (const node of r.addedNodes) {
-                if (node.nodeType !== 1) continue
-                if (node.matches && node.matches('[role="tooltip"]')) {
-                  stripTipMarks(node.parentNode || document)
-                } else if (node.querySelector) {
-                  stripTipMarks(node)
-                }
-              }
-            }
-          })
-          tipObserver.observe(document.body, { childList: true, subtree: true })
-        } catch {
-          /* 环境不支持就跳过，不影响其它功能 */
-        }
+
 
         if (loc && typeof loc.register === 'function') {
           for (const [id, dict] of [['zh', zh], ['zh-CN', zh], ['en', en]]) {

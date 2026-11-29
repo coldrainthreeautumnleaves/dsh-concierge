@@ -3072,10 +3072,12 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
             // 源、浏览器把 CacheStorage 整个禁掉了（读一下都抛）。关掉只是少一次
             // PNG 内嵌图的磁盘缓存，画面不变。
             bake: false,
-            // autoQuality 必须保持默认（开）。关掉它引擎就用出厂档
-            // postProcessing: "high"，每帧全量后处理，核显直接跑不动、首帧超时
-            // 退回静态图 —— 这比「画质被自动降了」严重得多。清晰度交给下面的
-            // renderDpr 解决，不要用关自适应来换。
+            // 后处理是每帧几个全屏 pass，在核显上是整个场景里最贵的一块，
+            // 而它换来的是泛光、锐化这类「好看一点」的效果。场景动起来之后
+            // 界面掉到二十几帧，这笔账就不划算了：先保界面流畅。
+            // 显式给 quality 同时会让 autoQuality 不再覆盖这几项 —— 我们要的
+            // 就是这个确定的下限，而不是「它自己看着办」。
+            quality: { antiAliasing: 'off', particles: 'medium', postProcessing: 'off' },
             // 显式给 DPR：**必须由宿主传**。沙箱 iframe 是不透明源，里面
             // window.devicePixelRatio 恒为 1 —— 引擎按它算画布尺寸，DPR 2 的
             // 屏幕上就只画了一半分辨率，表现就是「能动，但糊」。同一个值还决定

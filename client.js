@@ -1929,8 +1929,11 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
      web 低、ui 正常  → 壁纸自己的开销（解码/合成跟不上）
      ui 也低          → 整页代价（正文重绘、滚动、布局在抢）
 
-   只在有视频壁纸时跑，没有视频就完全不启动，不占任何东西。 */
+   只在有动态壁纸时跑，静态壁纸完全不启动，不占任何东西。 */
 let fpsProbe = null
+
+// 场景壁纸的实时帧率，由 iframe 的心跳推进来。给探针的 web 字段用。
+let sceneFpsForProbe = -1
 
 function startFpsProbe() {
   if (fpsProbe || typeof window === 'undefined') return
@@ -1981,6 +1984,9 @@ function startFpsProbe() {
       probe.lastQuality = q.totalVideoFrames
     }
     const capped = video && video.playbackRate !== 1 ? String(video.playbackRate) : '—'
+    // 场景壁纸没有 <video>，帧率由 iframe 每秒推上来。有就一并报出来 ——
+    // 「界面多少帧 / 壁纸多少帧」这一对数字是判断瓶颈的唯一依据。
+    if (web === null && sceneFpsForProbe >= 0) web = Math.round(sceneFpsForProbe)
     console.log('[concierge:fps] ui=' + ui + ' web=' + (web === null ? '—' : web) + ' cap=' + capped + ' paused=' + (video ? video.paused : '—'))
     probe.frames = 0
     probe.webFrames = 0
@@ -2200,10 +2206,10 @@ function stopFpsProbe() {
 
     const SCENE_FAIL_LIMIT = 50
 
-    const SCENE_FPS = 30
+    const SCENE_FPS = 24
 
     // 交互进行中的壁纸帧率。界面在这几秒里比壁纸重要，把 GPU 让出去。
-    const SCENE_FPS_BUSY = 15
+    const SCENE_FPS_BUSY = 12
 
     // 最后一次交互多久之后算「静止」。1.2 秒：够覆盖一次滚动的惯性尾巴，
     // 又不会让用户觉得壁纸反应迟钝。
@@ -2554,6 +2560,7 @@ function stopFpsProbe() {
         live.ticks += 1
         if (live.ticks <= 2) return
         const drawing = Boolean(data && data.running) && Number(data && data.fps) > 0
+        sceneFpsForProbe = Number(data && data.fps) || 0
         if (drawing) {
           live.stallTicks = 0
           live.rescued = false
@@ -2706,6 +2713,8 @@ function stopFpsProbe() {
         live.frameReadyTimer = 0
         if (live.fpsTimer) clearInterval(live.fpsTimer)
         live.fpsTimer = 0
+        sceneFpsForProbe = -1
+        stopFpsProbe()
         if (activityObserver) {
           try {
             activityObserver.disconnect()
@@ -2741,6 +2750,10 @@ function stopFpsProbe() {
       // 它的 error），表现就是干等 12 秒看门狗。dsh-app:// 是自定义协议，沙箱
       // 组合在这里没验证过，所以单独给一条 5 秒的判据，失败原因写清楚 ——
       // 这一层挂掉的话，下面所有渲染逻辑都不会被执行到。
+      // 帧率诊断：每 5 秒在 console 打一行 ui=整页帧率 web=壁纸帧率。
+      // 有了这对数字，「卡是壁纸还是整页」就不用再猜。
+      startFpsProbe()
+
       live.frameReadyTimer = setTimeout(() => {
         if (sceneLive !== live || live.frameReady) return
         fail('沙箱 iframe 5 秒内没有就绪（dsh-app:// 下可能不支持 sandbox iframe）', { noRetry: true })

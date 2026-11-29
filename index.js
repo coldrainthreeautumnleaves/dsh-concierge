@@ -1570,9 +1570,6 @@ async function listWeWallpapers() {
     const previewExt = path.extname(previewName).toLowerCase()
     const animated = previewExt === '.gif' || previewExt === '.webp' || previewExt === '.apng'
     const capability = playable ? 'video' : animated ? 'animated' : 'static'
-    // 只留能用的：视频和真静态图。动态的（预览是动图那种）这里播不了，
-    // 留在列表里只会让人以为点了能动，所以不列。
-    if (capability === 'animated') continue
     items.push({
       id: entry.name,
       title: String(project.title || entry.name),

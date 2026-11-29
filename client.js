@@ -6109,6 +6109,8 @@ window.addEventListener('resize', () => {
 
       weStaticOnly: '仅静态图',
       weAnimatedOnly: '动态·播不了',
+      weDetect: '自动识别动态与静态',
+      weDetectHint: '开启后隐藏这里播不了的动态壁纸。判定依据是预览图有没有多帧，可能误判。',
       weStaticImage: '静态图',
 
       weActive: '使用中',
@@ -6789,6 +6791,8 @@ window.addEventListener('resize', () => {
 
       weStaticOnly: 'Static image only',
       weAnimatedOnly: 'Animated, cannot play',
+      weDetect: 'Detect animated wallpapers',
+      weDetectHint: 'Hide wallpapers that animate and cannot play here. Judged from whether the preview has multiple frames, which can be wrong.',
       weStaticImage: 'Static image',
 
       weActive: 'In use',
@@ -9464,6 +9468,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [weOpen, setWeOpen] = React.useState(false)
 
       const [weList, setWeList] = React.useState(null)
+      // 自动识别：开着就隐藏播不了的动态壁纸，关着就全部显示。默认关 ——
+      // 判定靠的是「预览图有没有多帧」这个间接信号，不该替用户擅自隐藏东西。
+      const [weDetect, setWeDetect] = React.useState(false)
 
       const [weBusy, setWeBusy] = React.useState(false)
 
@@ -11825,7 +11832,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                                 ? h('div', { className: 'uc-we-grid' },
 
-                                    weList.items.map((item) => {
+                                    (weDetect ? weList.items.filter((item) => item.capability !== 'animated') : weList.items).map((item) => {
 
                                       // 正在用的那张：视频型比 media，静态型比 preview
 

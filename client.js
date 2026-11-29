@@ -6108,6 +6108,7 @@ window.addEventListener('resize', () => {
       weStatic: '静态预览',
 
       weStaticOnly: '仅静态图',
+    weHiddenHint: '另有 {n} 张没有列出：scene / web 型壁纸要 Wallpaper Engine 自己的渲染引擎才能动，这里播不了。',
 
       weActive: '使用中',
 
@@ -6786,6 +6787,7 @@ window.addEventListener('resize', () => {
       weStatic: 'Static preview',
 
       weStaticOnly: 'Static image only',
+    weHiddenHint: '{n} more are not listed: scene and web wallpapers need Wallpaper Engine\'s own renderer, which cannot run here.',
 
       weActive: 'In use',
 
@@ -11889,6 +11891,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                   : null,
 
+                weList && weList.hidden
+                  ? h('p', { className: 'uc-perf-hint' }, t('weHiddenHint', { n: weList.hidden }))
+                  : null,
                 h('p', { className: 'uc-perf-hint' }, t('lookHint')),
 
               ),

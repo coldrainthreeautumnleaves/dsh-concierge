@@ -1534,6 +1534,7 @@ async function listWeWallpapers() {
   if (!library) return { library: null, items: [] }
   const entries = await readdir(library, { withFileTypes: true }).catch(() => [])
   const items = []
+  let hidden = 0
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const dir = path.join(library, entry.name)
@@ -1561,6 +1562,13 @@ async function listWeWallpapers() {
     const previewName = String(project.preview || '')
     const preview = previewName ? path.join(dir, previewName) : ''
     const previewOk = preview ? Boolean(await statOf(preview).catch(() => null)) : false
+    // 只列真正能播的。scene / web / application 型要 Wallpaper Engine 自己的
+    // 渲染引擎才能动，这里点了也只会显示一张缩略图 —— 与其让人以为能播，
+    // 不如不列，另外记个数在界面上说明。
+    if (!(type === 'video' && mediaOk)) {
+      hidden += 1
+      continue
+    }
     items.push({
       id: entry.name,
       title: String(project.title || entry.name),
@@ -1574,7 +1582,7 @@ async function listWeWallpapers() {
   }
   // 能动的排前面，其余按标题
   items.sort((a, b) => (a.playable === b.playable ? a.title.localeCompare(b.title) : a.playable ? -1 : 1))
-  return { library, items }
+  return { library, items, hidden }
 }
 
 async function handleWeList(request, response) {

@@ -6495,6 +6495,79 @@ window.addEventListener('resize', () => {
 
       tabLook: '外观',
     tabPrompts: '提示词',
+      promptsPromptTitle: '自定义提示词',
+      promptsPromptHint: '每轮注入。写在这里的内容会随每条消息一起交给模型。',
+      promptsMemoryTitle: '全局记忆',
+      promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
+      promptsCount: '{n} 条',
+      promptsEmpty: '还没有内容',
+      promptsEmptyHint: '点下面的「新建」加一条。',
+      promptsNew: '新建',
+      promptsUntitled: '未命名',
+      promptsEdit: '编辑',
+      promptsDelete: '删除',
+      promptsSave: '保存',
+      promptsSaving: '保存中…',
+      promptsSaved: '已保存',
+      promptsDeleting: '删除中…',
+      promptsDeleted: '已删除',
+      promptsDeleteTitle: '删除这一条？',
+      promptsDeleteBody: '「{name}」将被删除，无法撤销。',
+      promptsName: '名字',
+      promptsNamePlaceholder: '例如：代码风格',
+      promptsNameRequired: '名字不能为空。',
+      promptsText: '正文',
+      promptsTextPlaceholder: '写提示词正文…',
+      promptsEnabled: '启用',
+      promptsRetry: '重试',
+      promptsLoadFailed: '加载失败：{error}',
+      kbTitle: '知识库',
+      kbHint: '粘贴的文档会被切块索引，回答时按需检索，不占每轮上下文。',
+      kbCount: '{n} 篇',
+      kbEmpty: '知识库还是空的',
+      kbEmptyHint: '上传一篇文档就能开始检索。',
+      kbNew: '上传文档',
+      kbUpload: '上传',
+      kbUploading: '上传中…',
+      kbUploaded: '已上传',
+      kbDocTitle: '标题',
+      kbDocTitlePlaceholder: '文档标题',
+      kbDocText: '正文',
+      kbDocTextPlaceholder: '把要入库的文本粘贴到这里…',
+      kbNeedInput: '标题和正文都要填。',
+      kbChunks: '{n} 块',
+      kbIndexed: '已索引',
+      kbNotIndexed: '未索引',
+      idxTitle: '索引',
+      idxHint: '配置 embedding 服务后重建索引，下面的检索测试用的就是这份索引。',
+      idxEndpoint: '地址',
+      idxModel: '模型',
+      idxKey: '密钥',
+      idxKeyPlaceholder: '填新的密钥',
+      idxKeySaved: '已保存（不回显）',
+      idxKeyHint: '已保存的密钥不会回显；留空保存表示不修改。',
+      idxSave: '保存配置',
+      idxSaving: '保存中…',
+      idxSaved: '配置已保存',
+      idxTest: '测试连接',
+      idxTesting: '测试中…',
+      idxTestOk: '连接成功 · {dim} 维 · {ms} ms',
+      idxTestFail: '连接失败：{error}',
+      idxStatusTitle: '索引状态',
+      idxChunks: '块数',
+      idxModelInUse: '模型',
+      idxDim: '维度',
+      idxUpdated: '上次更新',
+      idxNever: '尚未建立',
+      idxBuild: '重建索引',
+      idxBuilding: '重建中…',
+      idxBuildDone: '已重建 · {chunks} 块 · {ms} ms',
+      searchTitle: '检索测试',
+      searchPlaceholder: '输入要检索的问题…',
+      searchAction: '检索',
+      searchSearching: '检索中…',
+      searchNoHits: '没有命中',
+      searchScore: '相似度 {score}',
 
       tabPerf: '性能',
 
@@ -7115,6 +7188,79 @@ window.addEventListener('resize', () => {
 
       tabLook: 'Appearance',
     tabPrompts: 'Prompts',
+      promptsPromptTitle: 'Custom prompts',
+      promptsPromptHint: 'Injected every turn. Anything here is sent along with each message.',
+      promptsMemoryTitle: 'Global memory',
+      promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
+      promptsCount: '{n} entries',
+      promptsEmpty: 'Nothing here yet',
+      promptsEmptyHint: 'Use New below to add one.',
+      promptsNew: 'New',
+      promptsUntitled: 'Untitled',
+      promptsEdit: 'Edit',
+      promptsDelete: 'Delete',
+      promptsSave: 'Save',
+      promptsSaving: 'Saving…',
+      promptsSaved: 'Saved',
+      promptsDeleting: 'Deleting…',
+      promptsDeleted: 'Deleted',
+      promptsDeleteTitle: 'Delete this entry?',
+      promptsDeleteBody: '"{name}" will be removed. This cannot be undone.',
+      promptsName: 'Name',
+      promptsNamePlaceholder: 'e.g. Code style',
+      promptsNameRequired: 'Name cannot be empty.',
+      promptsText: 'Body',
+      promptsTextPlaceholder: 'Write the prompt body…',
+      promptsEnabled: 'Enabled',
+      promptsRetry: 'Retry',
+      promptsLoadFailed: 'Failed to load: {error}',
+      kbTitle: 'Knowledge base',
+      kbHint: 'Pasted documents are chunked and indexed, then retrieved on demand instead of taking up context on every turn.',
+      kbCount: '{n} docs',
+      kbEmpty: 'The knowledge base is empty',
+      kbEmptyHint: 'Upload one document to start retrieving from it.',
+      kbNew: 'Upload document',
+      kbUpload: 'Upload',
+      kbUploading: 'Uploading…',
+      kbUploaded: 'Uploaded',
+      kbDocTitle: 'Title',
+      kbDocTitlePlaceholder: 'Document title',
+      kbDocText: 'Body',
+      kbDocTextPlaceholder: 'Paste the text to index here…',
+      kbNeedInput: 'Title and body are both required.',
+      kbChunks: '{n} chunks',
+      kbIndexed: 'Indexed',
+      kbNotIndexed: 'Not indexed',
+      idxTitle: 'Index',
+      idxHint: 'Configure an embedding service, then rebuild the index. The retrieval test below uses it.',
+      idxEndpoint: 'Endpoint',
+      idxModel: 'Model',
+      idxKey: 'API key',
+      idxKeyPlaceholder: 'Enter a new key',
+      idxKeySaved: 'Saved (hidden)',
+      idxKeyHint: 'A saved key is never shown again; save with the field empty to keep it.',
+      idxSave: 'Save config',
+      idxSaving: 'Saving…',
+      idxSaved: 'Config saved',
+      idxTest: 'Test connection',
+      idxTesting: 'Testing…',
+      idxTestOk: 'Connected · {dim} dims · {ms} ms',
+      idxTestFail: 'Connection failed: {error}',
+      idxStatusTitle: 'Index status',
+      idxChunks: 'Chunks',
+      idxModelInUse: 'Model',
+      idxDim: 'Dimensions',
+      idxUpdated: 'Last updated',
+      idxNever: 'Not built yet',
+      idxBuild: 'Rebuild index',
+      idxBuilding: 'Rebuilding…',
+      idxBuildDone: 'Rebuilt · {chunks} chunks · {ms} ms',
+      searchTitle: 'Retrieval test',
+      searchPlaceholder: 'Ask something to retrieve…',
+      searchAction: 'Search',
+      searchSearching: 'Searching…',
+      searchNoHits: 'No matches',
+      searchScore: 'Score {score}',
 
       tabPerf: 'Performance',
 
@@ -8320,6 +8466,38 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 @keyframes uc-indeterminate{0%{margin-left:-30%}100%{margin-left:100%}}
 
+/* 提示词页：四块共用的堆叠、说明文字与表单骨架。沿用上面的 token，不引入新色板。 */
+
+.uc-stack { display: flex; flex-direction: column; gap: 12px; }
+
+.uc-note { margin: 0; padding: 12px 16px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+
+.uc-notice-inline { margin: 0 16px 12px; }
+
+.uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
+
+.uc-prompt-editor { display: flex; flex-direction: column; gap: 10px; margin: 12px 16px; padding: 12px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); }
+
+.uc-prompt-editor-flat { margin-top: 4px; }
+
+.uc-prompt-editor-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.uc-prompt-editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.uc-prompt-foot { display: flex; gap: 8px; padding: 12px 16px 16px; }
+
+.uc-field { display: flex; flex-direction: column; gap: 6px; }
+
+.uc-field-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-secondary); }
+
+.uc-field input, .uc-field textarea { box-sizing: border-box; width: 100%; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-family: inherit; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); padding: 8px 12px; outline: none; }
+
+.uc-field textarea { min-height: 132px; resize: vertical; font-size: var(--uc-fs-small); line-height: 1.6; }
+
+.uc-field input:focus, .uc-field textarea:focus { border-color: var(--uc-accent); }
+
+.uc-field-note { margin: 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+
 `
 
 
@@ -8447,6 +8625,775 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
     }
 
 
+
+    /* ------------------------------------------------------------ prompts -- */
+
+    // 「提示词」页的四块：自定义提示词 / 全局记忆 / 知识库 / 索引。
+    //
+    // 前两块共用同一份实现（只有 kind 不同）：列表 + 内联编辑 + 启用开关。
+    // 知识库只做「粘贴文本入库」，索引只做「配 embedding / 重建 / 检索测试」——
+    // 渲染进程里没有可靠的文件选择路径，所以不做文件选择器。
+
+    async function promptsRequest(path, body) {
+      const init = { cache: 'no-store', method: body === undefined ? 'GET' : 'POST' }
+      if (body !== undefined) {
+        init.headers = { 'content-type': 'application/json' }
+        init.body = JSON.stringify(body)
+      }
+      let response
+      try {
+        response = await fetch(`${API}/prompts${path}`, init)
+      } catch (error) {
+        throw new Error(error && error.message ? error.message : String(error))
+      }
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        const detail = data && (data.error || data.message)
+        throw new Error(detail ? String(detail) : `HTTP ${response.status}`)
+      }
+      if (!data || typeof data !== 'object') throw new Error(`HTTP ${response.status}`)
+      return data
+    }
+
+    async function promptsApi(path, body) {
+      const data = await promptsRequest(path, body)
+      if (data.ok === false) throw new Error(data.error || data.message || 'request failed')
+      return data
+    }
+
+    function promptsErrorText(error) {
+      return error && error.message ? error.message : String(error)
+    }
+
+    function promptsPreview(text) {
+      const flat = String(text || '').replace(/\s+/g, ' ').trim()
+      return flat.length > 96 ? flat.slice(0, 96) + '…' : flat
+    }
+
+    function promptsBytes(bytes) {
+      const n = Number(bytes)
+      if (!Number.isFinite(n) || n < 0) return '—'
+      if (n < 1024) return n + ' B'
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
+      return (n / (1024 * 1024)).toFixed(1) + ' MB'
+    }
+
+    function promptsStamp(value, isEn) {
+      const ts = typeof value === 'number' ? value : Date.parse(value)
+      if (!Number.isFinite(ts) || ts <= 0) return ''
+      try {
+        return new Date(ts).toLocaleString(isEn ? 'en-US' : 'zh-CN', {
+          month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+        })
+      } catch {
+        return ''
+      }
+    }
+
+    function promptsScore(value) {
+      const n = Number(value)
+      return Number.isFinite(n) ? n.toFixed(3) : '—'
+    }
+
+    function PromptsPanel(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key
+      const loc = props.locale
+      useLocaleRevision(loc)
+      const isEn = String(activeLocale(loc) || '').toLowerCase().startsWith('en')
+      const stamp = (value) => promptsStamp(value, isEn)
+
+      // ①② 两条注入列表
+      const [items, setItems] = React.useState({ prompt: [], memory: [] })
+      const [itemsLoading, setItemsLoading] = React.useState(true)
+      const [itemsError, setItemsError] = React.useState(null)
+      const [draft, setDraft] = React.useState(null)
+      const [itemBusy, setItemBusy] = React.useState(null)
+      const [itemNotice, setItemNotice] = React.useState(null)
+
+      // ③ 知识库
+      const [kbItems, setKbItems] = React.useState([])
+      const [kbLoading, setKbLoading] = React.useState(true)
+      const [kbError, setKbError] = React.useState(null)
+      const [kbDraft, setKbDraft] = React.useState({ title: '', text: '' })
+      const [kbOpen, setKbOpen] = React.useState(false)
+      const [kbBusy, setKbBusy] = React.useState(null)
+      const [kbNotice, setKbNotice] = React.useState(null)
+
+      // ④ 索引
+      const [embCfg, setEmbCfg] = React.useState(null)
+      const [embDraft, setEmbDraft] = React.useState({ baseUrl: '', model: '', key: '' })
+      const [embBusy, setEmbBusy] = React.useState(null)
+      const [embNotice, setEmbNotice] = React.useState(null)
+      const [indexStatus, setIndexStatus] = React.useState(null)
+      const [indexBusy, setIndexBusy] = React.useState(false)
+      const [indexNotice, setIndexNotice] = React.useState(null)
+      const [searchQuery, setSearchQuery] = React.useState('')
+      const [searchBusy, setSearchBusy] = React.useState(false)
+      const [searchHits, setSearchHits] = React.useState(null)
+      const [searchError, setSearchError] = React.useState(null)
+
+      // 删除确认（提示词 / 记忆 / 文档共用一张弹层）
+      const [confirm, setConfirm] = React.useState(null)
+      const [confirmBusy, setConfirmBusy] = React.useState(false)
+      const [confirmError, setConfirmError] = React.useState(null)
+
+      const loadItems = React.useCallback(async () => {
+        setItemsLoading(true)
+        setItemsError(null)
+        try {
+          const [promptBody, memoryBody] = await Promise.all([
+            promptsApi('/list?kind=prompt'),
+            promptsApi('/list?kind=memory'),
+          ])
+          setItems({
+            prompt: Array.isArray(promptBody.items) ? promptBody.items : [],
+            memory: Array.isArray(memoryBody.items) ? memoryBody.items : [],
+          })
+        } catch (error) {
+          setItemsError(promptsErrorText(error))
+        } finally {
+          setItemsLoading(false)
+        }
+      }, [])
+
+      const loadKb = React.useCallback(async () => {
+        setKbLoading(true)
+        setKbError(null)
+        try {
+          const body = await promptsApi('/kb/list')
+          setKbItems(Array.isArray(body.items) ? body.items : [])
+        } catch (error) {
+          setKbError(promptsErrorText(error))
+        } finally {
+          setKbLoading(false)
+        }
+      }, [])
+
+      const loadEmb = React.useCallback(async () => {
+        try {
+          const body = await promptsApi('/embedding/config')
+          const next = {
+            baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : '',
+            model: typeof body.model === 'string' ? body.model : '',
+            hasKey: body.hasKey === true,
+            dim: Number.isFinite(Number(body.dim)) ? Number(body.dim) : 0,
+          }
+          setEmbCfg(next)
+          // 密钥永远不回显：只把地址和模型带进输入框。
+          setEmbDraft({ baseUrl: next.baseUrl, model: next.model, key: '' })
+        } catch (error) {
+          setEmbNotice({ kind: 'err', text: promptsErrorText(error) })
+        }
+      }, [])
+
+      const loadIndex = React.useCallback(async () => {
+        try {
+          const body = await promptsApi('/index/status')
+          setIndexStatus({
+            chunks: Number(body.chunks) || 0,
+            indexed: Number(body.indexed) || 0,
+            model: typeof body.model === 'string' ? body.model : '',
+            dim: Number(body.dim) || 0,
+            updatedAt: body.updatedAt || null,
+          })
+        } catch (error) {
+          setIndexNotice({ kind: 'err', text: promptsErrorText(error) })
+        }
+      }, [])
+
+      React.useEffect(() => {
+        void loadItems()
+        void loadKb()
+        void loadEmb()
+        void loadIndex()
+      }, [loadItems, loadKb, loadEmb, loadIndex])
+
+      const openDraft = (kind, item) => {
+        setItemNotice(null)
+        setDraft(item
+          ? { kind, id: item.id, name: item.name || '', text: item.text || '', enabled: item.enabled !== false }
+          : { kind, id: null, name: '', text: '', enabled: true })
+      }
+
+      const saveDraft = async () => {
+        if (!draft || itemBusy !== null) return
+        const kind = draft.kind
+        const name = String(draft.name || '').trim()
+        if (!name) {
+          setItemNotice({ kind: 'err', text: t('promptsNameRequired'), scope: kind })
+          return
+        }
+        setItemBusy('save')
+        setItemNotice(null)
+        try {
+          const payload = { kind, name, text: String(draft.text || ''), enabled: draft.enabled === true }
+          if (draft.id) payload.id = draft.id
+          await promptsApi('/save', payload)
+          setDraft(null)
+          setItemNotice({ kind: 'ok', text: t('promptsSaved'), scope: kind })
+          await loadItems()
+        } catch (error) {
+          setItemNotice({ kind: 'err', text: promptsErrorText(error), scope: kind })
+        } finally {
+          setItemBusy(null)
+        }
+      }
+
+      const toggleItem = async (kind, item) => {
+        if (itemBusy !== null) return
+        setItemBusy('toggle:' + String(item.id))
+        setItemNotice(null)
+        try {
+          await promptsApi('/save', {
+            kind,
+            id: item.id,
+            name: item.name || '',
+            text: item.text || '',
+            enabled: item.enabled === false,
+          })
+          await loadItems()
+        } catch (error) {
+          setItemNotice({ kind: 'err', text: promptsErrorText(error), scope: kind })
+        } finally {
+          setItemBusy(null)
+        }
+      }
+
+      const askDelete = (kind, item) => {
+        setConfirmError(null)
+        setConfirm({ kind, id: item.id, name: item.name || '' })
+      }
+
+      const runConfirm = async () => {
+        if (!confirm || confirmBusy) return
+        setConfirmBusy(true)
+        setConfirmError(null)
+        const target = confirm
+        try {
+          if (target.kind === 'kb') {
+            await promptsApi('/kb/delete', { id: target.id })
+            await loadKb()
+            setKbNotice({ kind: 'ok', text: t('promptsDeleted') })
+          } else {
+            await promptsApi('/delete', { kind: target.kind, id: target.id })
+            await loadItems()
+            setItemNotice({ kind: 'ok', text: t('promptsDeleted'), scope: target.kind })
+          }
+          setConfirm(null)
+        } catch (error) {
+          setConfirmError(promptsErrorText(error))
+        } finally {
+          setConfirmBusy(false)
+        }
+      }
+
+      const uploadKb = async () => {
+        if (kbBusy !== null) return
+        const title = String(kbDraft.title || '').trim()
+        const text = String(kbDraft.text || '')
+        if (!title || !text.trim()) {
+          setKbNotice({ kind: 'err', text: t('kbNeedInput') })
+          return
+        }
+        setKbBusy('upload')
+        setKbNotice(null)
+        try {
+          await promptsApi('/kb/upload', { title, text })
+          setKbDraft({ title: '', text: '' })
+          setKbOpen(false)
+          setKbNotice({ kind: 'ok', text: t('kbUploaded') })
+          await loadKb()
+        } catch (error) {
+          setKbNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setKbBusy(null)
+        }
+      }
+
+      const saveEmb = async () => {
+        if (embBusy !== null) return
+        setEmbBusy('save')
+        setEmbNotice(null)
+        try {
+          const payload = {
+            baseUrl: String(embDraft.baseUrl || '').trim(),
+            model: String(embDraft.model || '').trim(),
+          }
+          const key = String(embDraft.key || '')
+          if (key.length > 0) payload.key = key
+          await promptsApi('/embedding/config', payload)
+          setEmbDraft((prev) => ({ ...prev, key: '' }))
+          setEmbNotice({ kind: 'ok', text: t('idxSaved') })
+          await loadEmb()
+        } catch (error) {
+          setEmbNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setEmbBusy(null)
+        }
+      }
+
+      const testEmb = async () => {
+        if (embBusy !== null) return
+        setEmbBusy('test')
+        setEmbNotice(null)
+        try {
+          const body = await promptsRequest('/embedding/test', {})
+          if (body.ok === false || body.error) throw new Error(body.error || 'test failed')
+          setEmbNotice({
+            kind: 'ok',
+            text: t('idxTestOk', { dim: Number(body.dim) || 0, ms: Number(body.ms) || 0 }),
+          })
+          await loadIndex()
+        } catch (error) {
+          setEmbNotice({ kind: 'err', text: t('idxTestFail', { error: promptsErrorText(error) }) })
+        } finally {
+          setEmbBusy(null)
+        }
+      }
+
+      const buildIndex = async () => {
+        if (indexBusy) return
+        setIndexBusy(true)
+        setIndexNotice(null)
+        try {
+          const body = await promptsApi('/index/build', {})
+          setIndexNotice({
+            kind: 'ok',
+            text: t('idxBuildDone', { chunks: Number(body.chunks) || 0, ms: Number(body.ms) || 0 }),
+          })
+          await loadIndex()
+        } catch (error) {
+          setIndexNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setIndexBusy(false)
+        }
+      }
+
+      const runSearch = async () => {
+        const query = String(searchQuery || '').trim()
+        if (!query || searchBusy) return
+        setSearchBusy(true)
+        setSearchError(null)
+        try {
+          const body = await promptsApi('/search', { query, k: 8 })
+          setSearchHits(Array.isArray(body.hits) ? body.hits : [])
+        } catch (error) {
+          setSearchHits(null)
+          setSearchError(promptsErrorText(error))
+        } finally {
+          setSearchBusy(false)
+        }
+      }
+
+      const noticeNode = (notice, key) => (notice
+        ? h('div', {
+            key,
+            className: notice.kind === 'ok' ? 'uc-notice uc-notice-ok uc-notice-inline' : 'uc-notice uc-notice-err uc-notice-inline',
+            role: notice.kind === 'ok' ? 'status' : 'alert',
+          }, h('span', null, notice.text))
+        : null)
+
+      const renderEditor = (state) => h('div', { className: 'uc-prompt-editor', key: 'editor' },
+        h('label', { className: 'uc-field' },
+          h('span', { className: 'uc-field-label' }, t('promptsName')),
+          h('input', {
+            type: 'text',
+            value: state.name,
+            placeholder: t('promptsNamePlaceholder'),
+            onChange: (event) => {
+              const value = event.target.value
+              setDraft((prev) => (prev ? { ...prev, name: value } : prev))
+            },
+          }),
+        ),
+        h('label', { className: 'uc-field' },
+          h('span', { className: 'uc-field-label' }, t('promptsText')),
+          h('textarea', {
+            value: state.text,
+            rows: 6,
+            placeholder: t('promptsTextPlaceholder'),
+            onChange: (event) => {
+              const value = event.target.value
+              setDraft((prev) => (prev ? { ...prev, text: value } : prev))
+            },
+          }),
+        ),
+        h('div', { className: 'uc-prompt-editor-foot' },
+          h('label', { className: 'uc-switch' },
+            h('input', {
+              type: 'checkbox',
+              role: 'switch',
+              checked: state.enabled,
+              onChange: () => setDraft((prev) => (prev ? { ...prev, enabled: !prev.enabled } : prev)),
+            }),
+            h('span', { className: 'uc-switch-track', 'aria-hidden': 'true' }),
+            h('span', null, t('promptsEnabled')),
+          ),
+          h('div', { className: 'uc-prompt-editor-actions' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: itemBusy !== null,
+              onClick: () => {
+                setDraft(null)
+                setItemNotice(null)
+              },
+            }, t('cancel')),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn uc-btn-accent',
+              disabled: itemBusy !== null,
+              onClick: saveDraft,
+            }, itemBusy === 'save' ? t('promptsSaving') : t('promptsSave')),
+          ),
+        ),
+      )
+
+      const renderItemRow = (kind, item) => {
+        const labelId = 'uc-pp-' + kind + '-' + String(item.id)
+        const busy = itemBusy !== null
+        return h('div', { key: item.id, className: 'uc-row' },
+          h('div', { className: 'uc-row-main' },
+            h('div', { className: 'uc-row-name', id: labelId }, item.name || t('promptsUntitled')),
+            item.text ? h('div', { className: 'uc-row-pkg' }, promptsPreview(item.text)) : null,
+            item.updatedAt ? h('div', { className: 'uc-row-note' }, stamp(item.updatedAt)) : null,
+          ),
+          h('div', { className: 'uc-row-act' },
+            switchControl(item.enabled !== false, () => toggleItem(kind, item))({ labelId }),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: busy,
+              onClick: () => openDraft(kind, item),
+            }, t('promptsEdit')),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn uc-btn-danger',
+              disabled: busy,
+              onClick: () => askDelete(kind, item),
+            }, t('promptsDelete')),
+          ),
+        )
+      }
+
+      const renderKindCard = (kind, title, hint) => {
+        const list = items[kind] || []
+        const editing = draft && draft.kind === kind ? draft : null
+        const notice = itemNotice && itemNotice.scope === kind ? itemNotice : null
+        return h('section', { className: 'uc-card', key: kind },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, title),
+            h('span', { className: 'uc-chip' }, t('promptsCount', { n: list.length })),
+          ),
+          h('p', { className: 'uc-note' }, hint),
+          itemsLoading && list.length === 0
+            ? h('div', { className: 'uc-empty' }, t('loading'))
+            : itemsError
+              ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' },
+                  h('span', null, t('promptsLoadFailed', { error: itemsError })),
+                  h('button', { type: 'button', className: 'uc-btn', onClick: loadItems }, t('promptsRetry')))
+              : list.length === 0
+                ? h('div', { className: 'uc-empty' },
+                    h('div', null, t('promptsEmpty')),
+                    h('div', { className: 'uc-muted' }, t('promptsEmptyHint')))
+                : h('div', { className: 'uc-rows' }, list.map((item) => renderItemRow(kind, item))),
+          editing ? renderEditor(editing) : null,
+          noticeNode(notice, 'item-notice'),
+          h('div', { className: 'uc-prompt-foot' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: editing !== null || itemBusy !== null,
+              onClick: () => openDraft(kind, null),
+            }, t('promptsNew')),
+          ),
+        )
+      }
+
+      const renderKbCard = () => h('section', { className: 'uc-card', key: 'kb' },
+        h('div', { className: 'uc-card-head' },
+          h('div', { className: 'uc-card-title' }, t('kbTitle')),
+          h('span', { className: 'uc-chip' }, t('kbCount', { n: kbItems.length })),
+        ),
+        h('p', { className: 'uc-note' }, t('kbHint')),
+        kbLoading && kbItems.length === 0
+          ? h('div', { className: 'uc-empty' }, t('loading'))
+          : kbError
+            ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' },
+                h('span', null, t('promptsLoadFailed', { error: kbError })),
+                h('button', { type: 'button', className: 'uc-btn', onClick: loadKb }, t('promptsRetry')))
+            : kbItems.length === 0
+              ? h('div', { className: 'uc-empty' },
+                  h('div', null, t('kbEmpty')),
+                  h('div', { className: 'uc-muted' }, t('kbEmptyHint')))
+              : h('div', { className: 'uc-rows' }, kbItems.map((doc) => h('div', {
+                  key: doc.id,
+                  className: 'uc-row',
+                },
+                  h('div', { className: 'uc-row-main' },
+                    h('div', { className: 'uc-row-name' }, doc.title || t('promptsUntitled')),
+                    h('div', { className: 'uc-row-pkg' }, [
+                      promptsBytes(doc.bytes),
+                      t('kbChunks', { n: Number(doc.chunks) || 0 }),
+                      stamp(doc.updatedAt),
+                    ].filter(Boolean).join(' · ')),
+                  ),
+                  h('div', { className: 'uc-row-act' },
+                    h('span', {
+                      className: doc.indexed ? 'uc-tag uc-tag-ok' : 'uc-tag',
+                    }, doc.indexed ? t('kbIndexed') : t('kbNotIndexed')),
+                    h('button', {
+                      type: 'button',
+                      className: 'uc-btn uc-btn-danger',
+                      disabled: kbBusy !== null,
+                      onClick: () => askDelete('kb', doc),
+                    }, t('promptsDelete')),
+                  ),
+                ))),
+        kbOpen
+          ? h('div', { className: 'uc-prompt-editor', key: 'kb-editor' },
+              h('label', { className: 'uc-field' },
+                h('span', { className: 'uc-field-label' }, t('kbDocTitle')),
+                h('input', {
+                  type: 'text',
+                  value: kbDraft.title,
+                  placeholder: t('kbDocTitlePlaceholder'),
+                  onChange: (event) => {
+                    const value = event.target.value
+                    setKbDraft((prev) => ({ ...prev, title: value }))
+                  },
+                }),
+              ),
+              h('label', { className: 'uc-field' },
+                h('span', { className: 'uc-field-label' }, t('kbDocText')),
+                h('textarea', {
+                  value: kbDraft.text,
+                  rows: 8,
+                  placeholder: t('kbDocTextPlaceholder'),
+                  onChange: (event) => {
+                    const value = event.target.value
+                    setKbDraft((prev) => ({ ...prev, text: value }))
+                  },
+                }),
+              ),
+              h('div', { className: 'uc-prompt-editor-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'uc-btn',
+                  disabled: kbBusy !== null,
+                  onClick: () => {
+                    setKbOpen(false)
+                    setKbNotice(null)
+                  },
+                }, t('cancel')),
+                h('button', {
+                  type: 'button',
+                  className: 'uc-btn uc-btn-accent',
+                  disabled: kbBusy !== null,
+                  onClick: uploadKb,
+                }, kbBusy === 'upload' ? t('kbUploading') : t('kbUpload')),
+              ),
+            )
+          : null,
+        noticeNode(kbNotice, 'kb-notice'),
+        h('div', { className: 'uc-prompt-foot' },
+          h('button', {
+            type: 'button',
+            className: 'uc-btn',
+            disabled: kbOpen || kbBusy !== null,
+            onClick: () => {
+              setKbOpen(true)
+              setKbNotice(null)
+            },
+          }, t('kbNew')),
+        ),
+      )
+
+      const renderIndexCard = () => {
+        const cfg = embCfg
+        const status = indexStatus
+        const embFieldBusy = embBusy !== null
+        const statusRow = (label, value) => settingRow(label, null,
+          h('span', { className: 'uc-row-value' }, value))
+        return h('section', { className: 'uc-card', key: 'index' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('idxTitle')),
+            cfg && cfg.hasKey
+              ? h('span', { className: 'uc-chip uc-chip-ok' }, t('idxKeySaved'))
+              : null,
+          ),
+          h('p', { className: 'uc-note' }, t('idxHint')),
+          h('div', { className: 'uc-prompt-editor uc-prompt-editor-flat' },
+            h('label', { className: 'uc-field' },
+              h('span', { className: 'uc-field-label' }, t('idxEndpoint')),
+              h('input', {
+                type: 'text',
+                value: embDraft.baseUrl,
+                placeholder: 'https://api.openai.com/v1',
+                spellCheck: false,
+                onChange: (event) => {
+                  const value = event.target.value
+                  setEmbDraft((prev) => ({ ...prev, baseUrl: value }))
+                },
+              }),
+            ),
+            h('label', { className: 'uc-field' },
+              h('span', { className: 'uc-field-label' }, t('idxModel')),
+              h('input', {
+                type: 'text',
+                value: embDraft.model,
+                placeholder: 'text-embedding-3-small',
+                spellCheck: false,
+                onChange: (event) => {
+                  const value = event.target.value
+                  setEmbDraft((prev) => ({ ...prev, model: value }))
+                },
+              }),
+            ),
+            h('label', { className: 'uc-field' },
+              h('span', { className: 'uc-field-label' }, t('idxKey')),
+              h('input', {
+                type: 'password',
+                value: embDraft.key,
+                placeholder: cfg && cfg.hasKey ? t('idxKeySaved') : t('idxKeyPlaceholder'),
+                autoComplete: 'new-password',
+                spellCheck: false,
+                onChange: (event) => {
+                  const value = event.target.value
+                  setEmbDraft((prev) => ({ ...prev, key: value }))
+                },
+              }),
+            ),
+            h('p', { className: 'uc-field-note' }, t('idxKeyHint')),
+            h('div', { className: 'uc-prompt-editor-actions' },
+              h('button', {
+                type: 'button',
+                className: 'uc-btn',
+                disabled: embFieldBusy,
+                onClick: saveEmb,
+              }, embBusy === 'save' ? t('idxSaving') : t('idxSave')),
+              h('button', {
+                type: 'button',
+                className: 'uc-btn',
+                disabled: embFieldBusy,
+                onClick: testEmb,
+              }, embBusy === 'test' ? t('idxTesting') : t('idxTest')),
+            ),
+          ),
+          noticeNode(embNotice, 'emb-notice'),
+          h('div', { className: 'uc-group' },
+            h('div', { className: 'uc-group-head' }, h('h3', null, t('idxStatusTitle'))),
+            h('div', { className: 'uc-perf' },
+              statusRow(t('idxChunks'), status ? String(status.chunks) : '—'),
+              statusRow(t('idxModelInUse'), status && status.model ? status.model : t('idxNever')),
+              statusRow(t('idxDim'), status && status.dim ? String(status.dim) : '—'),
+              statusRow(t('idxUpdated'), status && status.updatedAt ? stamp(status.updatedAt) : t('idxNever')),
+            ),
+            h('div', { className: 'uc-prompt-foot' },
+              h('button', {
+                type: 'button',
+                className: 'uc-btn',
+                disabled: indexBusy,
+                onClick: buildIndex,
+              }, indexBusy ? t('idxBuilding') : t('idxBuild')),
+            ),
+            noticeNode(indexNotice, 'index-notice'),
+          ),
+          h('div', { className: 'uc-group' },
+            h('div', { className: 'uc-group-head' }, h('h3', null, t('searchTitle'))),
+            h('div', { className: 'uc-search' },
+              h('input', {
+                type: 'search',
+                value: searchQuery,
+                placeholder: t('searchPlaceholder'),
+                'aria-label': t('searchTitle'),
+                onChange: (event) => setSearchQuery(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    void runSearch()
+                  }
+                },
+              }),
+            ),
+            h('div', { className: 'uc-prompt-foot' },
+              h('button', {
+                type: 'button',
+                className: 'uc-btn',
+                disabled: searchBusy || String(searchQuery || '').trim() === '',
+                onClick: runSearch,
+              }, searchBusy ? t('searchSearching') : t('searchAction')),
+            ),
+            searchError ? noticeNode({ kind: 'err', text: searchError }, 'search-notice') : null,
+            searchHits === null
+              ? null
+              : searchHits.length === 0
+                ? h('div', { className: 'uc-empty' }, t('searchNoHits'))
+                : h('div', { className: 'uc-rows' }, searchHits.map((hit, index) => h('div', {
+                    key: (hit && hit.docId ? String(hit.docId) : 'hit') + ':' + index,
+                    className: 'uc-row',
+                  },
+                    h('div', { className: 'uc-row-main' },
+                      h('div', { className: 'uc-row-name' }, (hit && hit.title) || t('promptsUntitled')),
+                      h('div', { className: 'uc-row-pkg' }, promptsPreview(hit && hit.text)),
+                    ),
+                    h('div', { className: 'uc-row-act' },
+                      h('span', { className: 'uc-tag' }, t('searchScore', { score: promptsScore(hit && hit.score) })),
+                    ),
+                  ))),
+          ),
+        )
+      }
+
+      const confirmModal = confirm
+        ? h('div', {
+            className: 'uc-modal-mask',
+            onClick: (event) => {
+              if (event.target === event.currentTarget && !confirmBusy) setConfirm(null)
+            },
+          },
+            h('div', {
+              className: 'uc-modal',
+              role: 'alertdialog',
+              'aria-modal': 'true',
+              'aria-labelledby': 'uc-pp-delete-title',
+              onKeyDown: (event) => {
+                if (event.key === 'Escape' && !confirmBusy) setConfirm(null)
+              },
+            },
+              h('div', { className: 'uc-modal-title', id: 'uc-pp-delete-title' }, t('promptsDeleteTitle')),
+              h('div', { className: 'uc-modal-body' },
+                t('promptsDeleteBody', { name: confirm.name || t('promptsUntitled') })),
+              confirmError
+                ? h('div', { className: 'uc-notice uc-notice-err' }, h('span', null, confirmError))
+                : null,
+              h('div', { className: 'uc-modal-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'uc-btn',
+                  autoFocus: true,
+                  disabled: confirmBusy,
+                  onClick: () => setConfirm(null),
+                }, t('cancel')),
+                h('button', {
+                  type: 'button',
+                  className: 'uc-btn uc-btn-danger-solid',
+                  disabled: confirmBusy,
+                  onClick: runConfirm,
+                }, confirmBusy ? t('promptsDeleting') : t('promptsDelete')),
+              ),
+            ),
+          )
+        : null
+
+      return h('div', { className: 'uc-stack' },
+        renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
+        renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
+        renderKbCard(),
+        renderIndexCard(),
+        confirmModal,
+      )
+    }
 
     function UpdateCenter(props) {
 
@@ -10614,15 +11561,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 
 
-        tab === 'prompts' ? h('div', { className: 'uc-stack' },
-              h('section', { className: 'uc-card' },
-                h('div', { className: 'uc-group-head' }, h('h3', null, t('tabPrompts'))),
-                h('p', { className: 'uc-note' },
-                  '提示词、全局记忆、知识库、索引 —— 四块分别对应「每轮注入」和「按需检索」两类。'),
-                h('p', { className: 'uc-note' },
-                  '骨架已就位，存储和界面在下几轮接上。'),
-              ),
-            ) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
+        tab === 'prompts' ? h(PromptsPanel, { t, locale: loc }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
 
           h('button', {
 

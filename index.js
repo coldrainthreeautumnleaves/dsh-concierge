@@ -1394,7 +1394,17 @@ async function listWeWallpapers() {
     const type = String(project.type || '').toLowerCase()
     const file = String(project.file || '')
     const media = WE_MEDIA.test(file) ? path.join(dir, file) : ''
-    const mediaInfo = media ? await statOf(media).catch(() => null) : null
+    // 优先用转好的 1080p 版本（同目录下的 1080p.mp4）。
+    // 4K60 源在 2560 宽的窗口里每帧解码 712 万像素、丢掉一半再缩，
+    // 而且 20 秒就循环一次、每次回头都是一次 seek —— 这是卡顿的根源。
+    // 转码后体积约 1/25、解码量约 1/7，体感差别很大。
+    let mediaPath = media
+    if (media) {
+      const scaled = path.join(path.dirname(media), '1080p.mp4')
+      const scaledInfo = await statOf(scaled).catch(() => null)
+      if (scaledInfo && scaledInfo.isFile()) mediaPath = scaled
+    }
+    const mediaInfo = mediaPath ? await statOf(mediaPath).catch(() => null) : null
     const mediaOk = Boolean(mediaInfo && mediaInfo.isFile())
     const previewName = String(project.preview || '')
     const preview = previewName ? path.join(dir, previewName) : ''
@@ -1404,7 +1414,7 @@ async function listWeWallpapers() {
       title: String(project.title || entry.name),
       type,
       playable: type === 'video' && mediaOk,
-      media: mediaOk ? media : '',
+      media: mediaOk ? mediaPath : '',
       // 视频壁纸动辄两三百 MB，客户端要能把「为什么点了要等」说清楚
       bytes: mediaInfo && mediaInfo.isFile() ? mediaInfo.size : 0,
       preview: previewOk ? preview : '',

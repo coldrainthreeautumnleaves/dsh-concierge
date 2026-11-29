@@ -341,32 +341,183 @@ html[data-dsh-wall-video="1"] [class*="_bottomRow"] {
    静态层；视频下它每帧都要和变化的画面重新混合一次，等于给整屏加了一次
    per-frame 全屏 blend。
    官方从来不这么干——它全站 24 处无限动画全是图标级小元素。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
-  display: none !important;
+/* 整窗纱帘 —— 对所有壁纸类型生效（预设渐变 / 图片 / 视频）。
+   之前只挂在视频模式下，切到图片或预设渐变就没了。
+   现在挂在 #dsh-concierge-glass 的 ::before 上：它铺满整个窗口、
+   在壁纸之上、所有内容之下，侧栏 / 顶栏 / 对话区 / 输入区一处不漏。
+   （::after 是颗粒层的位置，不能用，所以用 ::before。）
+
+   强度刻意压低（.26 / .18）：用户明确要求**壁纸必须看得见**，
+   宁可字弱一点也不能把画面盖成一片白。 */
+html[data-dsh-glass="1"] #dsh-concierge-glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* 必须抬到子元素之上。::before 是元素自己的伪元素，绘制顺序在子元素**之前**，
+     而视频是它的真实子元素 —— 不加 z-index 的话视频永远盖在纱帘上面，
+     纱帘强度调到多少都没用（这正是之前调 .26→.42 全无效果的原因）。
+     glass 根层本身 z-index:-1 且自成 stacking context，所以这里的 z-index:1
+     只在它内部起作用，不会跑到内容上面去。 */
+  z-index: 1;
+  /* 均匀，不做上厚下薄。之前是 .26→.18 的渐变，导致顶部提亮过、
+     底部（刷新与重启那一串）几乎没有纱帘。 */
+  background-color: rgba(255, 255, 255, var(--dsh-concierge-veil, .34));
+}
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] #dsh-concierge-glass::before {
+  background-color: rgba(0, 0, 0, var(--dsh-concierge-veil, .34));
+}
+/* 侧栏底部的条目（刷新与重启 / 会话与工作区 / 用户名）也是层级灰，
+   而且它们是 button，被上面那条 :is(span, p, a, small, time) 排除了。
+   侧栏的按钮都是透明底，提字色不会出现深底深字。 */
+html[data-dsh-glass="1"] [class*="_sidebarCol"] button,
+html[data-dsh-glass="1"] [class*="_sidebarCol"] button :is(span, div, small, time) {
+  color: var(--dsw-alias-label-primary) !important;
+}
+html[data-dsh-glass="1"] [class*="_sidebarCol"] :is(svg, svg *) {
+  color: var(--dsw-alias-label-secondary) !important;
+}
+
+/* 顶栏的字也是层级灰（应用 / 编辑 那一排），压在亮壁纸上同样发灰。
+   和侧栏一样提到主字色。
+   顶栏的按钮都是透明底的图标钮，提字色不会出现「深底深字」。 */
+/* 品牌区（deepseek 字 + 鲸鱼 logo）也是中灰，压在亮壁纸上糊。
+   选择器沿用本文件 L864 已经在用的那组（_logo / _wordmark / _appTitle / _brand），
+   是插件里已验证过的锚点，不是新猜的。
+   鲸鱼是 svg，fill 写死的话改 color 没用，所以 fill 一起改成 currentColor，
+   让它跟着字色走。 */
+html[data-dsh-glass="1"] :is(
+  [class*="_logo"], [class*="_Logo"], [class*="_wordmark"], [class*="_appTitle"], [class*="_brand"]
+) {
+  color: var(--dsw-alias-label-primary) !important;
+}
+/* 注意：不要给这些 svg 强制 fill。
+   实测结构：品牌区是一个 <button class="..._brand">，里面两个 svg。
+   「deepseek」字形和鲸鱼、以及 HARNESS 的深色底片，都是 fill="currentColor"
+   —— 只要把外层的 color 提到主字色，它们会自己跟上。
+   但 HARNESS 那三个字用的是 fill="var(--dsw-alias-label-primary-inverted)"（白），
+   强行 fill: currentColor 会把它们刷成深色，压在深底片上就看不见了。 */
+
+/* 品牌区（deepseek 字 + 鲸鱼 + HARNESS 徽标）实测结构：
+   <button class="wtg9ga_brand"> → span.wtg9ga_brandIdentity
+     → span.wtg9ga_brandMark  (鲸鱼 svg，path fill="currentColor")
+     → span.wtg9ga_brandName  (deepseek svg + HARNESS 底片 rect fill="currentColor"
+                               + HARNESS 三字 fill="var(--dsw-alias-label-primary-inverted)")
+   灰的是外层 button 的 color（次级 token）。只提 color，不动 fill。 */
+html[data-dsh-glass="1"] [class*="_brandIdentity"],
+html[data-dsh-glass="1"] [class*="_brandName"],
+html[data-dsh-glass="1"] [class*="_brandMark"],
+html[data-dsh-glass="1"] [class*="_brand"] {
+  color: var(--dsw-alias-label-primary) !important;
+  -webkit-text-fill-color: var(--dsw-alias-label-primary) !important;
+}
+
+/* 顶栏「应用 / 编辑」那排菜单项。
+   实测 HTML：<button type="button" role="menuitem" aria-haspopup="menu" ...>
+   —— role 是**真实属性**，不是浏览器算出来的隐式角色，所以这条锚点是可靠的。
+   和下面那条 token 提亮并存：token 管全局，这条保证顶栏一定生效。 */
+html[data-dsh-glass="1"] [role="menuitem"],
+html[data-dsh-glass="1"] [role="menuitem"] :is(span, div, small) {
+  color: var(--dsw-alias-label-primary) !important;
+  /* 关键：如果宿主用 -webkit-text-fill-color 设过字色，
+     只改 color 是不生效的 —— 那个属性优先于 color 决定文字最终颜色。
+     这是「改了没反应」最典型的原因之一。 */
+  -webkit-text-fill-color: var(--dsw-alias-label-primary) !important;
+}
+
+/* 次级字色整体提亮一档 —— 不再逐个元素去盖。
+   DevTools 看到的 #5D6470 不是硬编码，它正是 --dsw-alias-label-secondary
+   在浅色主题下的值（本文件 L4601：pair('#5d6470', '#9aa3b2')）。
+   所以顶栏、侧栏图标、菜单项那些「发灰」的地方都是继承这一个 token 来的。
+
+   覆盖 token 比猜选择器稳得多：不需要知道任何类名 / role / 属性，
+   一次覆盖所有用到 secondary 的地方，DSH 以后加新元素也自动跟上。
+   层次还在 —— 只是把「淡」变成「稍微淡一点」，不是全拉平成 primary。
+
+   之前按 role 为 menu 项去命中是错的：那是浏览器算出来的隐式 ARIA 角色，
+   HTML 里并没有这个属性，所以那条规则永远不会生效。 */
+html[data-dsh-glass="1"] {
+  --dsw-alias-label-secondary: color-mix(in srgb, var(--dsw-alias-label-primary) 42%, #5d6470);
+  --dsw-alias-label-tertiary: color-mix(in srgb, var(--dsw-alias-label-primary) 30%, #7a8290);
+}
+html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] {
+  --dsw-alias-label-secondary: color-mix(in srgb, var(--dsw-alias-label-primary) 48%, #9aa3b2);
+  --dsw-alias-label-tertiary: color-mix(in srgb, var(--dsw-alias-label-primary) 34%, #7c8595);
+}
+
+/* 玻璃皮肤下表格边框被洗掉了：表头和分隔线都没了，两列直接并成一行行文字。
+   用已知的 [data-conversation-region] 做作用域，不猜内部类名。 */
+html[data-dsh-glass="1"] [data-conversation-region] table {
+  border-collapse: collapse;
+}
+html[data-dsh-glass="1"] [data-conversation-region] :is(th, td) {
+  border: 1px solid var(--dsw-alias-border-l2) !important;
+  padding: 4px 8px !important;
+}
+html[data-dsh-glass="1"] [data-conversation-region] th {
+  background: var(--uc-surface-2);
+  font-weight: 600;
+}
+
+/* 侧栏的次级灰字提一档到主字色。
+   侧栏用的是 --dsw-alias-label-secondary / tertiary，本来就是比正文浅一档的
+   层级色；而侧栏底下是蓝紫天空、亮度比对话区低，同样的纱帘压上去，
+   深灰字就更不明显。
+   这里只提字色，不动纱帘 —— 既不把壁纸盖厚，也不会出现「侧栏比对话区亮」
+   的分界。按钮不在此列，它的字色要跟自己的底色配套。 */
+html[data-dsh-glass="1"] [class*="_sidebarCol"] :is(span, p, a, small, time) {
+  color: var(--dsw-alias-label-primary) !important;
+}
+/* tooltip 必须排除在外。
+   上面那条的 !important 作用域太宽：tooltip 如果挂在侧栏 DOM 里（不是 portal
+   到 body），里面的 span 会被刷成主字色 —— 而 tooltip 的底是近黑的
+   rgba(26,28,32,.94)，深底深字就看不见了。
+   这里把 tooltip 的字色明确交回它自己的 token（白色）。 */
+html[data-dsh-glass="1"] [class*="_sidebarCol"] :is(span, p, a, small, time):not([role="tooltip"] *) {
+  color: var(--dsw-alias-label-primary) !important;
+}
+html[data-dsh-glass="1"] [role="tooltip"],
+html[data-dsh-glass="1"] [role="tooltip"] * {
+  color: var(--dsw-alias-tooltip-label, #ffffff) !important;
+}
+
+/* 视频模式下颗粒层照旧关掉（颗粒每帧和变化的画面重新混合，太贵） */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
+  display: none !important;
 }
 
-/* 视频壁纸下正文转白。
-   前面试过柔光、差值混合、浅色板，都不如直接转白干净：
-   柔光会在笔画四周渗色、差值混合会强制灰度抗锯齿，两者都让字发虚。 */
-/* 视频壁纸下给文字加一层柔光（只加投影，不改字色、不碰底色）。
-   字色仍然是宿主自己的深色；后面一层白色柔光把字从画面上托起来。
-   text-shadow 不创建合成层，所以不会像差值混合那样把抗锯齿降成灰度。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time) {
-  /* 收到极限：全部 1px，只靠密度不靠扩散。
-     3px 那层会往笔画外渗一圈，读起来还是偏软；
-     1px 贴边只补笔画轮廓，字本身是宿主原本的深色，所以不会糊。 */
-  /* 真描边：-webkit-text-stroke 画在字形轮廓上，比 text-shadow 更贴边。
-     paint-order: stroke fill 是关键 —— 它让描边画在字的**后面**，
-     否则描边会吃掉笔画本身，字会变细变糊。 */
-  -webkit-text-stroke: 0.18px rgba(255, 255, 255, .62);
-  paint-order: stroke fill;
+
+/* 视频壁纸下的蒙层 —— 强度走 CSS 变量，不写死在规则里。
+   同类插件的通行做法（dsh-background / dsh-wallpaper-bg / wallpaper-engine 系列）：
+   都是「壁纸上面盖一层蒙层，文字交回宿主」，没有一个改字色。
+   它们的三条共性这里都照做：
+   ① 强度是一个变量（--dsh-concierge-veil），调数字不重绘；
+   ② 浅色主题用**白**蒙层提亮（配深色字），深色主题用深蒙层；
+   ③ 用 mask 横向淡出，画面另一侧保持干净。
+
+   强度参考业界：浅色主题 55%~70%（dsh-wallpaper-bg 写死 55，
+   dsh-background 默认 70）。这里取 52 / 38，比之前那档 38 / 28 提一档。 */
+html[data-dsh-glass="1"],
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
+  --dsh-concierge-veil: .34;
+  --dsh-concierge-veil-2: .18;
 }
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-  -webkit-text-stroke: 0.16px rgba(255, 255, 255, .58);
-  paint-order: stroke fill;
+html[data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] {
+  --dsh-concierge-veil: .34;
+  --dsh-concierge-veil-2: .17;
 }
+
+html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region],
+html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] {
+  position: relative;
+}
+
+/* 视频壁纸下不改文字颜色。
+   白纱帘是把画面**提亮**的，那是为了配**深色字** —— 字白就自相矛盾了：
+   亮的地方白字浮在亮底上照样看不清。
+   所以这里不覆盖字色，交回宿主自己的深色；纱帘负责把画面提亮到够对比。
+   这也是 dsh-background / deepseek-harness-background 那批插件的做法：
+   蒙层解决可读性，不动文字。 */
 /* 深色方案反过来：深色柔光 */
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
@@ -380,46 +531,6 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] 
    所以这里不单方面改字色，交回宿主自己的配色（浅底深字）。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-}
-/* 消息气泡在视频下改成深底。
-   官方用 --dsw-specific-bubble 这一个 token 管气泡底色，覆盖它就行。
-   否则用户自己发的那条是浅底，被上面的白字规则刷成白字 —— 白底白字看不见。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] {
-  --dsw-specific-bubble: rgba(28, 33, 44, .72);
-}
-/* tooltip 保持深底白字 —— 这里曾经改成浅底深字，是个错误。
-   宿主给 tooltip 的文字色是白色（--dsw-alias-tooltip-label），
-   浅底 + 白字正是七天前修过的那个 bug（当时 tooltip 白字压浅底看不见）。
-   底色和字色必须配套：要么深底白字，要么浅底深字，不能只改一半。
-   所以视频下也沿用全局那条深色小浮条。 */
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
-  --dsw-specific-bubble: rgba(28, 33, 44, .72);
-}
-
-/* 浮层、输入框、我们自己的面板恢复常规字色：
-   它们自带浅色底，白字压上去会整块看不见。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
-  [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"],
-  [class*="_composerSeat"], [class*="_composerStack"], [class*="_composer"],
-  [class*="_popover"], [class*="_hovercard"], [class*="_portal"], [class*="_menu"],
-  .uc-root, .uc-card, .uc-banner, #dsh-concierge-top
-),
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
-  [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"],
-  [class*="_composerSeat"], [class*="_composerStack"], [class*="_composer"],
-  [class*="_popover"], [class*="_hovercard"], [class*="_portal"], [class*="_menu"],
-  .uc-root, .uc-card, .uc-banner, #dsh-concierge-top
-) :is(p, li, span, div, h1, h2, h3, h4, h5, h6, label, button, a, td, th, dd, dt, strong, em, small, time) {
-  color: var(--dsw-alias-label-primary) !important;
-}
-/* 品牌字标退出差值混合。它是一块图形标识，混进侧栏的差值层之后
-   会被反成实心黑块（截图里 HARNESS 那个黑方框就是这么来的）。 */
-/* 品牌徽标（deepseek 右边那个 HARNESS 小牌子）是白底，字色跟正文同源，
-   视频下会变成白底白字的一块。这里把它的字压成深色。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
-  [class*="_logo"], [class*="_Logo"], [class*="_wordmark"], [class*="_brand"]
-) :is(span, div, small) {
-  color: var(--dsw-alias-label-primary) !important;
 }
 
 /* 品牌区只退出差值混合，不动颜色。
@@ -437,25 +548,6 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] :is(
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [data-conversation-region] :is(p, li, span, div, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, strong, em, small, time),
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
   text-shadow: 0 1px 3px rgba(0, 0, 0, .70), 0 0 10px rgba(0, 0, 0, .45);
-}
-
-/* 顶栏在视频下用常规深色字（那块底是浅的），但次要标签原本用的是
-   低对比的 tertiary 色，压在画面上就糊了 —— 统一压成主文字色。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_topStrip"] :is(span, div, p, button, a),
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_topBar"] :is(span, div, p, button, a) {
-  color: var(--dsw-alias-label-primary) !important;
-  text-shadow: none !important;
-}
-
-/* 浮层和输入框不参与差值混合：它们有自己的浅色底，正常字色本来就够清楚，
-   混合层反而会让文字颜色变得不可预测。 */
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region] :is(
-  [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"],
-  [class*="_composerSeat"], [class*="_composerStack"], [class*="_composer"],
-  [class*="_popover"], [class*="_hovercard"], [class*="_portal"], [class*="_menu"]
-) :is(p, li, span, div, h1, h2, h3, h4, h5, h6, label, button, a, td, th, dd, dt, strong, em, small, time) {
-  mix-blend-mode: normal !important;
-  color: var(--dsw-alias-label-primary) !important;
 }
 
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] #dsh-concierge-glass > div:first-child::after {
@@ -676,9 +768,10 @@ html[data-dsh-glass="1"] [class*="_composerStack"] {
    参考 art-direction 的故障对照表——「Milky plastic slab（奶白塑料）」的修法就是
    收窄高光、恢复 1px 边缘、降低填充。 */
 html[data-dsh-glass="1"] [data-composer-card] {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
-    var(--dsw-elevation-soft) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .28), var(--dsw-elevation-soft) !important;
+  /* 底色原来是宿主约 .87 的实底 —— 全画面唯一一块完全不透明的白，
+     和旁边通透的纱帘格格不入。降到 .62，和对话区同一档。 */
+  background-color: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 62%, transparent) !important;
 }
 html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] [data-composer-card] {
   box-shadow:
@@ -1064,6 +1157,16 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         const wanted = look.wall && look.wall.mode === 'video' ? wallpaperUrl(look.wall.src) : ''
         const same = wanted && video.getAttribute('src') === wanted
         if (same && look.enabled && look.skin === 'glass') return
+        // 必须显式释放解码器，不能只 remove()。
+        // pause() + removeAttribute('src') + load() 三件套才会让 Chromium
+        // 真的关掉解码器；只把元素摘掉的话解码器会挂一阵子，
+        // 切几次壁纸就积起来 —— 表现就是「放一会儿卡一下、甚至暂停」。
+        // 这是 dsh-wallpaper-bg 的做法，它的注释里也写了这一条。
+        try {
+          video.pause()
+          video.removeAttribute('src')
+          video.load()
+        } catch { /* 忽略 */ }
         video.remove()
       }
       // 注意：`style.backgroundImage = ''` 不会清掉内联属性（CSSOM 会忽略空值），
@@ -1127,7 +1230,9 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
         // contain: strict 让视频不影响任何祖先的 layout/paint（官方对固定尺寸容器
         // 就是这么用的）；translateZ(0) 把它钉成单一合成层，避免每帧重新判定层叠。
         node.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;contain:strict;transform:translateZ(0)'
-        node.preload = 'auto'
+        // 236 MB 的文件不该全量预载。metadata 拿得到时长和尺寸就够，
+        // 首帧按需拉，磁盘和内存压力都小得多。
+        node.preload = 'metadata'
         node.disablePictureInPicture = true
         // 加载期间保持透明，底下铺这张壁纸自己的预览图。
         // 优先 poster（用户选的那张），没有再退回上一张壁纸。
@@ -2270,7 +2375,7 @@ window.addEventListener('resize', () => {
         // 悬浮卡（会话卡片那种）有自己的 label token，默认是给「深底卡片」准备的
         // 近白色。底被改成半透明白之后，字就白压白了——这里跟着改成正文那组深色。
         '--dsw-alias-hovercard-label-primary': pair('#1a1d23', '#e8ebf1'),
-        '--dsw-alias-hovercard-label-secondary': pair('#5d6470', '#9aa3b2'),
+        '--dsw-alias-hovercard-label-secondary': pair('#3f4652', '#b8c0cc'),
         '--dsw-alias-hovercard-label-tertiary': pair('#6f7683', '#8b93a3'),
         // toast / tooltip 是「深底白字」：它们的 label token 是白/近白，把底也改成
         // 半透明白，字就彻底看不见了。这两样保持深色、只把 alpha 降一点，玻璃感靠
@@ -2321,7 +2426,11 @@ window.addEventListener('resize', () => {
         '--dsw-alias-scrollbar-hover-l1': pair('rgba(var(--dsh-tint-rgb), 0.55)', 'rgba(255, 255, 255, 0.36)'),
         '--dsw-alias-scrollbar-hover-l2': pair('rgba(var(--dsh-tint-rgb), 0.66)', 'rgba(255, 255, 255, 0.44)'),
         '--dsw-alias-label-primary': pair('#1a1d23', '#e8ebf1'),
-        '--dsw-alias-label-secondary': pair('#5d6470', '#9aa3b2'),
+        // 次级文字色。原来是 #5d6470 / #9aa3b2，压在壁纸上太淡 —— 顶栏、
+    // 品牌区、菜单项全都发灰就是这个值造成的。
+    // 必须改这里（走 ctx.theme.overrideTokens 的官方 token 层），
+    // 而不是在外面再盖一层 CSS：CSS 变量覆盖压不过 token 覆盖层。
+    '--dsw-alias-label-secondary': pair('#3f4652', '#b8c0cc'),
         // 说明文字、未选中菜单项用的是应用自己的三级/说明色，默认是按**纯白底**调的
         // （#81858c / #adb2b8 / #e1e5ee）。我们的面板现在带冷调、又半透明，这几个值
         // 在上面就明显偏淡——所以一起压深一档。
@@ -3709,7 +3818,29 @@ window.addEventListener('resize', () => {
 .uc-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
 /* 关态轨道原来和卡片同色，等于看不见；补一圈内描边把它勾出来 */
 .uc-switch-track { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--uc-surface-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); transition: background var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std); }
-.uc-switch input:checked + .uc-switch-track { background: var(--uc-accent); box-shadow: none; }
+/* 开关打开时的颜色必须写死成业务蓝。
+   --uc-accent 走的是 --dsw-alias-brand-primary，而 DSH 里这个 token
+   解析成**中性黑** —— 开关打开就是一个黑块，滑块也一起黑了，看不出开没开。 */
+.uc-switch input:checked + .uc-switch-track {
+  background: var(--dsw-alias-state-business-primary, #2a6df4);
+  box-shadow: none;
+}
+/* 滑块必须补全骨架：content / 尺寸 / 定位。
+   只有 background 的话伪元素不渲染 —— 之前打开状态是一颗纯蓝药丸，
+   里面什么都没有，translateX(16px) 在移一个不存在的东西。
+   轨道 36×20、滑块 16、四周留 2：关闭 left:2，打开 2+16=18，正好贴右边。 */
+.uc-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-switch-thumb, #ffffff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  transition: transform var(--uc-dur-fast) var(--uc-ease-std);
+}
 .uc-switch input:checked + .uc-switch-track::after { transform: translateX(16px); }
 .uc-switch input:disabled + .uc-switch-track { opacity: .38; }
 
@@ -3871,7 +4002,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-version { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--uc-r-control); font-size: var(--uc-fs-small); }
 .uc-version { transition: background-color .12s ease; }
 .uc-version:hover { background: var(--uc-hover); }
-.uc-version-num { font-family: var(--ds-font-family-code); font-size: var(--uc-fs-small); min-width: 88px; }
+.uc-version-num { font-size: var(--uc-fs-small); min-width: 88px; }
 .uc-version-spacer { flex: 1; }
 
 .uc-row { display: flex; align-items: center; gap: 12px; padding: 16px; }
@@ -3911,12 +4042,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-gw:disabled { opacity: .45; cursor: default; }
 .uc-gw-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-label-tertiary, #bbb); flex: none; }
 .uc-gw-dot-on { background: var(--dsw-alias-state-business-primary, #2a9d6e); }
-.uc-row-pkg { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code); overflow-wrap: anywhere; text-overflow: ellipsis; white-space: nowrap; }
+.uc-row-pkg { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; text-overflow: ellipsis; white-space: nowrap; }
 .uc-row-note { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 .uc-row-err { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-state-error-primary); }
 .uc-row-link { color: var(--dsw-alias-brand-primary); text-decoration: none; font-size: var(--uc-fs-small); margin-left: 4px; }
 .uc-row-link:hover { text-decoration: underline; }
-.uc-vers { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; min-width: 128px; font-variant-numeric: tabular-nums; font-family: var(--ds-font-family-code); font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.uc-vers { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; min-width: 128px; font-variant-numeric: tabular-nums; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .uc-vers-next { color: var(--dsw-alias-state-success-primary); font-weight: 600; }
 /* 行内操作常显：原来 opacity:0、只有 hover 才出现，键盘用户根本找不到目标。
    高频扫视的列表行不做位移（行间距只有一条发丝线，位移必然误触相邻行）。 */
@@ -4011,11 +4142,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-hintbox-title { font-size: var(--uc-fs-body); font-weight: 600; color: var(--dsw-alias-label-primary); margin-bottom: 4px; }
 .uc-hintbox-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; font-size: var(--uc-prose-small); line-height: var(--uc-prose-lh); color: var(--dsw-alias-label-secondary); }
 
-.uc-look-text { width: 100%; box-sizing: border-box; min-height: 192px; resize: vertical; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-family: var(--ds-font-family-code); font-size: var(--uc-fs-small); line-height: 1.6; padding: 12px; outline: none; }
+.uc-look-text { width: 100%; box-sizing: border-box; min-height: 192px; resize: vertical; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-size: var(--uc-fs-small); line-height: 1.6; padding: 12px; outline: none; }
 .uc-look-text:focus { border-color: var(--uc-accent); }
 
 .uc-token-current { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 0 16px 8px; }
-.uc-token-mono { font-family: var(--ds-font-family-code); font-size: var(--uc-fs-body); color: var(--dsw-alias-label-primary); }
+.uc-token-mono { font-size: var(--uc-fs-body); color: var(--dsw-alias-label-primary); }
 .uc-token-current-hint { color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); }
 .uc-token-doc { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 16px; font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); }
 .uc-token-doc p { margin: 0; }

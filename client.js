@@ -1682,7 +1682,10 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"] [data-shell-overlay="true
    深底才配套。现在正文交回宿主的深色，浮层就该跟宿主一致 —— 原生的就是白的。
    宿主自己会给浮层配好文字色，这里只放回底色和边框，不写 color。 */
 html[data-dsh-glass="1"] [role="tooltip"] {
-  background-color: var(--dsw-alias-bg-elevated, #ffffff) !important;
+  /* tooltip 就是深底白字，token 设计定死的：
+     --dsw-alias-tooltip-label 是白色，--dsw-alias-tooltip-bg 是深色半透明（本文件已定义）。
+     所以底必须走 tooltip-bg，换成 bg-elevated（浅色）就是白字压白底。 */
+  background-color: var(--dsw-alias-tooltip-bg, rgba(22, 26, 34, 0.86)) !important;
   border: 1px solid var(--dsw-alias-border-l2) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;

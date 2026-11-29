@@ -8347,7 +8347,18 @@ window.addEventListener('resize', () => {
 
 .uc-tab:active { background: transparent; }
 
-.uc-btn-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--uc-accent) 94%, var(--dsw-alias-label-primary)); filter: none; }
+/* 强调按钮必须自己写清底和字。
+   之前这里只有 :hover 一条规则，基础态就落回 .uc-btn 的
+   surface-1 + label-primary —— 浅色主题下是浅底深字，配上品牌色底之后
+   变成「深底深字」，禁用态再叠一层 55% 透明，字直接看不见了。
+   底色和文字一起定义，才不会随主题撞色。 */
+.uc-btn-accent { background: color-mix(in srgb, var(--uc-accent) 78%, #000); color: #fff; border-color: transparent; }
+
+/* 禁用态不用整体 opacity：那会连文字一起变淡。底色保持够深、只把文字
+   压到半透明 —— 「不能点」要看得出来，但不该变成看不清。 */
+.uc-btn-accent:disabled { opacity: 1; background: color-mix(in srgb, var(--uc-accent) 46%, #000); color: rgba(255, 255, 255, .62); cursor: default; }
+
+.uc-btn-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--uc-accent) 88%, #000); filter: none; }
 
 .uc-btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); padding: 8px; }
 

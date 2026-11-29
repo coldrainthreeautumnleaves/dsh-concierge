@@ -3037,6 +3037,16 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
       var paused = false
       try { paused = Boolean(inst && inst.paused) } catch (error) { /* ignore */ }
       var canvas = stage.querySelector('canvas')
+      // 诊断快照：窗口里能直接读到「引擎当前什么状态、收到过什么指令」。
+      // 判断「不动」到底是宿主叫它停，还是引擎自己不出帧，只看这个就够。
+      window.__wwgState = {
+        paused: paused,
+        fps: stats ? Number(stats.fps) || 0 : 0,
+        running: Boolean(stats && stats.running),
+        frames: stats ? Number(stats.frames) || 0 : 0,
+        canvas: canvas ? canvas.width + 'x' + canvas.height : null,
+        received: (window.__wwgState && window.__wwgState.received) || [],
+      }
       report({
         type: 'beat',
         fps: stats ? Number(stats.fps) || 0 : 0,
@@ -3055,6 +3065,12 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
 
   window.addEventListener('message', function (event) {
     var data = event.data || {}
+    // 记下收到过哪些指令。排查「不动」时，第一个要看的就是这里 ——
+    // 有没有 pause 进来，进来的话是谁发的。
+    if (window.__wwgState) {
+      window.__wwgState.received.push(String(data.type || '?'))
+      if (window.__wwgState.received.length > 20) window.__wwgState.received.shift()
+    }
     if (data.type === 'load') {
       destroyInstance()
       loadEngine(String(data.base || ''))

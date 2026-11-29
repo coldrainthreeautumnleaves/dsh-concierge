@@ -6108,6 +6108,8 @@ window.addEventListener('resize', () => {
       weStatic: '静态预览',
 
       weStaticOnly: '仅静态图',
+      weAnimatedOnly: '动态·播不了',
+      weStaticImage: '静态图',
 
       weActive: '使用中',
 
@@ -6786,6 +6788,8 @@ window.addEventListener('resize', () => {
       weStatic: 'Static preview',
 
       weStaticOnly: 'Static image only',
+      weAnimatedOnly: 'Animated, cannot play',
+      weStaticImage: 'Static image',
 
       weActive: 'In use',
 
@@ -11867,11 +11871,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
                                             ? t('weActive') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
 
-                                            : item.playable
-
+                                            : item.capability === 'video'
                                               ? t('wePlayable') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
-
-                                              : t('weStaticOnly')),
+                                              : item.capability === 'static'
+                                                ? t('weStaticImage')
+                                                : t('weAnimatedOnly')),
 
                                       )
 

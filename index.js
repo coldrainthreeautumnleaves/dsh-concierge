@@ -1561,11 +1561,21 @@ async function listWeWallpapers() {
     const previewName = String(project.preview || '')
     const preview = previewName ? path.join(dir, previewName) : ''
     const previewOk = preview ? Boolean(await statOf(preview).catch(() => null)) : false
+    // 分清「能动」和「只有静态图」。
+    // project.json 里没有这个字段，但 WE 自己给了信号：只有壁纸真的会动时，
+    // 它才生成动图封面（preview.gif）；静态壁纸的封面是 jpg/png。
+    // 所以看预览图的扩展名就能分辨，比 type 精确 —— type 只说明「这是 scene 工程」，
+    // 不说明里面有没有动画。
+    const playable = type === 'video' && mediaOk
+    const previewExt = path.extname(previewName).toLowerCase()
+    const animated = previewExt === '.gif' || previewExt === '.webp' || previewExt === '.apng'
+    const capability = playable ? 'video' : animated ? 'animated' : 'static'
     items.push({
       id: entry.name,
       title: String(project.title || entry.name),
       type,
       playable: type === 'video' && mediaOk,
+      capability,
       media: mediaOk ? mediaPath : '',
       // 视频壁纸动辄两三百 MB，客户端要能把「为什么点了要等」说清楚
       bytes: mediaInfo && mediaInfo.isFile() ? mediaInfo.size : 0,

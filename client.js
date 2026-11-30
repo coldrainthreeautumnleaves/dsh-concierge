@@ -10480,12 +10480,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         const draft = distillDraft || { viaLlm: true, provider: '', model: '', baseUrl: '', key: '', hasKey: false }
         const models = Array.isArray(distillModels) ? distillModels : []
 
-        // 模型下拉：按 provider 分组，同名模型只在 label 里带上 provider。
+        // 模型下拉：每项后面标出来源，官方 / 中转一目了然。
         const modelOptions = models.map((m) => h('option', {
           key: `${m.provider}::${m.model}`,
           value: `${m.provider}::${m.model}`,
           selected: draft.provider === m.provider && draft.model === m.model,
-        }, `${m.name}  ·  ${m.provider}`))
+        }, m.routeLabel ? `${m.name}　·　${m.routeLabel}` : `${m.name}  ·  ${m.provider}`))
 
         return h('section', { className: 'uc-card', key: 'auto-memory' },
           h('div', { className: 'uc-card-head' },

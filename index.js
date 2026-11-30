@@ -272,6 +272,14 @@ async function handleDistillModels(request, response, ctx) {
       name: entry && entry.name,
     }))
 
+    // provider id → 给人看的名字，稍后拼到模型名后面。
+    const providerNames = new Map()
+    for (const entry of Array.isArray(providers) ? providers : []) {
+      const id = typeof entry === 'string' ? entry : (entry && (entry.id || entry.provider))
+      const label = typeof entry === 'string' ? entry : (entry && entry.name)
+      if (id) providerNames.set(String(id), String(label || id))
+    }
+
     for (const entry of Array.isArray(providers) ? providers : []) {
       const provider = typeof entry === 'string' ? entry : (entry && (entry.id || entry.provider))
       if (!provider) continue
@@ -287,9 +295,12 @@ async function handleDistillModels(request, response, ctx) {
       const list = Array.isArray(models) ? models : []
       if (list.length === 0) diag.errors.push(`listModels(${provider}) 返回空`)
       for (const model of list) {
-        if (!model || !model.id) continue
+        // 没有 id 的条目是脏数据 —— 有的适配器会把自己的显示名当模型返回，
+        // 于是选择器里冒出一个「Claude Code」这样的假选项。
+        if (!model || !model.id || !String(model.id).trim()) continue
         out.push({
           provider: String(provider),
+          providerName: providerNames.get(String(provider)) || String(provider),
           model: String(model.id),
           name: String(model.name || model.id),
         })
@@ -342,8 +353,21 @@ async function handleDistillModels(request, response, ctx) {
  *
  * 归一化只用于比较，展示时保留原本的名字。 */
 function dedupeModels(items) {
-  const normalize = (name) => String(name || '').toLowerCase().replace(/[\s_-]+/g, '')
+  const normalize = (name) => String(name || '').toLowerCase().replace(/[\s_.-]+/g, '')
   const isClaude = (name) => /claude/i.test(String(name || ''))
+
+  // 这条路由是官方的还是中转。
+  //
+  // 判断依据是 provider id 的命名：DSH 自带的 DeepSeek 适配器注册的是
+  // deepseek-official / deepseek-account；中转服务都是第三方适配器挂进来的
+  // （magpie-anthropic 走 pi-ai，claude-code 是我们自己注册的）。
+  const isRelay = (item) => {
+    const id = String(item.provider || '')
+    if (id === 'claude-code') return true
+    if (/magpie|relay|proxy|router|ccr/i.test(id)) return true
+    if (/magpie|relay|中转/i.test(String(item.providerName || ''))) return true
+    return !/^deepseek-(official|account)$/.test(id)
+  }
 
   // provider 优先级：数字越小越优先
   const rank = (item) => {
@@ -352,8 +376,9 @@ function dedupeModels(items) {
       // Claude 模型：只有 claude-code 能跑
       return item.provider === 'claude-code' ? 0 : 9
     }
-    // 非 Claude：直连优先，claude-code 垫底（要起进程，慢）
+    // 非 Claude：官方直连优先，其次中转，claude-code 垫底（要起进程，慢）
     if (item.provider === 'claude-code') return 5
+    if (isRelay(item)) return 2
     return 0
   }
 
@@ -369,8 +394,15 @@ function dedupeModels(items) {
   const result = []
   for (const item of best.values()) {
     if (isClaude(item.model) && item.provider !== 'claude-code') continue
-    result.push(item)
+    result.push({
+      ...item,
+      // 给界面用：一条简短说明，标出这条是官方还是中转、走哪条路。
+      route: isRelay(item) ? 'relay' : 'official',
+      routeLabel: isRelay(item) ? `中转 · ${item.providerName || item.provider}` : '官方',
+    })
   }
+  // 官方排前面，同组内保持原顺序。
+  result.sort((a, b) => (a.route === b.route ? 0 : a.route === 'official' ? -1 : 1))
   return result
 }
 

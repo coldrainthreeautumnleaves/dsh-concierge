@@ -243,9 +243,13 @@ async function handleDistillModels(request, response, ctx) {
   if (!allowMethod(request, response, 'GET')) return
   const out = []
   // 诊断信息：界面下拉为空时，这些字段能说明卡在哪一步。
-  const diag = { providers: [], errors: [] }
+  const diag = { providers: [], errors: [], steps: [] }
+  const step = (msg) => diag.steps.push(`${Date.now() % 100000} ${msg}`)
+  step('进入 handler')
   try {
+    step('ctx 存在: ' + Boolean(ctx) + ', ctx.get 存在: ' + Boolean(ctx && typeof ctx.get === 'function'))
     const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
+    step('llm 拿到: ' + Boolean(llm) + (llm ? `, 类型 ${typeof llm}` : ''))
     if (!llm) {
       diag.errors.push('ctx.get("llm") 返回空')
       sendNodeJson(response, { ok: true, items: [], diag }, 200)
@@ -265,6 +269,7 @@ async function handleDistillModels(request, response, ctx) {
     let providers = []
     try {
       providers = llm.listProviders()
+      step('listProviders 返回 ' + (Array.isArray(providers) ? providers.length : '非数组') + ' 个')
     } catch (error) {
       diag.errors.push('listProviders 抛错：' + messageOf(error))
     }
@@ -305,7 +310,9 @@ async function handleDistillModels(request, response, ctx) {
     // 兜底二：直接问本机网关。这是最可靠的一条 —— 路由的测试框就是这么拿的，
     // 不经过 llm 服务的异步探测。
     if (out.length === 0) {
+      step('listModels 全空，开始网关兜底')
       const fromGateway = await readModelsFromGateway()
+      step('网关兜底拿到 ' + fromGateway.length + ' 个')
       for (const item of fromGateway) {
         if (!out.some((x) => x.provider === item.provider && x.model === item.model)) out.push(item)
       }
@@ -322,6 +329,7 @@ async function handleDistillModels(request, response, ctx) {
     noteHealthIssue('列出蒸馏模型失败', messageOf(error))
     diag.errors.push('外层异常：' + messageOf(error))
   }
+  step('结束，共 ' + out.length + ' 个模型')
   sendNodeJson(response, { ok: true, items: out, diag }, 200)
 }
 

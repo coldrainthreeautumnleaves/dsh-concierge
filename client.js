@@ -10019,10 +10019,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           const list = Array.isArray(body.items) ? body.items : []
           setDistillModels(list)
           // 空的时候把诊断信息留着，界面能说清为什么空。
-          if (list.length === 0) setDistillDiag(body.diag || null)
+          if (list.length === 0) setDistillDiag(body.diag || { errors: ['接口返回空，也没有诊断信息'] })
           else setDistillDiag(null)
-        } catch {
+        } catch (error) {
           setDistillModels([])
+          // 请求本身失败也要说出来，否则用户只看到空下拉。
+          setDistillDiag({ errors: ['读取模型列表失败：' + (error && error.message ? error.message : String(error))] })
         }
       }, [])
 
@@ -10556,14 +10558,16 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                 models.length === 0
                   ? h('div', null,
                       h('p', { className: 'uc-note uc-muted' }, t('autoMemoryNoModels')),
-                      // 空的时候把诊断摆出来：哪些 provider 报了、哪些失败了。
+                      // 空的时候把诊断摆出来：哪些 provider 报了、哪些失败了、走到哪一步。
                       // 不给这个，用户只能看到一个空下拉，无从判断是没配好还是坏了。
-                      distillDiag && distillDiag.errors && distillDiag.errors.length
+                      distillDiag
                         ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
                             t('autoMemoryDiag'),
                             h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
-                              distillDiag.errors.slice(0, 6).map((line, idx) =>
-                                h('li', { key: idx }, String(line)))))
+                              [
+                                ...(Array.isArray(distillDiag.steps) ? distillDiag.steps : []),
+                                ...(Array.isArray(distillDiag.errors) ? distillDiag.errors : []),
+                              ].slice(0, 10).map((line, idx) => h('li', { key: idx }, String(line)))))
                         : null,
                       h('button', {
                         type: 'button',

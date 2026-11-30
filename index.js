@@ -30,7 +30,7 @@
  * failure and restart reporting stay owned by the plugin manager.
  */
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -5863,6 +5863,12 @@ async function handleKbList(request, response) {
   }
 }
 
+/* 文本内容指纹。用来判断两份文档是不是同一份。
+ * 只比正文不比标题：标题不同但正文一样，仍然是重复内容。 */
+function digestText(text) {
+  return createHash('sha256').update(String(text || ''), 'utf8').digest('hex')
+}
+
 async function handleKbUpload(request, response) {
   if (!allowMethod(request, response, 'POST')) return
   try {
@@ -5872,6 +5878,31 @@ async function handleKbUpload(request, response) {
     if (title.length > 300) throw new Error('title 太长（最多 300 字）')
     const text = typeof (body && body.text) === 'string' ? body.text : ''
     if (!text.trim()) throw new Error('text 不能为空')
+
+    // 内容相同就不重复建。
+    //
+    // 以前传几次就是几份文档、几套 chunk、几套向量，检索时同一段文本会以
+    // 相同分数占掉好几个名额 —— k=5 里有效结果可能只剩两三条，用户还以为
+    // 「多传一份更保险」。
+    const digest = digestText(text)
+    const existing = (await listKbDocs()).find((doc) => digestText(String(doc && doc.text) || '') === digest)
+    if (existing) {
+      sendNodeJson(response, {
+        ok: true,
+        duplicate: true,
+        item: {
+          id: existing.id,
+          title: existing.title,
+          bytes: Buffer.byteLength(String(existing.text) || '', 'utf8'),
+          chunks: Array.isArray(existing.chunks) ? existing.chunks.length : 0,
+          indexed: 0,
+          updatedAt: existing.updatedAt,
+        },
+        note: '同样的内容已经在知识库里了，没有再存一份。',
+      }, 200)
+      return
+    }
+
     const chunks = chunkText(text)
     if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
     const doc = {
@@ -6403,6 +6434,25 @@ function rankByKeyword(docs, query, k, deadline) {
 }
 
 // 没配 embedding、索引过期或者向量请求失败，都退回关键词匹配 —— 检索永远能用。
+/* 同一段正文只留一次。
+ *
+ * 重复的文档在库里已经存在（历史上传过好几份），检索时它们会以相同分数
+ * 各自占一个名额。名额本来就少（k=5），被同样的话占满就等于检索失效。
+ * 这里按正文指纹去重，保留分高的那条 —— 通常就是排在前面那条。 */
+function dedupeHits(hits) {
+  const list = Array.isArray(hits) ? hits : []
+  const seen = new Set()
+  const out = []
+  for (const hit of list) {
+    const text = String((hit && hit.text) || '')
+    const key = text ? digestText(text) : `id:${hit && hit.docId}:${hit && hit.seq}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(hit)
+  }
+  return out
+}
+
 async function handlePromptsSearch(request, response) {
   if (!allowMethod(request, response, 'POST')) return
   try {
@@ -6420,19 +6470,19 @@ async function handlePromptsSearch(request, response) {
     if (configured && indexMatchesConfig(index, config)) {
       const embedded = await requestEmbeddings(config, [query])
       if (embedded.ok) {
-        sendNodeJson(response, { ok: true, hits: rankByVector(docs, index, embedded.vectors[0], k), mode: 'vector' }, 200)
+        sendNodeJson(response, { ok: true, hits: dedupeHits(rankByVector(docs, index, embedded.vectors[0], k)), mode: 'vector' }, 200)
         return
       }
       // 向量这一路走不通就降级，但把原因带回去，页面可以提示「本次是关键词结果」。
       sendNodeJson(response, {
         ok: true,
-        hits: rankByKeyword(docs, query, k),
+        hits: dedupeHits(rankByKeyword(docs, query, k)),
         mode: 'keyword',
         error: embedded.error,
       }, 200)
       return
     }
-    const payload = { ok: true, hits: rankByKeyword(docs, query, k), mode: 'keyword' }
+    const payload = { ok: true, hits: dedupeHits(rankByKeyword(docs, query, k)), mode: 'keyword' }
     if (!configured) payload.note = '还没有配置 embedding，这次用的是关键词匹配'
     else if (!indexMatchesConfig(index, config)) payload.needsRebuild = true
     sendNodeJson(response, payload, 200)
@@ -6694,10 +6744,10 @@ async function retrieveKnowledge(query, k, budgetMs) {
     const remaining = budgetMs - (Date.now() - started)
     if (remaining > 0) {
       const queryVec = await embedQueryWithin(config, query, remaining)
-      if (queryVec) return rankByVector(docs, index, queryVec, k, deadline)
+      if (queryVec) return dedupeHits(rankByVector(docs, index, queryVec, k, deadline))
     }
   }
-  return rankByKeyword(docs, query, k, deadline)
+  return dedupeHits(rankByKeyword(docs, query, k, deadline))
 }
 
 // 整条检索都套在预算里：连读盘超了也直接放弃注入，绝不让对话等。

@@ -330,7 +330,54 @@ async function handleDistillModels(request, response, ctx) {
     diag.errors.push('外层异常：' + messageOf(error))
   }
   step('结束，共 ' + out.length + ' 个模型')
-  sendNodeJson(response, { ok: true, items: out, diag }, 200)
+  // 去重之后再返回：同一个模型被好几个 provider 列出来，对用户是纯噪音。
+  const unique = dedupeModels(out)
+  sendNodeJson(response, { ok: true, items: unique, diag }, 200)
+}
+
+/* 把同一个模型的多条记录合成一条。
+ *
+ * 现实情况：一个网关会被好几条 provider 路由同时认领 —— deepseek-account、
+ * magpie-anthropic、claude-code 背后可能是同一个服务，于是同一个模型在
+ * 下拉里出现三四次，名字还略有不同（空格、大小写、连字符）。
+ *
+ * 这里按「归一化后的模型名」去重，并挑一个最可能跑得通的 provider：
+ *   · Claude 系 → claude-code。别的路直连网关对 Claude 会 403，只有
+ *     Claude Code 命令通道能通。
+ *   · 其他（DeepSeek 等）→ 直连优先。直连少一层进程启动，快两秒左右。
+ *
+ * 归一化只用于比较，展示时保留原本的名字。 */
+function dedupeModels(items) {
+  const normalize = (name) => String(name || '').toLowerCase().replace(/[\s_-]+/g, '')
+  const isClaude = (name) => /claude/i.test(String(name || ''))
+
+  // provider 优先级：数字越小越优先
+  const rank = (item) => {
+    const claudeModel = isClaude(item.model)
+    if (claudeModel) {
+      // Claude 模型：只有 claude-code 能跑
+      return item.provider === 'claude-code' ? 0 : 9
+    }
+    // 非 Claude：直连优先，claude-code 垫底（要起进程，慢）
+    if (item.provider === 'claude-code') return 5
+    return 0
+  }
+
+  const best = new Map()
+  for (const item of items) {
+    const key = normalize(item.model)
+    const current = best.get(key)
+    if (!current || rank(item) < rank(current)) best.set(key, item)
+  }
+
+  // Claude 模型如果只有非 claude-code 的选项，就干脆不列 —— 那种组合选了
+  // 也是失败，摆出来只会让用户白试一次。
+  const result = []
+  for (const item of best.values()) {
+    if (isClaude(item.model) && item.provider !== 'claude-code') continue
+    result.push(item)
+  }
+  return result
 }
 
 /* 直接问本机网关要模型列表。

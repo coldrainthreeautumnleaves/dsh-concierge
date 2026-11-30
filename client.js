@@ -15569,10 +15569,16 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         installResizeShield()
 
         // 提示词快捷调用：输入 / 出列表，选中把正文插进输入框。
-        // 拿不到 inputTriggers 服务就安静跳过，不影响别的功能。
+        //
+        // 拿不到服务、注册被拒，都只是「少一个入口」，不该影响别的功能 ——
+        // 但失败原因必须看得见，否则只能盯着一个空菜单猜。
         try {
           const triggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : null
-          if (triggers && typeof triggers.registerSource === 'function') {
+          if (!triggers || typeof triggers.registerSource !== 'function') {
+            if (typeof console !== 'undefined' && console.warn) {
+              console.warn('[dsh-concierge] 没有 inputTriggers 服务，斜杠提示词不可用')
+            }
+          } else {
             let promptCache = { at: 0, items: [] }
             const loadPrompts = async () => {
               if (Date.now() - promptCache.at < 15000) return promptCache.items
@@ -15632,7 +15638,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
               ctx.effect(() => off, 'dsh-concierge: prompt slash source')
             }
           }
-        } catch { /* 没有输入框服务就只是少一个入口 */ }
+        } catch (error) {
+          // 注册被拒最常见的原因是同一个 trigger 下重名 —— 这里必须说出来。
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[dsh-concierge] 斜杠提示词注册失败：' + (error && error.message ? error.message : String(error)))
+          }
+        }
 
 
 

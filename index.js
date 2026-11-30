@@ -280,6 +280,8 @@ async function handleDistillModels(request, response, ctx) {
       try {
         models = await llm.listModels(provider)
       } catch (error) {
+        // 别静默跳过：抛错的原因（没密钥、适配器拒绝、模型元数据不合法）
+        // 恰恰是最该知道的。
         diag.errors.push(`listModels(${provider}) 抛错：${messageOf(error)}`)
         continue
       }
@@ -294,11 +296,57 @@ async function handleDistillModels(request, response, ctx) {
         })
       }
     }
+
+    // 兜底：listModels 拿不到任何模型时，从 profile 配置里读。
+    //
+    // 有些适配器没实现 listModels（基类默认返回空），有些会因为元数据校验
+    // 不过而抛错。但用户在配置里明明写了模型 —— 那个是能用的，只是没被
+    // 目录公布出来。核心路由接受未列出的模型 id，所以从配置里读到的照样能用。
+    if (out.length === 0) {
+      const fromConfig = await readModelsFromProfileConfig()
+      for (const item of fromConfig) out.push(item)
+      if (out.length > 0) diag.errors.push('listModels 没给结果，改用 profile 配置里的模型')
+    }
   } catch (error) {
     noteHealthIssue('列出蒸馏模型失败', messageOf(error))
     diag.errors.push('外层异常：' + messageOf(error))
   }
   sendNodeJson(response, { ok: true, items: out, diag }, 200)
+}
+
+/* 从 profile 的 cordis.patch.yml 里捡模型名。
+ *
+ * 只认 `provider: xxx` 紧跟 `model: yyy` 这种成对出现的写法 —— 那是 DSH
+ * 配置里声明「这一路用哪个模型」的标准形状，出现在 agent 默认模型、
+ * 子代理允许列表、pi-ai 路由等处。
+ *
+ * 这是兜底，不是主路径：能通过 listModels 拿到的时候不会走到这里。 */
+async function readModelsFromProfileConfig() {
+  const found = []
+  const seen = new Set()
+  try {
+    const file = path.join(DSH_HOME, 'profiles', 'desktop', 'cordis.patch.yml')
+    const text = await readFile(file, 'utf8')
+    const lines = text.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i += 1) {
+      const providerMatch = lines[i].match(/^\s*-?\s*provider:\s*['"]?([\w.-]+)['"]?\s*$/)
+      if (!providerMatch) continue
+      const provider = providerMatch[1]
+      // 往下找最近的 model 行
+      for (let j = i + 1; j < Math.min(i + 4, lines.length); j += 1) {
+        const modelMatch = lines[j].match(/^\s*-?\s*model:\s*['"]?([\w./:-]+)['"]?\s*$/)
+        if (!modelMatch) continue
+        const model = modelMatch[1]
+        const key = `${provider}::${model}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          found.push({ provider, model, name: model })
+        }
+        break
+      }
+    }
+  } catch { /* 读不到就返回空 */ }
+  return found
 }
 
 async function handleAutoMemorySave(request, response) {

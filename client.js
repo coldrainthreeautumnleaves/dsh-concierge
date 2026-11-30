@@ -15583,6 +15583,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
               return items
             }
             const rowName = (item) => String(item && item.name ? item.name : '未命名').slice(0, 40)
+            // 选中之后要按 id 找回原文，不能按名字反查 —— rowName 会把名字截到
+            // 40 个字，两个名字只在前 40 字有差别的条目会指到同一条。
+            const picked = new Map()
             const off = triggers.registerSource({
               trigger: '/',
               name: 'concierge-prompt',
@@ -15591,20 +15594,38 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
                 const items = await loadPrompts()
                 const raw = String((req && req.query) || '')
                 const query = raw.replace(/^\//, '').trim().toLowerCase()
-                return items
+                const rows = items
                   .filter((item) => item && typeof item.text === 'string' && item.text.trim())
                   .filter((item) => !query || rowName(item).toLowerCase().includes(query))
                   .slice(0, 30)
-                  .map((item) => ({
-                    name: rowName(item),
+                picked.clear()
+                return rows.map((item) => {
+                  const name = rowName(item)
+                  // 同名条目加后缀区分，并各自记住自己的正文
+                  let label = name
+                  let n = 2
+                  while (picked.has(label)) {
+                    label = `${name} (${n})`
+                    n += 1
+                  }
+                  picked.set(label, String(item.text))
+                  return {
+                    name: label,
                     description: String(item.text).replace(/\s+/g, ' ').slice(0, 60),
                     hint: item.scope === 'manual' ? '手动' : '常驻',
-                  }))
+                  }
+                })
               },
               onPick: async ({ candidate }) => {
-                const items = await loadPrompts()
-                const hit = items.find((item) => rowName(item) === (candidate && candidate.name))
-                return hit && hit.text ? { text: hit.text } : undefined
+                const key = candidate && candidate.name
+                if (!key) return undefined
+                let text = picked.get(key)
+                // 候选表被清过（比如中间又搜了一次）就现取一遍
+                if (text === undefined) {
+                  await loadPrompts()
+                  text = picked.get(key)
+                }
+                return text ? { text } : undefined
               },
             })
             if (typeof off === 'function' && typeof ctx.effect === 'function') {

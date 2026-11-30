@@ -6034,16 +6034,15 @@ async function listKbDocs() {
   } catch {
     return []
   }
-  const docs = []
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue
-    try {
-      const doc = await readKbDoc(name.slice(0, -'.json'.length))
-      if (doc) docs.push(doc)
-    } catch {
-      /* 单个坏文件不影响整份列表 */
-    }
-  }
+
+  // 并行读，不串行等。
+  //
+  // 原来是 for 循环里 await：41 个文档要排 41 次读盘，实测 22ms；文档一多
+  // 直接顶到 300ms 预算，检索就放弃注入了。并行之后总时间约等于最慢的那一个。
+  const tasks = names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => readKbDoc(name.slice(0, -'.json'.length)).catch(() => null))
+  const docs = (await Promise.all(tasks)).filter(Boolean)
   docs.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
   return docs
 }
@@ -7029,31 +7028,55 @@ function withUserContextSection(assembly, text) {
 // 知识库快照：目录、索引、embedding 配置三个文件的版本号合起来当签名。
 // 上传/删除会改目录 mtime，重建索引会改索引文件，改配置会改 embedding.json —— 都能感知到，
 // 所以不用每次对话都把文档和向量重新读一遍盘。
-let kbSnapshot = { stamp: null, docs: [], index: null, config: null }
+//
+// 三份**分开缓存**，因为它们的失效原因完全不同：
+//   文档目录  只有上传/删除才变
+//   索引      只有重建索引才变
+//   配置      只有改 embedding 设置才变
+//
+// 以前是一个总 stamp 把三者绑在一起：上传一篇新文档就会连带重解 1.4MB 的
+// kb-index.json，而索引根本没必要重读。文档多了以后这一次重读就是几百毫秒，
+// 直接把 300ms 预算吃光，那一轮就不注入了。
+let kbDocsCache = { stamp: null, docs: [] }
+let kbIndexCache = { stamp: null, index: null }
+let kbConfigCache = { stamp: null, config: null }
 let kbLoading = null
 
-async function readKbStamp() {
-  const parts = []
-  for (const file of [KB_DIR, KB_INDEX_FILE, EMBEDDING_FILE]) {
-    try {
-      const info = await statOf(file)
-      parts.push(`${info.mtimeMs}:${info.size}`)
-    } catch {
-      parts.push('missing')
-    }
+async function stampOf(file) {
+  try {
+    const info = await statOf(file)
+    return `${info.mtimeMs}:${info.size}`
+  } catch {
+    return 'missing'
   }
-  return parts.join('|')
 }
 
 async function loadKbSnapshot() {
-  const stamp = await readKbStamp()
-  if (kbSnapshot.stamp === stamp) return kbSnapshot
+  const [docsStamp, indexStamp, configStamp] = await Promise.all([
+    stampOf(KB_DIR),
+    stampOf(KB_INDEX_FILE),
+    stampOf(EMBEDDING_FILE),
+  ])
+
+  const docsFresh = kbDocsCache.stamp === docsStamp
+  const indexFresh = kbIndexCache.stamp === indexStamp
+  const configFresh = kbConfigCache.stamp === configStamp
+  if (docsFresh && indexFresh && configFresh) {
+    return { docs: kbDocsCache.docs, index: kbIndexCache.index, config: kbConfigCache.config }
+  }
+
   // 并发轮次共用同一次加载，不会叠加读盘。
   if (!kbLoading) {
     kbLoading = (async () => {
-      const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
-      kbSnapshot = { stamp, docs, index, config }
-      return kbSnapshot
+      const [docs, index, config] = await Promise.all([
+        docsFresh ? Promise.resolve(kbDocsCache.docs) : listKbDocs(),
+        indexFresh ? Promise.resolve(kbIndexCache.index) : readIndex(),
+        configFresh ? Promise.resolve(kbConfigCache.config) : readEmbeddingConfig(),
+      ])
+      if (!docsFresh) kbDocsCache = { stamp: docsStamp, docs }
+      if (!indexFresh) kbIndexCache = { stamp: indexStamp, index }
+      if (!configFresh) kbConfigCache = { stamp: configStamp, config }
+      return { docs, index, config }
     })().finally(() => {
       kbLoading = null
     })

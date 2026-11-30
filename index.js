@@ -213,16 +213,10 @@ async function handleAutoMemoryStatus(request, response) {
       lastRunAt: store.lastRunAt || '',
       lastResult: store.lastResult || '',
       pendingSessions: autoMemoryTimers.size,
-      distillReady: config.viaLlm
-        ? Boolean(config.provider && config.model)
-        : Boolean(config.baseUrl && config.model && config.key),
-      // 只回地址和模型名；密钥永远不回显，只说有没有。
+      distillReady: Boolean(config.provider && config.model),
       distill: {
-        viaLlm: config.viaLlm,
         provider: config.provider,
-        baseUrl: config.baseUrl,
         model: config.model,
-        hasKey: Boolean(config.key),
       },
       archiveFiles,
       dataDir: DATA_DIR,
@@ -467,24 +461,13 @@ async function handleAutoMemorySave(request, response) {
     const next = { ...store }
     if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
 
-    // 蒸馏模型：两种来源，二选一。
-    //   viaLlm=true  走 DSH 的 llm 服务，用 provider + model
-    //   viaLlm=false 打自己的 OpenAI 兼容接口，用 baseUrl + model + key
-    //
-    // 密钥处理和 embedding 那边一致：**留空表示不修改**，因为页面拿到的是
-    // 打码状态，用户没法把原密钥填回来。要清空用 clearDistillKey。
+    // 蒸馏模型：只存 provider + model，两者都来自 DSH 已经连上的模型。
     if (body && body.distill && typeof body.distill === 'object') {
       const own = body.distill
       const previous = store.distill && typeof store.distill === 'object' ? store.distill : {}
-      const incomingKey = typeof own.key === 'string' ? own.key.trim() : undefined
       next.distill = {
-        viaLlm: own.viaLlm === true,
         provider: typeof own.provider === 'string' ? own.provider.trim() : String(previous.provider || ''),
-        baseUrl: typeof own.baseUrl === 'string' ? own.baseUrl.trim() : String(previous.baseUrl || ''),
         model: typeof own.model === 'string' ? own.model.trim() : String(previous.model || ''),
-        key: body.clearDistillKey === true
-          ? ''
-          : (incomingKey ? incomingKey : String(previous.key || '')),
       }
     }
 
@@ -7523,26 +7506,21 @@ async function writeAutoMemory(value) {
 
 /* 蒸馏用哪个模型。
  *
- * 两种来源，优先走 DSH 的 llm 服务：
+ * 只有一种来源：DSH 已经连上的模型。
  *
- * ① **viaLlm**：provider + model，调 ctx.llm.stream()。好处是复用用户
- *    已经在用的模型 —— 路由插件接进来的 Claude、DSH 自带的 DeepSeek 都行，
- *    不用另配地址和密钥。
+ * 为什么不再支持「自己填一个 OpenAI 兼容接口」：DSH 本身就能接各种中转
+ * （pi-ai、anthropic、openai 兼容…），配好之后那些模型就在 llm 的
+ * provider 列表里。再让用户在这里填一遍地址、模型、密钥，等于同一件事
+ * 做两遍 —— 而且这里填的那份 DSH 不认识，只对蒸馏有效，用户会疑惑
+ * 「为什么对话里看不到它」。
  *
- * ② **自己填**：baseUrl + model + key，直接打 OpenAI 兼容接口。
- *
- * 为什么不能回落到 embedding 配置：那边地址是 `.../v1/embeddings`、模型是
- * bge-m3 这类向量模型 —— 接口不接受对话请求，模型也不会说话。拿它去蒸馏
- * 每次都会失败，而且失败得很晚（等超时）。 */
+ * 想加新的服务？去 DSH 的模型设置里加一次，加完自动出现在这里。 */
 async function readDistillConfig() {
   const store = await readAutoMemory()
   const own = store.distill && typeof store.distill === 'object' ? store.distill : {}
   return {
-    viaLlm: own.viaLlm === true,
     provider: String(own.provider || '').trim(),
-    baseUrl: String(own.baseUrl || '').trim(),
     model: String(own.model || '').trim(),
-    key: String(own.key || '').trim(),
   }
 }
 
@@ -7641,87 +7619,50 @@ ${transcript}`
 
 /* 调模型做蒸馏。失败返回错误而不是抛。
  *
- * 两种来源：
- *   ① 走 DSH 的 llm 服务 —— 任何已注册的 provider 都能用，包括路由插件
- *      接进来的 Claude，以及 DSH 自带的 DeepSeek。用户不用另配密钥。
- *   ② 自己填一套 OpenAI 兼容的地址/模型/密钥 —— 给想用别家的用户。
- *
- * ① 优先。它复用了用户已经在用的模型，省掉一整套配置，也避开了「填了个
- * 不能对话的 embedding 接口」这类错误。 */
+ * 只走一条路：DSH 已经连上的模型。想用别家的服务，先去 DSH 的模型设置里
+ * 加 —— 那里加完，这里自动就能选到。 */
 async function distillTranscript(transcript, ctx) {
   const config = await readDistillConfig()
+  if (!config.provider || !config.model) {
+    return { ok: false, error: '还没有选蒸馏用的模型' }
+  }
 
-  // 走 llm 服务
-  if (config.viaLlm && config.provider && config.model) {
-    try {
-      const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
-      if (!llm || typeof llm.stream !== 'function') {
-        return { ok: false, error: '拿不到 DSH 的 llm 服务' }
-      }
-      // 给一个独立的工作目录。
-      //
-      // 路由那边的常驻会话是按 model + cwd 做键的。如果蒸馏用默认沙箱，
-      // 就会和用户正在聊的 Claude 会话撞在同一个 key 上 —— 蒸馏的
-      // 「帮我总结这段对话」会被塞进用户自己的对话历史里，下一轮模型就看得到。
-      // 换一个 cwd 就拿到一个全新的会话，两边互不干扰。
-      //
-      // cwd 是 GenerateOptions 之外的字段，DSH 会把 options 原样交给 adapter，
-      // adapter 读到就用。读不到（换了别的 adapter）就退回默认沙箱，不影响功能。
-      const distillCwd = path.join(DATA_DIR, 'distill-workspace')
-      await mkdir(distillCwd, { recursive: true })
-      const chunks = llm.stream({
-        provider: config.provider,
-        model: config.model,
-        messages: [{ role: 'user', content: [{ type: 'text', text: distillPrompt(transcript) }] }],
-        temperature: 0.2,
-        maxTokens: 2000,
-        cwd: distillCwd,
-      })
-      let text = ''
-      for await (const chunk of chunks) {
-        if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-        if (chunk && chunk.type === 'finish' && chunk.reason && chunk.reason.kind === 'error') {
-          const reason = chunk.reason.error || {}
-          return { ok: false, error: '蒸馏失败：' + String(reason.message || reason.code || '未知错误') }
-        }
-      }
-      return parseDistillOutput(text)
-    } catch (error) {
-      return { ok: false, error: `蒸馏失败：${messageOf(error)}` }
+  try {
+    const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
+    if (!llm || typeof llm.stream !== 'function') {
+      return { ok: false, error: '拿不到 DSH 的 llm 服务' }
     }
-  }
-
-  // 走自己配的 OpenAI 兼容接口
-  if (!config.baseUrl || !config.model || !config.key) {
-    return { ok: false, error: '还没有配置蒸馏模型' }
-  }
-  let response
-  try {
-    response = await fetchWithTimeout(config.baseUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.key}` },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [{ role: 'user', content: distillPrompt(transcript) }],
-        temperature: 0.2,
-      }),
-    }, 30_000)
+    // 给一个独立的工作目录。
+    //
+    // 路由那边的常驻会话是按 model + cwd 做键的。如果蒸馏用默认沙箱，
+    // 就会和用户正在聊的 Claude 会话撞在同一个 key 上 —— 蒸馏的
+    // 「帮我总结这段对话」会被塞进用户自己的对话历史里，下一轮模型就看得到。
+    // 换一个 cwd 就拿到一个全新的会话，两边互不干扰。
+    //
+    // cwd 是 GenerateOptions 之外的字段，DSH 会把 options 原样交给 adapter，
+    // adapter 读到就用。读不到（换了别的 adapter）就退回默认沙箱，不影响功能。
+    const distillCwd = path.join(DATA_DIR, 'distill-workspace')
+    await mkdir(distillCwd, { recursive: true })
+    const chunks = llm.stream({
+      provider: config.provider,
+      model: config.model,
+      messages: [{ role: 'user', content: [{ type: 'text', text: distillPrompt(transcript) }] }],
+      temperature: 0.2,
+      maxTokens: 2000,
+      cwd: distillCwd,
+    })
+    let text = ''
+    for await (const chunk of chunks) {
+      if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+      if (chunk && chunk.type === 'finish' && chunk.reason && chunk.reason.kind === 'error') {
+        const reason = chunk.reason.error || {}
+        return { ok: false, error: '蒸馏失败：' + String(reason.message || reason.code || '未知错误') }
+      }
+    }
+    return parseDistillOutput(text)
   } catch (error) {
-    return { ok: false, error: redactSecret(`蒸馏请求失败：${messageOf(error)}`, config.key) }
+    return { ok: false, error: `蒸馏失败：${messageOf(error)}` }
   }
-  if (!response.ok) {
-    return { ok: false, error: `蒸馏请求返回 ${response.status}` }
-  }
-  let body
-  try {
-    body = await response.json()
-  } catch {
-    return { ok: false, error: '蒸馏返回的不是 JSON' }
-  }
-  const content = body && body.choices && body.choices[0] && body.choices[0].message
-    ? String(body.choices[0].message.content || '')
-    : ''
-  return parseDistillOutput(content)
 }
 
 /* 把模型吐出来的东西解析成蒸馏结果。

@@ -7613,18 +7613,11 @@ window.addEventListener('resize', () => {
       autoMemoryLast: '上次运行：{at}　{result}',
       autoMemoryWhere: '原文归档在：{dir}',
       autoMemoryModelTitle: '蒸馏用哪个模型',
-      autoMemoryViaLlm: '用已经连上的模型（推荐）',
-      autoMemoryViaApi: '自己填一个接口',
-      autoMemoryPickModel: '选模型',
       autoMemoryPickPlaceholder: '— 还没选 —',
-      autoMemoryNoModels: '没列出任何模型。先在上面「索引」卡片里配好服务，或者改成自己填接口。',
+      autoMemoryModelHint: '这里只列 DSH 已经连上的模型。想用别家的服务，先去 DSH 的模型设置里加，加完这里自动出现。',
+      autoMemoryNoModels: '没列出任何模型。先去 DSH 的模型设置里配一个能对话的模型。',
       autoMemoryDiag: '为什么是空的：',
       autoMemoryRetryModels: '重新读取',
-      autoMemoryBaseUrl: '地址',
-      autoMemoryModelName: '模型名',
-      autoMemoryKey: '密钥',
-      autoMemoryKeySaved: '已保存（不回显）',
-      autoMemoryKeyHint: '密钥留空表示不修改。地址要填完整的对话接口，比如 .../v1/chat/completions。',
       autoMemorySave: '保存',
       autoMemorySaving: '保存中…',
       autoMemorySaved: '已保存',
@@ -9998,15 +9991,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         try {
           const body = await promptsApi('/auto-memory/status')
           setAutoMemory(body)
-          // 用服务端的配置初始化草稿，但密钥永远不填（服务端不回显）。
+          // 用服务端的配置初始化草稿
           const d = body && body.distill ? body.distill : {}
           setDistillDraft((prev) => prev || {
-            viaLlm: d.viaLlm !== false,
             provider: d.provider || '',
             model: d.model || '',
-            baseUrl: d.baseUrl || '',
-            key: '',
-            hasKey: d.hasKey === true,
           })
         } catch {
           setAutoMemory({ ok: false })
@@ -10037,16 +10026,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             method: 'POST',
             body: JSON.stringify({
               distill: {
-                viaLlm: distillDraft.viaLlm,
                 provider: distillDraft.provider,
                 model: distillDraft.model,
-                baseUrl: distillDraft.baseUrl,
-                key: distillDraft.key,
               },
             }),
           })
           setDistillNotice({ ok: true, text: t('autoMemorySaved') })
-          setDistillDraft((prev) => (prev ? { ...prev, key: '', hasKey: prev.hasKey || Boolean(prev.key) } : prev))
           await loadAutoMemory()
         } catch (error) {
           setDistillNotice({ ok: false, text: promptsErrorText(error) })
@@ -10525,90 +10510,39 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           // ── 蒸馏用哪个模型 ──
           h('div', { className: 'uc-field' },
             h('label', { className: 'uc-field-label' }, t('autoMemoryModelTitle')),
-            // 单选做成两段按钮，选中状态一眼看得出来 —— 原生 radio 在这个
-            // 面板里几乎看不出区别，用户会以为两个都是普通文字。
-            h('div', { className: 'uc-seg' },
-              h('button', {
-                type: 'button',
-                className: 'uc-seg-item' + (draft.viaLlm ? ' uc-seg-on' : ''),
-                onClick: () => setDistillDraft({ ...draft, viaLlm: true }),
-              }, t('autoMemoryViaLlm')),
-              h('button', {
-                type: 'button',
-                className: 'uc-seg-item' + (!draft.viaLlm ? ' uc-seg-on' : ''),
-                onClick: () => setDistillDraft({ ...draft, viaLlm: false }),
-              }, t('autoMemoryViaApi')),
+            h('select', {
+              className: 'uc-input',
+              value: `${draft.provider}::${draft.model}`,
+              onChange: (ev) => {
+                const [provider, model] = String(ev.target.value).split('::')
+                setDistillDraft({ ...draft, provider: provider || '', model: model || '' })
+              },
+            },
+              h('option', { value: '::' }, t('autoMemoryPickPlaceholder')),
+              modelOptions,
             ),
+            h('p', { className: 'uc-note uc-muted' }, t('autoMemoryModelHint')),
+            models.length === 0
+              ? h('div', null,
+                  h('p', { className: 'uc-note uc-muted' }, t('autoMemoryNoModels')),
+                  // 空的时候把诊断摆出来：哪些 provider 报了、哪些失败了、走到哪一步。
+                  // 不给这个，用户只能看到一个空下拉，无从判断是没配好还是坏了。
+                  distillDiag
+                    ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
+                        t('autoMemoryDiag'),
+                        h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
+                          [
+                            ...(Array.isArray(distillDiag.steps) ? distillDiag.steps : []),
+                            ...(Array.isArray(distillDiag.errors) ? distillDiag.errors : []),
+                          ].slice(0, 10).map((line, idx) => h('li', { key: idx }, String(line)))))
+                    : null,
+                  h('button', {
+                    type: 'button',
+                    className: 'uc-btn',
+                    onClick: () => { void loadDistillModels() },
+                  }, t('autoMemoryRetryModels')))
+              : null,
           ),
-
-          draft.viaLlm
-            ? h('div', { className: 'uc-field' },
-                h('label', { className: 'uc-field-label' }, t('autoMemoryPickModel')),
-                h('select', {
-                  className: 'uc-input',
-                  value: `${draft.provider}::${draft.model}`,
-                  onChange: (ev) => {
-                    const [provider, model] = String(ev.target.value).split('::')
-                    setDistillDraft({ ...draft, provider: provider || '', model: model || '' })
-                  },
-                },
-                  h('option', { value: '::' }, t('autoMemoryPickPlaceholder')),
-                  modelOptions,
-                ),
-                models.length === 0
-                  ? h('div', null,
-                      h('p', { className: 'uc-note uc-muted' }, t('autoMemoryNoModels')),
-                      // 空的时候把诊断摆出来：哪些 provider 报了、哪些失败了、走到哪一步。
-                      // 不给这个，用户只能看到一个空下拉，无从判断是没配好还是坏了。
-                      distillDiag
-                        ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
-                            t('autoMemoryDiag'),
-                            h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
-                              [
-                                ...(Array.isArray(distillDiag.steps) ? distillDiag.steps : []),
-                                ...(Array.isArray(distillDiag.errors) ? distillDiag.errors : []),
-                              ].slice(0, 10).map((line, idx) => h('li', { key: idx }, String(line)))))
-                        : null,
-                      h('button', {
-                        type: 'button',
-                        className: 'uc-btn',
-                        onClick: () => { void loadDistillModels() },
-                      }, t('autoMemoryRetryModels')))
-                  : null,
-              )
-            : h('div', null,
-                h('div', { className: 'uc-field' },
-                  h('label', { className: 'uc-field-label' }, t('autoMemoryBaseUrl')),
-                  h('input', {
-                    className: 'uc-input',
-                    type: 'text',
-                    placeholder: 'https://api.example.com/v1/chat/completions',
-                    value: draft.baseUrl,
-                    onChange: (ev) => setDistillDraft({ ...draft, baseUrl: ev.target.value }),
-                  }),
-                ),
-                h('div', { className: 'uc-field' },
-                  h('label', { className: 'uc-field-label' }, t('autoMemoryModelName')),
-                  h('input', {
-                    className: 'uc-input',
-                    type: 'text',
-                    placeholder: 'deepseek-chat',
-                    value: draft.model,
-                    onChange: (ev) => setDistillDraft({ ...draft, model: ev.target.value }),
-                  }),
-                ),
-                h('div', { className: 'uc-field' },
-                  h('label', { className: 'uc-field-label' }, t('autoMemoryKey')),
-                  h('input', {
-                    className: 'uc-input',
-                    type: 'password',
-                    placeholder: draft.hasKey ? t('autoMemoryKeySaved') : '',
-                    value: draft.key,
-                    onChange: (ev) => setDistillDraft({ ...draft, key: ev.target.value }),
-                  }),
-                ),
-                h('p', { className: 'uc-note uc-muted' }, t('autoMemoryKeyHint')),
-              ),
 
           h('div', { className: 'uc-prompt-foot' },
             h('button', {

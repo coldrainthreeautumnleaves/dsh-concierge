@@ -15540,9 +15540,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     return {
 
-      // inputTriggers 必须写在这里：DSH 的 ctx.get() 只认 inject 里声明过的
-      // 服务，不写就拿不到 —— 斜杠提示词会安静地少一个入口。
-      inject: ['slots', 'theme', 'inputTriggers'],
+      inject: ['slots', 'theme'],
 
       apply(ctx) {
 
@@ -15586,98 +15584,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
         installResizeShield()
 
-        // 提示词快捷调用：输入 / 出列表，选中把正文插进输入框。
-        //
-        // 拿不到服务、注册被拒，都只是「少一个入口」，不该影响别的功能 ——
-        // 但失败原因必须看得见，否则只能盯着一个空菜单猜。
-        //
-        // 拿法有两种：ctx.get(name) 和 ctx[name]。Cordis 里服务以属性形式挂
-        // 在 context 上，get() 未必能拿到；两条都试，哪条通用哪条。
-        try {
-          const pickService = () => {
-            try {
-              if (typeof ctx.get === 'function') {
-                const viaGet = ctx.get('inputTriggers')
-                if (viaGet && typeof viaGet.registerSource === 'function') return viaGet
-              }
-            } catch { /* get 可能对未声明服务抛错 */ }
-            try {
-              const direct = ctx.inputTriggers
-              if (direct && typeof direct.registerSource === 'function') return direct
-            } catch { /* 属性访问同样可能抛错 */ }
-            return null
-          }
-          const triggers = pickService()
-          if (!triggers) {
-            if (typeof console !== 'undefined' && console.warn) {
-              console.warn('[dsh-concierge] 没有 inputTriggers 服务，斜杠提示词不可用')
-            }
-          } else {
-            let promptCache = { at: 0, items: [] }
-            const loadPrompts = async () => {
-              if (Date.now() - promptCache.at < 15000) return promptCache.items
-              const response = await fetch(`${API}/prompts/list?kind=prompt`, { cache: 'no-store' })
-              const payload = await response.json()
-              const items = payload && payload.ok && Array.isArray(payload.items) ? payload.items : []
-              promptCache = { at: Date.now(), items }
-              return items
-            }
-            const rowName = (item) => String(item && item.name ? item.name : '未命名').slice(0, 40)
-            // 选中之后要按 id 找回原文，不能按名字反查 —— rowName 会把名字截到
-            // 40 个字，两个名字只在前 40 字有差别的条目会指到同一条。
-            const picked = new Map()
-            const off = triggers.registerSource({
-              trigger: '/',
-              name: 'concierge-prompt',
-              order: 40,
-              candidates: async (session, req) => {
-                const items = await loadPrompts()
-                const raw = String((req && req.query) || '')
-                const query = raw.replace(/^\//, '').trim().toLowerCase()
-                const rows = items
-                  .filter((item) => item && typeof item.text === 'string' && item.text.trim())
-                  .filter((item) => !query || rowName(item).toLowerCase().includes(query))
-                  .slice(0, 30)
-                picked.clear()
-                return rows.map((item) => {
-                  const name = rowName(item)
-                  // 同名条目加后缀区分，并各自记住自己的正文
-                  let label = name
-                  let n = 2
-                  while (picked.has(label)) {
-                    label = `${name} (${n})`
-                    n += 1
-                  }
-                  picked.set(label, String(item.text))
-                  return {
-                    name: label,
-                    description: String(item.text).replace(/\s+/g, ' ').slice(0, 60),
-                    hint: item.scope === 'manual' ? '手动' : '常驻',
-                  }
-                })
-              },
-              onPick: async ({ candidate }) => {
-                const key = candidate && candidate.name
-                if (!key) return undefined
-                let text = picked.get(key)
-                // 候选表被清过（比如中间又搜了一次）就现取一遍
-                if (text === undefined) {
-                  await loadPrompts()
-                  text = picked.get(key)
-                }
-                return text ? { text } : undefined
-              },
-            })
-            if (typeof off === 'function' && typeof ctx.effect === 'function') {
-              ctx.effect(() => off, 'dsh-concierge: prompt slash source')
-            }
-          }
-        } catch (error) {
-          // 注册被拒最常见的原因是同一个 trigger 下重名 —— 这里必须说出来。
-          if (typeof console !== 'undefined' && console.warn) {
-            console.warn('[dsh-concierge] 斜杠提示词注册失败：' + (error && error.message ? error.message : String(error)))
-          }
-        }
 
 
 

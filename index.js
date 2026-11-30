@@ -7505,7 +7505,15 @@ const ARCHIVE_DIR = path.join(DATA_DIR, 'archive')
 
 // 静默多久算「这一段聊完了」。太短会把一次连续对话切成好几段，
 // 太长则要等很久才入库。30 分钟是个折中。
-const AUTO_MEMORY_IDLE_MS = 30 * 60 * 1000
+// 静默多久之后蒸。
+//
+// 默认 30 分钟：对话还在进行时不打断，也不重复蒸半截内容。环境变量只是
+// 给测试用的 —— 真机上跑一次完整的「静默 → 归档 → 蒸馏 → 入库」要等半小时，
+// 不现实。
+const AUTO_MEMORY_IDLE_MS = (() => {
+  const override = Number(process.env.DSH_CONCIERGE_IDLE_MS)
+  return Number.isFinite(override) && override > 0 ? override : 30 * 60 * 1000
+})()
 
 // 每段最多蒸多少轮。太长的段先蒸前面一部分，剩下的留给下一轮静默。
 const AUTO_MEMORY_MAX_TURNS = 40

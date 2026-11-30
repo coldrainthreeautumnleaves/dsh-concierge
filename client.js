@@ -9539,9 +9539,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  /* 必须显式给色：这个按钮在玻璃皮肤下会继承到别处的深色，
+     结果就是「黑底黑字」。 */
+  color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: var(--uc-fs-small);
+  line-height: 1.4;
   padding: 6px 14px;
   cursor: pointer;
   white-space: nowrap;
@@ -9555,8 +9558,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-seg-on,
 .uc-seg-on:hover {
   background: var(--dsw-alias-label-primary);
-  color: var(--dsw-alias-bg-base);
+  /* 选中态是深底，文字必须反色。用 bg-base 而不是硬编码白色 ——
+     深色主题下 bg-base 是深的，硬编码白会变成白底白字。 */
+  color: var(--dsw-alias-bg-base) !important;
   font-weight: 600;
+}
+/* 万一主题里 label-primary 和 bg-base 恰好撞色（同色系主题），
+   选中态至少要有边框，不能变成一块看不出内容的色块。 */
+.uc-seg-on {
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-secondary);
 }
 .uc-field input,
 .uc-field textarea,

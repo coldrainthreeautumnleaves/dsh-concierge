@@ -813,6 +813,33 @@ export function apply(ctx) {
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
+      path: `${ROUTE}/prompts/export`,
+      handler: withGuard(ctx, (request, response) => handlePromptsExport(request, response)),
+    }),
+    'dsh-concierge: prompts export route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/import`,
+      handler: withGuard(ctx, (request, response) => handlePromptsImport(request, response)),
+    }),
+    'dsh-concierge: prompts import route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/reorder`,
+      handler: withGuard(ctx, (request, response) => handlePromptsReorder(request, response)),
+    }),
+    'dsh-concierge: prompts reorder route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
       path: `${ROUTE}/prompts/kb/list`,
       handler: withGuard(ctx, (request, response) => handleKbList(request, response)),
     }),
@@ -5581,6 +5608,9 @@ function normalizePromptItem(item) {
     name: String(source.name || ''),
     text: String(source.text || ''),
     enabled: source.enabled !== false,
+    tags: Array.isArray(source.tags) ? source.tags.map(String).filter(Boolean).slice(0, 12) : [],
+    order: Number.isFinite(Number(source.order)) ? Number(source.order) : 0,
+    scope: source.scope === 'manual' ? 'manual' : 'always',
     updatedAt: String(source.updatedAt || ''),
   }
 }
@@ -5615,11 +5645,18 @@ async function handlePromptsSave(request, response) {
       const items = Array.isArray(store && store.items) ? store.items.slice() : []
       const at = id ? items.findIndex((row) => row && row.id === id) : -1
       if (id && at < 0) return { ok: false, error: 'not-found' }
+      const tags = Array.isArray(body && body.tags) ? body.tags.map(String).filter(Boolean).slice(0, 12) : []
+      const rawOrder = Number(body && body.order)
+      const order = Number.isFinite(rawOrder) ? rawOrder : (at >= 0 && Number.isFinite(Number(items[at].order)) ? Number(items[at].order) : items.length)
+      const scope = body && body.scope === 'manual' ? 'manual' : 'always'
       const item = {
         id: at >= 0 ? String(items[at].id) : randomUUID(),
         name,
         text,
         enabled,
+        tags,
+        order,
+        scope,
         updatedAt: new Date().toISOString(),
       }
       if (at >= 0) items[at] = item
@@ -5655,6 +5692,78 @@ async function handlePromptsDelete(request, response) {
       return true
     })
     sendNodeJson(response, { ok: true, removed }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+
+async function handlePromptsExport(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const url = new URL(request.url, 'http://127.0.0.1')
+    const kind = url.searchParams.get('kind') || 'prompt'
+    const file = kindFile(kind)
+    const store = await readStore(file, { items: [] })
+    const items = Array.isArray(store && store.items) ? store.items.map(normalizePromptItem) : []
+    sendNodeJson(response, { ok: true, kind, items }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handlePromptsImport(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const file = kindFile((body && body.kind) || 'prompt')
+    const incoming = Array.isArray(body && body.items) ? body.items : []
+    if (!incoming.length) throw new Error('items 不能为空')
+    const result = await withStoreLock(file, async () => {
+      const store = await readStore(file, { items: [] })
+      const items = Array.isArray(store && store.items) ? store.items.slice() : []
+      let added = 0
+      let replaced = 0
+      for (const raw of incoming) {
+        const item = normalizePromptItem(raw)
+        if (!item.name.trim() || !item.text.trim()) continue
+        const at = items.findIndex((row) => row && (row.id === item.id || String(row.name || '').trim() === item.name.trim()))
+        const next = { ...item, id: at >= 0 ? String(items[at].id) : (item.id || randomUUID()), updatedAt: new Date().toISOString() }
+        if (at >= 0) {
+          items[at] = next
+          replaced += 1
+        } else {
+          items.push(next)
+          added += 1
+        }
+      }
+      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items })
+      return { added, replaced, total: items.length }
+    })
+    sendNodeJson(response, { ok: true, ...result }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handlePromptsReorder(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const file = kindFile((body && body.kind) || 'prompt')
+    const ids = Array.isArray(body && body.ids) ? body.ids.map(String) : []
+    if (!ids.length) throw new Error('ids 不能为空')
+    const total = await withStoreLock(file, async () => {
+      const store = await readStore(file, { items: [] })
+      const items = Array.isArray(store && store.items) ? store.items.slice() : []
+      ids.forEach((id, index) => {
+        const row = items.find((item) => item && item.id === id)
+        if (row) row.order = index
+      })
+      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items })
+      return items.length
+    })
+    sendNodeJson(response, { ok: true, total }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }
@@ -6374,7 +6483,24 @@ async function readStoreCached(file, fallback) {
 async function readEnabledEntries(file) {
   const store = await readStoreCached(file, { items: [] })
   const items = store && Array.isArray(store.items) ? store.items : []
-  return items.map(normalizePromptItem).filter((item) => item.enabled && item.text.trim())
+  return items.map(normalizePromptItem)
+    .filter((item) => item.enabled && item.text.trim() && item.scope !== 'manual')
+    .sort((a, b) => a.order - b.order)
+}
+
+// 白名单变量：只认这几个，其余 {{...}} 原样保留（用户正文不能被当模板跑）。
+function applySystemVariables(text) {
+  const now = new Date()
+  const pad = (value) => String(value).padStart(2, '0')
+  const map = {
+    '{{date}}': `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    '{{time}}': `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    '{{weekday}}': '星期' + '日一二三四五六'[now.getDay()],
+  }
+  map['{{datetime}}'] = `${map['{{date}}']} ${map['{{time}}']}`
+  let output = text
+  for (const [token, value] of Object.entries(map)) output = output.split(token).join(value)
+  return output
 }
 
 // 系统提示词那一段：只有真有条目才拼；一条都没有就返回空串，调用方据此完全不加，
@@ -6388,12 +6514,12 @@ async function buildUserContextText() {
   if (prompts.length) {
     blocks.push('## 用户设定的提示词')
     blocks.push('以下是用户在自己的 Concierge 设置里启用、并要求你始终遵守的额外设定。')
-    for (const item of prompts) blocks.push(`### ${item.name || '未命名'}\n${item.text.trim()}`)
+    for (const item of prompts) blocks.push(`### ${item.name || '未命名'}\n${applySystemVariables(item.text.trim())}`)
   }
   if (memories.length) {
     blocks.push('## 长期记忆')
     blocks.push('以下是用户长期维护的事实与偏好，作为背景参考；与本轮无关时不要主动提起。')
-    for (const item of memories) blocks.push(`### ${item.name || '未命名'}\n${item.text.trim()}`)
+    for (const item of memories) blocks.push(`### ${item.name || '未命名'}\n${applySystemVariables(item.text.trim())}`)
   }
   if (!blocks.length) return ''
   const text = blocks.join('\n\n')

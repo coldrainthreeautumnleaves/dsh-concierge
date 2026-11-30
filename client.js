@@ -2237,6 +2237,9 @@ function measurePageFps(ms, done) {
 
     }
 
+    let wallVisWired = false
+
+
     function bindWallVideo() {
 
       // 电池状态只取一次，变化时再同步
@@ -2258,8 +2261,9 @@ function measurePageFps(ms, done) {
       }
 
       // 页签切回来 / 页面重新可见时立刻同步一次，不用等两秒的看门狗。
-      if (typeof document !== 'undefined') {
+      if (typeof document !== 'undefined' && !wallVisWired) {
 
+        wallVisWired = true
         document.addEventListener('visibilitychange', syncWallVideo)
 
       }
@@ -2480,6 +2484,14 @@ function measurePageFps(ms, done) {
     }
 
     // 是否跳过帧率准入检查（用户明确要求强制保留时才跳）。
+    // 页面不可见时 rAF 被节流，整页已进入精简模式时那笔开销也不是壁纸造成的 ——
+    // 这两种情况都不该把壁纸记进黑名单。
+    function fpsGateWorthMeasuring() {
+      if (typeof document === 'undefined') return false
+      if (document.hidden) return false
+      if (document.documentElement && document.documentElement.dataset.dshPerf === 'low') return false
+      return true
+    }
     function dynamicFpsGateDisabled() {
       return look && look.wallDynamic === 'on'
     }
@@ -2491,7 +2503,7 @@ function measurePageFps(ms, done) {
      * 同样带版本号和一天过期 —— 换了机器、改了渲染逻辑都该重新试。 */
     const SLOW_WALL_KEY = 'dsh-concierge:wall-slow'
 
-    const SLOW_WALL_VERSION = 2
+    const SLOW_WALL_VERSION = 3
 
     const SLOW_WALL_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -2547,7 +2559,7 @@ function measurePageFps(ms, done) {
 
     // 渲染逻辑每次改，旧的黑名单就该作废：那批记录是旧代码判的，新代码可能
     // 根本不会失败。版本对不上就整份丢掉，让所有壁纸重新试一次。
-    const SCENE_FAIL_VERSION = 4
+    const SCENE_FAIL_VERSION = 5
 
     function sceneFailEntries() {
       try {
@@ -2586,6 +2598,31 @@ function measurePageFps(ms, done) {
     // __dshConciergeSceneReset() 清空并重挂当前壁纸。
     if (typeof window !== 'undefined') {
       window.__dshConciergeSceneFailures = sceneFailedIds
+      window.__dshConciergeWallDiag = () => {
+        const media = typeof document === 'undefined' ? null : document.querySelector('#dsh-concierge-glass > div:first-child')
+        const video = media ? media.querySelector('video') : null
+        return {
+          epoch: wallEpoch,
+          mode: look.wall && look.wall.mode,
+          src: look.wall && look.wall.src,
+          enabled: look.enabled,
+          skin: look.skin,
+          filter: media ? media.style.filter : null,
+          background: media ? media.style.backgroundImage : null,
+          video: video ? { paused: video.paused, readyState: video.readyState, src: video.currentSrc } : null,
+          scene: sceneLive ? { id: sceneLive.id, ready: sceneLive.ready, failed: sceneLive.failed } : null,
+          slowWalls: slowWallEntries().map((entry) => entry.key),
+          failedScenes: sceneFailedIds(),
+        }
+      }
+      window.__dshConciergeWallReset = () => {
+        try {
+          localStorage.removeItem(SLOW_WALL_KEY)
+          localStorage.removeItem(SCENE_FAIL_KEY)
+        } catch { /* 清不掉也不影响重画 */ }
+        applyWallpaper()
+        return { slowWalls: slowWallEntries().length, failedScenes: sceneFailedIds().length }
+      }
       window.__dshConciergeSceneReset = () => {
         try {
           localStorage.removeItem(SCENE_FAIL_KEY)
@@ -2983,7 +3020,7 @@ function measurePageFps(ms, done) {
           live.fpsCheckTimer = setTimeout(() => {
             if (sceneLive !== live || live.failed || live.stopped) return
             // 用户明确要求「始终允许」时不测，直接留。
-            if (dynamicFpsGateDisabled()) return
+            if (dynamicFpsGateDisabled() || !fpsGateWorthMeasuring()) return
             measurePageFps(SCENE_FPS_SAMPLE_MS, (fps) => {
               if (sceneLive !== live || live.failed || live.stopped) return
               if (fps >= SCENE_MIN_PAGE_FPS) {
@@ -3077,9 +3114,13 @@ function measurePageFps(ms, done) {
       armWatchdog()
     }
 
+    let wallEpoch = 0
+
     function applyWallpaper() {
 
       if (typeof document === 'undefined') return
+
+      const epoch = ++wallEpoch
 
       // 场景壁纸不是 <video>，也不吃 background-image：它的存活条件是「选中的还是
       // 这张、而且还在 scene 模式」。不满足就先拆掉引擎（WebGL 上下文 + 音频节点 + 心跳）。
@@ -3140,6 +3181,13 @@ function measurePageFps(ms, done) {
       const previousSize = media.style.backgroundSize
 
       const previousPos = media.style.backgroundPosition
+
+      media.style.removeProperty('filter')
+
+
+
+      delete media.dataset.dshSoftWall
+
 
       media.style.removeProperty('background-image')
 
@@ -3235,6 +3283,8 @@ function measurePageFps(ms, done) {
 
         probe.onload = () => {
 
+        if (epoch !== wallEpoch) return
+
           media.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`
 
           media.style.backgroundSize = 'cover'
@@ -3258,6 +3308,8 @@ function measurePageFps(ms, done) {
         }
 
         probe.onerror = () => {
+
+        if (epoch !== wallEpoch) return
 
           media.style.removeProperty('background-image')
 
@@ -3291,6 +3343,9 @@ function measurePageFps(ms, done) {
           }
           return
         }
+
+        const videoSrc = look.wall && look.wall.src
+
 
         const node = document.createElement('video')
 
@@ -3364,6 +3419,8 @@ function measurePageFps(ms, done) {
 
         const reveal = () => {
 
+          if (epoch !== wallEpoch) return
+
           if (revealed) return
 
           revealed = true
@@ -3380,7 +3437,7 @@ function measurePageFps(ms, done) {
 
           // 出画之后验一次「值不值」：和场景壁纸同一套判据。
           // 视频没有分辨率可降（那是文件本身），所以慢了只能退回静态图。
-          if (!dynamicFpsGateDisabled()) {
+          if (!dynamicFpsGateDisabled() && fpsGateWorthMeasuring()) {
 
             setTimeout(() => {
 
@@ -3402,7 +3459,7 @@ function measurePageFps(ms, done) {
 
                 }
 
-                rememberSlowWall('video', look.wall && look.wall.src)
+                rememberSlowWall('video', videoSrc)
 
                 // 三件套释放解码器，再摘元素 —— 只 remove 会让解码器挂一阵子
                 try {
@@ -3465,6 +3522,8 @@ function measurePageFps(ms, done) {
 
         const checkFirstFrame = () => {
 
+          if (epoch !== wallEpoch) return
+
           if (revealed) return
 
           if (node.readyState >= 2) { reveal(); return }
@@ -3490,6 +3549,8 @@ function measurePageFps(ms, done) {
         // 加载失败就保持原样，别留一块黑的
 
         node.addEventListener('error', () => {
+
+          if (epoch !== wallEpoch) return
 
           // 解不了时把原因说出来，别只留一块预览图让人猜。
           // WE 里 HEVC(H.265) 的视频壁纸不少：Chrome 带解码器能播，Edge 不带就黑屏。
@@ -5233,6 +5294,8 @@ window.addEventListener('resize', () => {
 
     // 那才是真正压住流式闪烁的东西；33ms 仍然能批，但不会像 80ms 那样一段一段跳。
 
+    const TYPER_MAX_CHARS = 6000
+
     const typer = { enabled: true, speed: 60, throttle: true, throttleMs: 33 }
 
     const typerListeners = new Set()
@@ -6702,7 +6765,7 @@ window.addEventListener('resize', () => {
 
         const lowPerf = typeof document !== 'undefined' && document.documentElement.dataset.dshPerf === 'low'
 
-        const active = typer.enabled && running && index >= 0 && target.length > 0 && !lowPerf
+        const active = typer.enabled && running && index >= 0 && target.length > 0 && target.length <= TYPER_MAX_CHARS && !lowPerf
 
         const shown = useTypewriter(target, active, typer.speed)
 
@@ -15504,6 +15567,53 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         startPerfMonitor()
 
         installResizeShield()
+
+        // 提示词快捷调用：输入 / 出列表，选中把正文插进输入框。
+        // 拿不到 inputTriggers 服务就安静跳过，不影响别的功能。
+        try {
+          const triggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : null
+          if (triggers && typeof triggers.registerSource === 'function') {
+            let promptCache = { at: 0, items: [] }
+            const loadPrompts = async () => {
+              if (Date.now() - promptCache.at < 15000) return promptCache.items
+              const response = await fetch(`${API}/prompts/list?kind=prompt`, { cache: 'no-store' })
+              const payload = await response.json()
+              const items = payload && payload.ok && Array.isArray(payload.items) ? payload.items : []
+              promptCache = { at: Date.now(), items }
+              return items
+            }
+            const rowName = (item) => String(item && item.name ? item.name : '未命名').slice(0, 40)
+            const off = triggers.registerSource({
+              trigger: '/',
+              name: 'concierge-prompt',
+              order: 40,
+              candidates: async (session, req) => {
+                const items = await loadPrompts()
+                const raw = String((req && req.query) || '')
+                const query = raw.replace(/^\//, '').trim().toLowerCase()
+                return items
+                  .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+                  .filter((item) => !query || rowName(item).toLowerCase().includes(query))
+                  .slice(0, 30)
+                  .map((item) => ({
+                    name: rowName(item),
+                    description: String(item.text).replace(/\s+/g, ' ').slice(0, 60),
+                    hint: item.scope === 'manual' ? '手动' : '常驻',
+                  }))
+              },
+              onPick: async ({ candidate }) => {
+                const items = await loadPrompts()
+                const hit = items.find((item) => rowName(item) === (candidate && candidate.name))
+                return hit && hit.text ? { text: hit.text } : undefined
+              },
+            })
+            if (typeof off === 'function' && typeof ctx.effect === 'function') {
+              ctx.effect(() => off, 'dsh-concierge: prompt slash source')
+            }
+          }
+        } catch { /* 没有输入框服务就只是少一个入口 */ }
+
+
 
         readTyperPrefs()
 

@@ -297,11 +297,20 @@ async function handleDistillModels(request, response, ctx) {
       }
     }
 
-    // 兜底：listModels 拿不到任何模型时，从 profile 配置里读。
+    // 兜底二：直接问路由插件。
     //
-    // 有些适配器没实现 listModels（基类默认返回空），有些会因为元数据校验
-    // 不过而抛错。但用户在配置里明明写了模型 —— 那个是能用的，只是没被
-    // 目录公布出来。核心路由接受未列出的模型 id，所以从配置里读到的照样能用。
+    // claude-code 这个 provider 的 listModels 是现探网关的，探测在飞或者失败
+    // 时会返回空 —— 而用户明明在路由里看到三个模型。路由插件自己有个
+    // /gateways 接口，那个是它的权威答案，直接问它最可靠。
+    if (out.length === 0) {
+      const fromRouter = await readModelsFromRouter(ctx)
+      for (const item of fromRouter) {
+        if (!out.some((x) => x.provider === item.provider && x.model === item.model)) out.push(item)
+      }
+      if (fromRouter.length > 0) diag.errors.push('listModels 没给结果，改用路由插件报告的模型')
+    }
+
+    // 兜底三：从 profile 配置里读。
     if (out.length === 0) {
       const fromConfig = await readModelsFromProfileConfig()
       for (const item of fromConfig) out.push(item)
@@ -312,6 +321,38 @@ async function handleDistillModels(request, response, ctx) {
     diag.errors.push('外层异常：' + messageOf(error))
   }
   sendNodeJson(response, { ok: true, items: out, diag }, 200)
+}
+
+/* 问路由插件要模型列表。
+ *
+ * 路由插件把 Claude 那一系列模型挂在 claude-code 这个 provider 下，但它自己
+ * 的 /gateways 接口是权威的（缓存过、探测过）。走 HTTP 问它，比依赖
+ * listModels 的异步探测稳。
+ *
+ * 端口从 ctx.webServer 上读 —— 那是 DSH 注入的同一个服务，它能给出自己
+ * 监听的地址。拿不到就返回空，不影响别的兜底。 */
+async function readModelsFromRouter(ctx) {
+  const found = []
+  try {
+    const server = ctx && typeof ctx.get === 'function' ? ctx.get('webServer') : null
+    let origin = ''
+    if (server) {
+      // 不同版本属性名不同，挨个试。
+      const port = Number(server.port || server.address?.port || server.listeningPort || 0)
+      if (port > 0) origin = `http://127.0.0.1:${port}`
+    }
+    if (!origin) return found
+    const response = await fetchWithTimeout(`${origin}/dsh-concierge-routing/gateways`, { method: 'GET' }, 5000)
+    if (!response.ok) return found
+    const body = await response.json()
+    for (const gateway of body && Array.isArray(body.gateways) ? body.gateways : []) {
+      for (const model of Array.isArray(gateway.models) ? gateway.models : []) {
+        if (!model || !model.id) continue
+        found.push({ provider: 'claude-code', model: String(model.id), name: String(model.label || model.id) })
+      }
+    }
+  } catch { /* 路由插件没装或者没起来 */ }
+  return found
 }
 
 /* 从 profile 的 cordis.patch.yml 里捡模型名。

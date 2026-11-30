@@ -7618,6 +7618,8 @@ window.addEventListener('resize', () => {
       autoMemoryPickModel: '选模型',
       autoMemoryPickPlaceholder: '— 还没选 —',
       autoMemoryNoModels: '没列出任何模型。先在上面「索引」卡片里配好服务，或者改成自己填接口。',
+      autoMemoryDiag: '为什么是空的：',
+      autoMemoryRetryModels: '重新读取',
       autoMemoryBaseUrl: '地址',
       autoMemoryModelName: '模型名',
       autoMemoryKey: '密钥',
@@ -8347,6 +8349,8 @@ window.addEventListener('resize', () => {
       autoMemoryPickModel: 'Model',
       autoMemoryPickPlaceholder: '— none selected —',
       autoMemoryNoModels: 'No models were listed. Configure a service in the Index card above, or switch to your own endpoint.',
+      autoMemoryDiag: 'Why it is empty:',
+      autoMemoryRetryModels: 'Read again',
       autoMemoryBaseUrl: 'Endpoint',
       autoMemoryModelName: 'Model name',
       autoMemoryKey: 'API key',
@@ -9933,6 +9937,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [autoMemory, setAutoMemory] = React.useState(null)
       const [autoBusy, setAutoBusy] = React.useState(false)
       const [distillModels, setDistillModels] = React.useState(null)
+      const [distillDiag, setDistillDiag] = React.useState(null)
       const [distillDraft, setDistillDraft] = React.useState(null)
       const [distillNotice, setDistillNotice] = React.useState(null)
 
@@ -10011,7 +10016,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const loadDistillModels = React.useCallback(async () => {
         try {
           const body = await promptsApi('/auto-memory/models')
-          setDistillModels(Array.isArray(body.items) ? body.items : [])
+          const list = Array.isArray(body.items) ? body.items : []
+          setDistillModels(list)
+          // 空的时候把诊断信息留着，界面能说清为什么空。
+          if (list.length === 0) setDistillDiag(body.diag || null)
+          else setDistillDiag(null)
         } catch {
           setDistillModels([])
         }
@@ -10113,6 +10122,16 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         void loadTemplates()
         void loadAutoMemory()
         void loadDistillModels()
+        // 模型列表是现探来的，第一次可能还没探完（网关请求在飞）。空的话
+        // 过两秒再读一次，给探测留时间 —— 比让用户看到空下拉好。
+        const retry = setTimeout(() => {
+          setDistillModels((current) => {
+            if (current && current.length > 0) return current
+            void loadDistillModels()
+            return current
+          })
+        }, 2000)
+        return () => clearTimeout(retry)
       }, [loadItems, loadKb, loadEmb, loadIndex, loadTemplates, loadAutoMemory, loadDistillModels])
 
       const openDraft = (kind, item) => {
@@ -10535,7 +10554,22 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                   modelOptions,
                 ),
                 models.length === 0
-                  ? h('p', { className: 'uc-note uc-muted' }, t('autoMemoryNoModels'))
+                  ? h('div', null,
+                      h('p', { className: 'uc-note uc-muted' }, t('autoMemoryNoModels')),
+                      // 空的时候把诊断摆出来：哪些 provider 报了、哪些失败了。
+                      // 不给这个，用户只能看到一个空下拉，无从判断是没配好还是坏了。
+                      distillDiag && distillDiag.errors && distillDiag.errors.length
+                        ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
+                            t('autoMemoryDiag'),
+                            h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
+                              distillDiag.errors.slice(0, 6).map((line, idx) =>
+                                h('li', { key: idx }, String(line)))))
+                        : null,
+                      h('button', {
+                        type: 'button',
+                        className: 'uc-btn',
+                        onClick: () => { void loadDistillModels() },
+                      }, t('autoMemoryRetryModels')))
                   : null,
               )
             : h('div', null,

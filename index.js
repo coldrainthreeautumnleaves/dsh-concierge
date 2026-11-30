@@ -242,30 +242,50 @@ async function handleAutoMemoryStatus(request, response) {
 async function handleDistillModels(request, response, ctx) {
   if (!allowMethod(request, response, 'GET')) return
   const out = []
+  // 诊断信息：界面下拉为空时，这些字段能说明卡在哪一步。
+  const diag = { providers: [], errors: [] }
   try {
     const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
-    if (!llm || typeof llm.listModels !== 'function') {
-      sendNodeJson(response, { ok: true, items: [], error: '拿不到 llm 服务' }, 200)
+    if (!llm) {
+      diag.errors.push('ctx.get("llm") 返回空')
+      sendNodeJson(response, { ok: true, items: [], diag }, 200)
+      return
+    }
+    if (typeof llm.listModels !== 'function') {
+      diag.errors.push('llm 上没有 listModels 方法')
+      sendNodeJson(response, { ok: true, items: [], diag }, 200)
+      return
+    }
+    if (typeof llm.listProviders !== 'function') {
+      diag.errors.push('llm 上没有 listProviders 方法')
+      sendNodeJson(response, { ok: true, items: [], diag }, 200)
       return
     }
 
     let providers = []
     try {
-      providers = typeof llm.listProviders === 'function' ? llm.listProviders() : []
-    } catch {
-      providers = []
+      providers = llm.listProviders()
+    } catch (error) {
+      diag.errors.push('listProviders 抛错：' + messageOf(error))
     }
+    diag.providers = (Array.isArray(providers) ? providers : []).map((entry) => ({
+      id: entry && (entry.id || entry.provider),
+      name: entry && entry.name,
+    }))
 
     for (const entry of Array.isArray(providers) ? providers : []) {
-      const provider = typeof entry === 'string' ? entry : (entry && (entry.provider || entry.id))
+      const provider = typeof entry === 'string' ? entry : (entry && (entry.id || entry.provider))
       if (!provider) continue
       let models = []
       try {
         models = await llm.listModels(provider)
-      } catch {
+      } catch (error) {
+        diag.errors.push(`listModels(${provider}) 抛错：${messageOf(error)}`)
         continue
       }
-      for (const model of Array.isArray(models) ? models : []) {
+      const list = Array.isArray(models) ? models : []
+      if (list.length === 0) diag.errors.push(`listModels(${provider}) 返回空`)
+      for (const model of list) {
         if (!model || !model.id) continue
         out.push({
           provider: String(provider),
@@ -276,8 +296,9 @@ async function handleDistillModels(request, response, ctx) {
     }
   } catch (error) {
     noteHealthIssue('列出蒸馏模型失败', messageOf(error))
+    diag.errors.push('外层异常：' + messageOf(error))
   }
-  sendNodeJson(response, { ok: true, items: out }, 200)
+  sendNodeJson(response, { ok: true, items: out, diag }, 200)
 }
 
 async function handleAutoMemorySave(request, response) {

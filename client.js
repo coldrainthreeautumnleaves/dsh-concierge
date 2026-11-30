@@ -7608,7 +7608,7 @@ window.addEventListener('resize', () => {
       autoMemoryOn: '已开启',
       autoMemoryOff: '已关闭',
       autoMemoryToggle: '自动整理对话内容',
-      autoMemoryNoModel: '还没配置蒸馏用的模型。到「索引」卡片里配好 embedding 服务，再在下面填一个对话模型名。',
+      autoMemoryNoModel: '还没选蒸馏用的模型。在上面选一个已经连上的，或者切到「自己填一个接口」。',
       autoMemoryNever: '还没运行过。',
       autoMemoryLast: '上次运行：{at}　{result}',
       autoMemoryWhere: '原文归档在：{dir}',
@@ -8337,7 +8337,7 @@ window.addEventListener('resize', () => {
       autoMemoryOn: 'On',
       autoMemoryOff: 'Off',
       autoMemoryToggle: 'File conversations automatically',
-      autoMemoryNoModel: 'No model is configured for distilling. Set up an embedding service in the Index card, then name a chat model below.',
+      autoMemoryNoModel: 'No model is selected for distilling yet. Pick one above, or switch to your own endpoint.',
       autoMemoryNever: 'Has not run yet.',
       autoMemoryLast: 'Last run: {at}  {result}',
       autoMemoryWhere: 'Transcripts are archived in: {dir}',
@@ -9539,9 +9539,8 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   appearance: none;
   border: 0;
   background: transparent;
-  /* 必须显式给色：这个按钮在玻璃皮肤下会继承到别处的深色，
-     结果就是「黑底黑字」。 */
-  color: var(--dsw-alias-label-primary);
+  /* 显式给色。不给的话会继承到面板里别处的深色，配合下面的深底就成黑块。 */
+  color: #1f2328;
   font: inherit;
   font-size: var(--uc-fs-small);
   line-height: 1.4;
@@ -9550,23 +9549,35 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   white-space: nowrap;
 }
 .uc-seg-item + .uc-seg-item {
-  border-left: 1px solid var(--dsw-alias-border-secondary);
+  border-left: 1px solid rgba(0, 0, 0, 0.12);
 }
 .uc-seg-item:hover {
-  background: var(--dsw-alias-bg-layer-2);
+  background: rgba(0, 0, 0, 0.06);
 }
+/* 选中态：深底 + 白字。
+ *
+ * 这里用**固定色**而不是主题变量。主题里 label-primary 在玻璃皮肤下可能是
+ * 深色、bg-base 也可能是深色，两个撞在一起就成了「黑底黑字」—— 上一版
+ * 正是这么坏的。固定色在任何主题下都能读。 */
 .uc-seg-on,
 .uc-seg-on:hover {
-  background: var(--dsw-alias-label-primary);
-  /* 选中态是深底，文字必须反色。用 bg-base 而不是硬编码白色 ——
-     深色主题下 bg-base 是深的，硬编码白会变成白底白字。 */
-  color: var(--dsw-alias-bg-base) !important;
+  background: #1f2328;
+  color: #ffffff;
   font-weight: 600;
 }
-/* 万一主题里 label-primary 和 bg-base 恰好撞色（同色系主题），
-   选中态至少要有边框，不能变成一块看不出内容的色块。 */
-.uc-seg-on {
-  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-secondary);
+html[data-dsh-glass-scheme="dark"] .uc-seg-item {
+  color: #e6e8eb;
+}
+html[data-dsh-glass-scheme="dark"] .uc-seg-item + .uc-seg-item {
+  border-left-color: rgba(255, 255, 255, 0.18);
+}
+html[data-dsh-glass-scheme="dark"] .uc-seg-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+html[data-dsh-glass-scheme="dark"] .uc-seg-on,
+html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
+  background: #e6e8eb;
+  color: #1f2328;
 }
 .uc-field input,
 .uc-field textarea,

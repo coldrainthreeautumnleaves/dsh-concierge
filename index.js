@@ -302,12 +302,14 @@ async function handleDistillModels(request, response, ctx) {
     // claude-code 这个 provider 的 listModels 是现探网关的，探测在飞或者失败
     // 时会返回空 —— 而用户明明在路由里看到三个模型。路由插件自己有个
     // /gateways 接口，那个是它的权威答案，直接问它最可靠。
+    // 兜底二：直接问本机网关。这是最可靠的一条 —— 路由的测试框就是这么拿的，
+    // 不经过 llm 服务的异步探测。
     if (out.length === 0) {
-      const fromRouter = await readModelsFromRouter(ctx)
-      for (const item of fromRouter) {
+      const fromGateway = await readModelsFromGateway()
+      for (const item of fromGateway) {
         if (!out.some((x) => x.provider === item.provider && x.model === item.model)) out.push(item)
       }
-      if (fromRouter.length > 0) diag.errors.push('listModels 没给结果，改用路由插件报告的模型')
+      if (fromGateway.length > 0) diag.errors.push('listModels 没给结果，改成直接问本机网关')
     }
 
     // 兜底三：从 profile 配置里读。
@@ -323,35 +325,47 @@ async function handleDistillModels(request, response, ctx) {
   sendNodeJson(response, { ok: true, items: out, diag }, 200)
 }
 
-/* 问路由插件要模型列表。
+/* 直接问本机网关要模型列表。
  *
- * 路由插件把 Claude 那一系列模型挂在 claude-code 这个 provider 下，但它自己
- * 的 /gateways 接口是权威的（缓存过、探测过）。走 HTTP 问它，比依赖
- * listModels 的异步探测稳。
+ * 这是最可靠的一条路：路由插件的测试框就是这么拿的 —— 直接打
+ * http://127.0.0.1:3425/v1/models，不经过 DSH 的 llm 服务。
  *
- * 端口从 ctx.webServer 上读 —— 那是 DSH 注入的同一个服务，它能给出自己
- * 监听的地址。拿不到就返回空，不影响别的兜底。 */
-async function readModelsFromRouter(ctx) {
+ * 为什么绕开 llm 服务：claude-code 那个 provider 的 listModels 依赖一个
+ * 现探的闭包，探测没完成或者失败就返回空；而直接打网关端口永远能拿到
+ * 网关当前真实拥有的模型 —— 也就是用户在路由面板里看到的那几个。
+ *
+ * 端口从路由插件的设置文件里读（它记着哪些网关开着），读不到就用 magpie
+ * 的默认端口。 */
+async function readModelsFromGateway() {
   const found = []
+  const gateways = []
   try {
-    const server = ctx && typeof ctx.get === 'function' ? ctx.get('webServer') : null
-    let origin = ''
-    if (server) {
-      // 不同版本属性名不同，挨个试。
-      const port = Number(server.port || server.address?.port || server.listeningPort || 0)
-      if (port > 0) origin = `http://127.0.0.1:${port}`
+    const settings = JSON.parse(await readFile(path.join(DSH_HOME, 'dsh-concierge-routing.json'), 'utf8'))
+    for (const gw of Array.isArray(settings && settings.gateways) ? settings.gateways : []) {
+      if (gw && gw.enabled !== false && gw.base) gateways.push(String(gw.base))
     }
-    if (!origin) return found
-    const response = await fetchWithTimeout(`${origin}/dsh-concierge-routing/gateways`, { method: 'GET' }, 5000)
-    if (!response.ok) return found
-    const body = await response.json()
-    for (const gateway of body && Array.isArray(body.gateways) ? body.gateways : []) {
-      for (const model of Array.isArray(gateway.models) ? gateway.models : []) {
+  } catch { /* 路由插件没装或没配置 */ }
+  // 兜底：magpie 的默认端口。用户在用 Claude，说明它开着。
+  if (gateways.length === 0) gateways.push('http://127.0.0.1:3425')
+
+  for (const base of gateways) {
+    try {
+      const response = await fetchWithTimeout(`${base.replace(/\/+$/, '')}/v1/models`, { method: 'GET' }, 4000)
+      if (!response.ok) continue
+      const body = await response.json()
+      const list = Array.isArray(body && body.data) ? body.data : (Array.isArray(body) ? body : [])
+      for (const model of list) {
         if (!model || !model.id) continue
-        found.push({ provider: 'claude-code', model: String(model.id), name: String(model.label || model.id) })
+        found.push({
+          // 这些模型都从 claude-code 这个 provider 走 —— 路由插件是这么注册的。
+          provider: 'claude-code',
+          model: String(model.id),
+          name: String(model.name || model.id),
+        })
       }
-    }
-  } catch { /* 路由插件没装或者没起来 */ }
+      if (found.length > 0) break
+    } catch { /* 这个网关没开，试下一个 */ }
+  }
   return found
 }
 

@@ -6568,41 +6568,104 @@ function cosine(a, b) {
   return dot / Math.sqrt(na * nb)
 }
 
-// 关键词检索的切词：按非字母数字断开，中文长串再补二元组，让「知识库检索」也能
-// 命中「知识库的全文检索」。
+// 关键词检索的切词。
+//
+// 中文按单字 + 二元组全覆盖。以前只在长度 ≥4 时才补二元组，于是「知识库」
+// 这种三个字的词根本切不出来 —— 而三到四字正是中文里最常见的信息单位。
+//
+// 英文/数字保留整词，另外补 3 字以上的前缀，让「retrieval」也能被「retrieve」命中。
 function queryTerms(query) {
   const terms = new Set()
-  for (const part of String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+  const parts = String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u)
+  for (const part of parts) {
     if (!part) continue
-    if (part.length >= 2) terms.add(part)
-    if (part.length >= 4 && /[\u3400-\u9fff]/.test(part)) {
+    const isCjk = /[\u3400-\u9fff\u3040-\u30ff]/.test(part)
+    if (isCjk) {
+      // 单字：短查询（「库」）也能命中；二元组：覆盖词组
+      for (const ch of part) terms.add(ch)
       for (let i = 0; i + 2 <= part.length; i += 1) terms.add(part.slice(i, i + 2))
+    } else {
+      if (part.length >= 2) terms.add(part)
+      // 长英文词补前 4-6 字，容忍词形变化
+      if (part.length >= 7) terms.add(part.slice(0, Math.min(6, part.length - 1)))
     }
   }
-  return [...terms].slice(0, 40)
+  return [...terms].slice(0, 60)
 }
 
-function keywordScore(terms, text) {
+/* BM25。
+ *
+ * 以前是「命中就加分」的朴素计数：高频词和低频词同权，长块天然更容易命中
+ * 更多词，所以长块被系统性偏袒；而「知识库」这种到处都有的词，和「幂等」
+ * 这种只出现一次的词，贡献一样大 —— 检索质量就死在这里。
+ *
+ * BM25 补上三件事：
+ *   IDF  稀有词命中 = 强信号，常见词几乎不加分
+ *   长度归一  长块不会因为字多就占便宜
+ *   饱和  同一个词出现 10 次不该是 1 次的 10 倍
+ *
+ * @param terms     查询词
+ * @param text      被检索的块
+ * @param stats     { df: Map<词, 包含它的块数>, total: 块总数, avgLen: 平均长度 }
+ */
+function bm25Score(terms, text, stats) {
   if (!terms.length) return 0
   const hay = String(text || '').toLowerCase()
   if (!hay) return 0
-  let matched = 0
-  let weight = 0
+
+  const K1 = 1.2
+  const B = 0.75
+  const len = hay.length
+  const avgLen = stats.avgLen > 0 ? stats.avgLen : len
+  let score = 0
+
   for (const term of terms) {
     let count = 0
     let from = 0
-    while (count < 6) {
+    while (count < 32) {
       const at = hay.indexOf(term, from)
       if (at < 0) break
       count += 1
       from = at + term.length
     }
-    if (count > 0) {
-      matched += 1
-      weight += 1 + Math.log(count)
-    }
+    if (count === 0) continue
+
+    // IDF：出现在越少的块里，权重越高。加 0.5 平滑，避免除零和负值。
+    const df = stats.df.get(term) || 0
+    const idf = Math.log(1 + (stats.total - df + 0.5) / (df + 0.5))
+
+    // 词频饱和 + 长度归一
+    const tf = (count * (K1 + 1)) / (count + K1 * (1 - B + B * (len / avgLen)))
+    score += idf * tf
   }
-  return (weight / terms.length) * (1 + Math.min(matched, 5) / 10)
+  return score
+}
+
+/* 为一批块统计 BM25 需要的语料信息。
+ * 每次检索都算一遍：块不多时这是几十微秒，换来的是不依赖任何缓存失效逻辑。 */
+function corpusStats(chunks) {
+  const df = new Map()
+  const seenIn = new Set()
+  let totalLen = 0
+  for (const text of chunks) {
+    const hay = String(text || '').toLowerCase()
+    totalLen += hay.length
+    // 同一块里同一个词只算一次 df
+    seenIn.clear()
+    for (const word of hay.split(/[^\p{L}\p{N}]+/u)) {
+      if (!word) continue
+      const isCjk = /[\u3400-\u9fff\u3040-\u30ff]/.test(word)
+      if (isCjk) {
+        for (const ch of word) seenIn.add(ch)
+        for (let i = 0; i + 2 <= word.length; i += 1) seenIn.add(word.slice(i, i + 2))
+      } else if (word.length >= 2) {
+        seenIn.add(word)
+        if (word.length >= 7) seenIn.add(word.slice(0, Math.min(6, word.length - 1)))
+      }
+    }
+    for (const term of seenIn) df.set(term, (df.get(term) || 0) + 1)
+  }
+  return { df, total: chunks.length, avgLen: chunks.length ? totalLen / chunks.length : 0 }
 }
 
 function roundHit(hit) {
@@ -6618,6 +6681,11 @@ function roundHit(hit) {
 // 余弦相似度排出来的前 k 名里，永远有 k 个东西，哪怕问的和库里一点关系都没有。
 // bge-m3 这类模型上，0.45 大致是「同一主题」的下沿。
 const KB_VECTOR_MIN_SCORE = 0.45
+
+// 关键词路径的最低分门槛，按「最强命中的比例」算。
+// BM25 的绝对值随语料变（库越大 idf 越高），所以卡绝对数没意义；
+// 卡比例的意思是：只留和最佳结果同一量级的那些，边缘命中的直接丢。
+const KB_KEYWORD_MIN_RATIO = 0.2
 
 function rankByVector(docs, index, queryVec, k, deadline) {
   const byId = new Map(docs.map((doc) => [doc.id, doc]))
@@ -6648,22 +6716,67 @@ function rankByVector(docs, index, queryVec, k, deadline) {
 
 function rankByKeyword(docs, query, k, deadline) {
   const terms = queryTerms(query)
-  const scored = []
-  let scanned = 0
+
+  // 先把所有块摊平，好统计语料信息（BM25 需要 df 和平均长度）。
+  const entries = []
   for (const doc of docs) {
     const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
-    for (const text of chunks) {
-      const score = keywordScore(terms, text)
-      if (score > 0) scored.push({ docId: doc.id, title: doc.title, text, score })
-      // 同上：只有注入路径带 deadline，检索页调用的行为与以前完全一致。
-      if (deadline !== undefined && ((scanned += 1) & 511) === 0 && Date.now() > deadline) {
-        scored.sort((a, b) => b.score - a.score)
-        return scored.slice(0, k).map(roundHit)
-      }
-    }
+    for (const text of chunks) entries.push({ docId: doc.id, title: doc.title, text })
   }
+  if (!entries.length || !terms.length) return []
+
+  const stats = corpusStats(entries.map((e) => e.text))
+  const scored = []
+  let scanned = 0
+  for (const entry of entries) {
+    const score = bm25Score(terms, entry.text, stats)
+    // 最低分门槛：BM25 的绝对值随语料变化，所以用「相对最强命中」的比例来卡。
+    // 只靠 >0 的话，只要有一个字撞上就算命中，长库里会塞进一堆无关结果。
+    if (score > 0) scored.push({ ...entry, score })
+    if (deadline !== undefined && ((scanned += 1) & 511) === 0 && Date.now() > deadline) break
+  }
+  if (!scored.length) return []
+
   scored.sort((a, b) => b.score - a.score)
-  return scored.slice(0, k).map(roundHit)
+  const floor = scored[0].score * KB_KEYWORD_MIN_RATIO
+  return scored.filter((hit) => hit.score >= floor).slice(0, k).map(roundHit)
+}
+
+/* 两路结果融合（Reciprocal Rank Fusion）。
+ *
+ * 以前是「向量能用就用向量，不能用才退回关键词」—— 二选一。问题是两路各
+ * 有盲区：向量擅长语义相近但用词不同的情况，关键词擅长专有名词、编号、
+ * 配置项这些字面必须对上的东西。只用向量时，问「KB_VECTOR_MIN_SCORE」
+ * 这种标识符经常召回不到。
+ *
+ * RRF 不比较两路的分值（量纲不同，没法比），只看排名：某个结果在任一路
+ * 排得越靠前，融合分越高。常数 60 是 RRF 的通行取值，作用是压低头部差距，
+ * 让两路都有话语权。
+ */
+const RRF_K = 60
+function fuseHits(vectorHits, keywordHits, k) {
+  const scores = new Map()
+  const byKey = new Map()
+  const keyOf = (hit) => (hit && hit.text ? digestText(hit.text) : `${hit && hit.docId}:${hit && hit.text}`)
+
+  const add = (hits, weight) => {
+    const list = Array.isArray(hits) ? hits : []
+    list.forEach((hit, rank) => {
+      if (!hit) return
+      const key = keyOf(hit)
+      if (!byKey.has(key)) byKey.set(key, hit)
+      const gain = weight / (RRF_K + rank + 1)
+      scores.set(key, (scores.get(key) || 0) + gain)
+    })
+  }
+
+  add(vectorHits, 1)
+  add(keywordHits, 1)
+
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, k)
+    .map(([key, score]) => roundHit({ ...byKey.get(key), score: score * 100 }))
 }
 
 // 没配 embedding、索引过期或者向量请求失败，都退回关键词匹配 —— 检索永远能用。
@@ -6978,14 +7091,40 @@ async function retrieveKnowledge(query, k, budgetMs) {
   if (!snapshot.docs.length) return []
   const { docs, index, config } = snapshot
   const configured = Boolean(config.baseUrl && config.model && config.key)
+
+  // 两路都跑，然后融合。不再「向量能用就丢关键词」。
+  //
+  // 关键词那路几乎不花时间（几千块全量扫是毫秒级），所以没必要为了省它
+  // 而放弃专有名词的召回。
+  let vectorHits = []
+  let keywordHits = []
+  let mode = 'keyword'
+
   if (configured && indexMatchesConfig(index, config)) {
     const remaining = budgetMs - (Date.now() - started)
     if (remaining > 0) {
       const queryVec = await embedQueryWithin(config, query, remaining)
-      if (queryVec) return dedupeHits(rankByVector(docs, index, queryVec, k, deadline))
+      if (queryVec) {
+        vectorHits = rankByVector(docs, index, queryVec, k * 2, deadline)
+        mode = 'vector'
+      }
     }
   }
-  return dedupeHits(rankByKeyword(docs, query, k, deadline))
+
+  keywordHits = rankByKeyword(docs, query, k * 2, deadline)
+
+  // 只有一路有结果就用那一路；两路都有才融合。
+  let hits
+  if (vectorHits.length && keywordHits.length) {
+    hits = fuseHits(vectorHits, keywordHits, k)
+    mode = 'hybrid'
+  } else if (vectorHits.length) {
+    hits = vectorHits.slice(0, k)
+  } else {
+    hits = keywordHits.slice(0, k)
+  }
+
+  return dedupeHits(hits)
 }
 
 // 整条检索都套在预算里：连读盘超了也直接放弃注入，绝不让对话等。

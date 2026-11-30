@@ -32,7 +32,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { appendFile, mkdir, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -5573,13 +5573,49 @@ async function readStore(file, fallback) {
 
 async function writeStore(file, value) {
   await mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  // 临时文件名要带随机数。
+  //
+  // 原来只有 pid + 毫秒时间戳：同一毫秒里两个并发写会算出**同一个**临时
+  // 文件名，一个写完 rename 走，另一个 rename 时源文件已经没了 —— ENOENT。
+  // 之前靠 withStoreLock 串行掩盖着，但删除文档和建索引那两条路没上锁，
+  // 真的会撞。
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.${randomUUID().slice(0, 8)}.tmp`
+  const data = `${JSON.stringify(value, null, 2)}\n`
+
+  // 先写临时文件、fsync、再 rename。
+  //
+  // 只有 writeFile + rename 的话，进程崩溃是安全的（rename 原子），但**断电**
+  // 不安全：rename 的目录项可能已经落盘，而文件内容还在页缓存里没刷下去，
+  // 重启后目标文件名指向一个空文件或半截内容。DSH 自己的 writeAtomic 就是
+  // 这么做的（atomic.ts 里 writeFile 之后跟一句 handle.sync()）。
+  let handle = null
+  try {
+    handle = await open(tmp, 'w')
+    await handle.writeFile(data, 'utf8')
+    await handle.sync()
+  } finally {
+    if (handle) await handle.close().catch(() => {})
+  }
+
   try {
     await rename(tmp, file)
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => {})
     throw error
+  }
+
+  // 目录项本身也要刷：Windows 上这一步没有对应操作，直接跳过；
+  // POSIX 上刷一次才能保证「新文件名」在断电后还在。
+  if (process.platform !== 'win32') {
+    let dir = null
+    try {
+      dir = await open(path.dirname(file), 'r')
+      await dir.sync()
+    } catch {
+      /* 有些文件系统不支持目录 fsync，不影响主流程 */
+    } finally {
+      if (dir) await dir.close().catch(() => {})
+    }
   }
 }
 

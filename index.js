@@ -131,6 +131,117 @@ const KB_DIR = path.join(DATA_DIR, 'kb')
 const KB_INDEX_FILE = path.join(DATA_DIR, 'kb-index.json')
 const EMBEDDING_FILE = path.join(DATA_DIR, 'embedding.json')
 const KIND_FILES = { prompt: PROMPTS_FILE, memory: MEMORY_FILE }
+
+/* 内置提示词模板。
+ *
+ * 只读，不进 prompts.json —— 用户点「添加」才复制成自己的条目。这样：
+ *   · 删掉自己的那条，模板还在，随时能再装
+ *   · 改了模板装出来的条目，不会被插件更新覆盖
+ *   · 分得清哪些是自带的、哪些是自己写的
+ *
+ * 每条都短。系统提示词的空间是有限的，模板写长了会挤掉真正重要的东西。
+ */
+const PROMPT_TEMPLATES = [
+  {
+    id: 'concise',
+    name: '简洁回答',
+    category: '通用',
+    text: '回答要简洁。不要客套、不要复述我的问题、不要总结你刚说过的话。直接给结论和依据，能一句话说清就别写三段。',
+  },
+  {
+    id: 'code-first',
+    name: '代码优先',
+    category: '写代码',
+    text: '先给能直接运行的代码，再简短解释关键点。不要给伪代码或省略号占位，除非我明确说只要思路。',
+  },
+  {
+    id: 'step-by-step',
+    name: '逐步推理',
+    category: '排错',
+    text: '遇到复杂问题先拆成几步，每步说明判断依据并验证再往下。不要在没验证前就下结论。',
+  },
+  {
+    id: 'chinese',
+    name: '中文规范',
+    category: '通用',
+    text: '用中文回答。技术术语、函数名、命令保留英文原文，不要硬翻。标点用全角。',
+  },
+  {
+    id: 'no-guess',
+    name: '不猜',
+    category: '通用',
+    text: '不确定就说不确定，不要编造 API、文件名、配置项或版本号。如果信息不足以下结论，直接说需要什么信息。',
+  },
+  {
+    id: 'read-first',
+    name: '修改前先读',
+    category: '写代码',
+    text: '改代码之前先读相关文件确认现状，不要凭印象或凭猜测修改。改完说明改了什么、为什么这样改。',
+  },
+  {
+    id: 'small-steps',
+    name: '小步提交',
+    category: '写代码',
+    text: '一次只改一件事。改完能验证就验证，通过了再继续下一件。不要一口气改十个地方然后一起调试。',
+  },
+]
+
+function findTemplate(id) {
+  return PROMPT_TEMPLATES.find((item) => item.id === String(id || '')) || null
+}
+
+async function handlePromptsTemplates(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  sendNodeJson(response, { ok: true, items: PROMPT_TEMPLATES }, 200)
+}
+
+async function handlePromptsFromTemplate(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const template = findTemplate(body && body.templateId)
+    if (!template) throw new Error('没有这个模板')
+    const kind = String((body && body.kind) || 'prompt')
+    const file = kindFile(kind)
+
+    const result = await withStoreLock(file, async () => {
+      const store = await readStore(file, { items: [] })
+      const items = Array.isArray(store && store.items) ? store.items.slice() : []
+      // 已经装过就不再重复装 —— 模板点两次不该出现两条一模一样的条目。
+      const existing = items.find((row) => row && row.templateId === template.id)
+      if (existing) return { ok: true, item: normalizePromptItem(existing), reused: true }
+
+      // 名字撞了就加后缀，别让两条同名条目混在一起。
+      const taken = new Set(items.map((row) => String((row && row.name) || '')))
+      let name = template.name
+      let n = 2
+      while (taken.has(name)) {
+        name = `${template.name} (${n})`
+        n += 1
+      }
+
+      const item = {
+        id: randomUUID(),
+        name,
+        text: template.text,
+        enabled: true,
+        tags: template.category ? [template.category] : [],
+        order: items.length,
+        scope: 'always',
+        // 记下来源：以后想知道这条是模板装的还是自己写的，看这个字段。
+        templateId: template.id,
+        updatedAt: new Date().toISOString(),
+      }
+      items.push(item)
+      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items })
+      return { ok: true, item: normalizePromptItem(item), reused: false }
+    })
+
+    sendNodeJson(response, result, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
 const EMBED_TIMEOUT_MS = 20_000
 const EMBED_BATCH = 16
 const CHUNK_TARGET = 500
@@ -908,6 +1019,25 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handlePromptsHealth(request, response)),
     }),
     'dsh-concierge: prompts health route',
+  )
+
+  // 内置模板：只读，点「添加」才复制成用户自己的条目。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/templates`,
+      handler: withGuard(ctx, (request, response) => handlePromptsTemplates(request, response)),
+    }),
+    'dsh-concierge: prompts templates route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/from-template`,
+      handler: withGuard(ctx, (request, response) => handlePromptsFromTemplate(request, response)),
+    }),
+    'dsh-concierge: prompts from-template route',
   )
 
   ctx.effect(

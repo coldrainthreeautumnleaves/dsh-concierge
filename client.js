@@ -7595,6 +7595,14 @@ window.addEventListener('resize', () => {
     tabPrompts: '提示词',
       promptsPromptTitle: '自定义提示词',
       promptsPromptHint: '每轮注入。写在这里的内容会随每条消息一起交给模型。',
+      promptsTemplatesTitle: '提示词模板',
+      promptsTemplatesHint: '内置的常用写法。点「添加」复制成你自己的条目，之后随便改、随便删，模板本身不会变。',
+      promptsTemplatesEmpty: '没有可用模板',
+      promptsTemplateAdd: '添加',
+      promptsTemplateAdding: '添加中…',
+      promptsTemplateInstalled: '已添加',
+      promptsTemplateAdded: '已添加「{name}」',
+      promptsTemplateAlready: '「{name}」之前就添加过了，没有重复添加',
       promptsMemoryTitle: '全局记忆',
       promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
       promptsCount: '{n} 条',
@@ -8293,6 +8301,14 @@ window.addEventListener('resize', () => {
     tabPrompts: 'Prompts',
       promptsPromptTitle: 'Custom prompts',
       promptsPromptHint: 'Injected every turn. Anything here is sent along with each message.',
+      promptsTemplatesTitle: 'Prompt templates',
+      promptsTemplatesHint: 'Common starting points. Add one to copy it into your own list — edit or delete it freely, the template itself stays unchanged.',
+      promptsTemplatesEmpty: 'No templates available',
+      promptsTemplateAdd: 'Add',
+      promptsTemplateAdding: 'Adding…',
+      promptsTemplateInstalled: 'Added',
+      promptsTemplateAdded: 'Added “{name}”',
+      promptsTemplateAlready: '“{name}” was already added; nothing was duplicated',
       promptsMemoryTitle: 'Global memory',
       promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
       promptsCount: '{n} entries',
@@ -9806,6 +9822,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [confirmBusy, setConfirmBusy] = React.useState(false)
       const [confirmError, setConfirmError] = React.useState(null)
 
+      // 内置模板：只读列表 + 正在装哪一条
+      const [templates, setTemplates] = React.useState(null)
+      const [templateBusy, setTemplateBusy] = React.useState(null)
+      const [templateNotice, setTemplateNotice] = React.useState(null)
+
       const loadItems = React.useCallback(async () => {
         setItemsLoading(true)
         setItemsError(null)
@@ -9824,6 +9845,40 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           setItemsLoading(false)
         }
       }, [])
+
+      // 模板列表是只读的，拉一次就够；失败不影响别的卡片。
+      const loadTemplates = React.useCallback(async () => {
+        try {
+          const body = await promptsApi('/templates')
+          setTemplates(Array.isArray(body.items) ? body.items : [])
+        } catch {
+          setTemplates([])
+        }
+      }, [])
+
+      // 把一条模板装成自己的提示词。装完刷新列表，让新条目立刻出现在上面。
+      const useTemplate = React.useCallback(async (template) => {
+        if (!template || templateBusy) return
+        setTemplateBusy(template.id)
+        setTemplateNotice(null)
+        try {
+          const body = await promptsApi('/from-template', {
+            method: 'POST',
+            body: JSON.stringify({ templateId: template.id, kind: 'prompt' }),
+          })
+          setTemplateNotice({
+            ok: true,
+            text: body.reused
+              ? t('promptsTemplateAlready', { name: (body.item && body.item.name) || template.name })
+              : t('promptsTemplateAdded', { name: (body.item && body.item.name) || template.name }),
+          })
+          await loadItems()
+        } catch (error) {
+          setTemplateNotice({ ok: false, text: promptsErrorText(error) })
+        } finally {
+          setTemplateBusy(null)
+        }
+      }, [templateBusy, loadItems, t])
 
       const loadKb = React.useCallback(async () => {
         setKbLoading(true)
@@ -9875,7 +9930,8 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         void loadKb()
         void loadEmb()
         void loadIndex()
-      }, [loadItems, loadKb, loadEmb, loadIndex])
+        void loadTemplates()
+      }, [loadItems, loadKb, loadEmb, loadIndex, loadTemplates])
 
       const openDraft = (kind, item) => {
         setItemNotice(null)
@@ -10179,6 +10235,53 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         )
       }
 
+      const renderTemplateCard = () => {
+        const list = Array.isArray(templates) ? templates : []
+        const installed = new Set(
+          (items.prompt || []).map((row) => row && row.templateId).filter(Boolean),
+        )
+        return h('section', { className: 'uc-card', key: 'templates' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('promptsTemplatesTitle')),
+            h('span', { className: 'uc-chip' }, t('promptsCount', { n: list.length })),
+          ),
+          h('p', { className: 'uc-note' }, t('promptsTemplatesHint')),
+          templates === null
+            ? h('div', { className: 'uc-empty' }, t('loading'))
+            : list.length === 0
+              ? h('div', { className: 'uc-empty' }, t('promptsTemplatesEmpty'))
+              : h('div', { className: 'uc-rows' }, list.map((tpl) => {
+                  const done = installed.has(tpl.id)
+                  return h('div', { className: 'uc-row', key: tpl.id },
+                    h('div', { className: 'uc-row-main' },
+                      h('div', { className: 'uc-row-name' },
+                        tpl.name,
+                        tpl.category ? h('span', { className: 'uc-chip uc-chip-soft' }, tpl.category) : null,
+                      ),
+                      h('div', { className: 'uc-row-preview' }, tpl.text),
+                    ),
+                    h('div', { className: 'uc-row-actions' },
+                      h('button', {
+                        type: 'button',
+                        className: 'uc-btn',
+                        // 已经装过的不禁用：用户可能想要两份（比如改一份留一份）。
+                        // 后端会用 templateId 拦住重复装 —— 装过就返回原来那条。
+                        disabled: templateBusy !== null,
+                        onClick: () => useTemplate(tpl),
+                      }, templateBusy === tpl.id
+                        ? t('promptsTemplateAdding')
+                        : done ? t('promptsTemplateInstalled') : t('promptsTemplateAdd')),
+                    ),
+                  )
+                })),
+          templateNotice
+            ? h('div', {
+                className: 'uc-notice uc-notice-inline ' + (templateNotice.ok ? '' : 'uc-notice-err'),
+              }, templateNotice.text)
+            : null,
+        )
+      }
+
       const renderKbCard = () => h('section', { className: 'uc-card', key: 'kb' },
         h('div', { className: 'uc-card-head' },
           h('div', { className: 'uc-card-title' }, t('kbTitle')),
@@ -10456,6 +10559,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         : null
 
       return h('div', { className: 'uc-stack' },
+        renderTemplateCard(),
         renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
         renderKbCard(),

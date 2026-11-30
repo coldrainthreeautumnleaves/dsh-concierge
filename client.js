@@ -15574,9 +15574,25 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         //
         // 拿不到服务、注册被拒，都只是「少一个入口」，不该影响别的功能 ——
         // 但失败原因必须看得见，否则只能盯着一个空菜单猜。
+        //
+        // 拿法有两种：ctx.get(name) 和 ctx[name]。Cordis 里服务以属性形式挂
+        // 在 context 上，get() 未必能拿到；两条都试，哪条通用哪条。
         try {
-          const triggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : null
-          if (!triggers || typeof triggers.registerSource !== 'function') {
+          const pickService = () => {
+            try {
+              if (typeof ctx.get === 'function') {
+                const viaGet = ctx.get('inputTriggers')
+                if (viaGet && typeof viaGet.registerSource === 'function') return viaGet
+              }
+            } catch { /* get 可能对未声明服务抛错 */ }
+            try {
+              const direct = ctx.inputTriggers
+              if (direct && typeof direct.registerSource === 'function') return direct
+            } catch { /* 属性访问同样可能抛错 */ }
+            return null
+          }
+          const triggers = pickService()
+          if (!triggers) {
             if (typeof console !== 'undefined' && console.warn) {
               console.warn('[dsh-concierge] 没有 inputTriggers 服务，斜杠提示词不可用')
             }

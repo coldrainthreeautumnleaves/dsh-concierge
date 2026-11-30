@@ -3283,7 +3283,10 @@ function measurePageFps(ms, done) {
 
         probe.onload = () => {
 
-        if (epoch !== wallEpoch) return
+          // 图片这条保留 epoch 判断：图片没有独立节点，靠 media 的背景图，
+          // 而新的一次 apply 会直接把它覆盖掉 —— 所以「过期就别写」是对的，
+          // 也不会卡住任何东西（图片没有 opacity 淡入这种需要揭示的状态）。
+          if (epoch !== wallEpoch) return
 
           media.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`
 
@@ -3419,7 +3422,17 @@ function measurePageFps(ms, done) {
 
         const reveal = () => {
 
-          if (epoch !== wallEpoch) return
+          // 只认「这个节点还在页面上」。
+          //
+          // 原来这里比的是 epoch !== wallEpoch，那是错的：applyWallpaper 会被
+          // 外观改动、尺寸变化反复调用，每调一次 wallEpoch 就 +1；视频加载要
+          // 几秒，这期间只要又跑过一次 applyWallpaper，这个 reveal 就被判成
+          // 「过期」直接返回 —— 视频永远停在 opacity:0，看着就是「动态壁纸
+          // 不加载」，底下只剩那张低分辨率预览图，也就是「糊」。
+          //
+          // isConnected 问的是 DOM 本身：这个视频还在吗？新的 apply 会先把旧
+          // 节点摘掉，摘掉了才该作废；还在就说明还是当前这一张。
+          if (!node.isConnected) return
 
           if (revealed) return
 
@@ -3522,7 +3535,8 @@ function measurePageFps(ms, done) {
 
         const checkFirstFrame = () => {
 
-          if (epoch !== wallEpoch) return
+          // 同上：按节点是否还在判断，不比 epoch —— 理由见 reveal 那一段。
+          if (!node.isConnected) return
 
           if (revealed) return
 
@@ -3550,7 +3564,9 @@ function measurePageFps(ms, done) {
 
         node.addEventListener('error', () => {
 
-          if (epoch !== wallEpoch) return
+          // 同上：按节点是否还在判断。比 epoch 会让「加载期间又跑过一次
+          // applyWallpaper」的错误处理整个失效，连失败原因都不会说。
+          if (!node.isConnected) return
 
           // 解不了时把原因说出来，别只留一块预览图让人猜。
           // WE 里 HEVC(H.265) 的视频壁纸不少：Chrome 带解码器能播，Edge 不带就黑屏。

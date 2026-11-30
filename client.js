@@ -9840,6 +9840,15 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
     }
 
     async function promptsApi(path, body) {
+      // 防误用：第二个参数**就是请求体本身**，内部会自己 JSON 序列化。
+      // 如果传了 { method, body } 那种 fetch init 结构，后端收到的是整个
+      // 对象，字段一个也读不到 —— 保存「成功」但什么也没存，是最难查的
+      // 一种失败。宁可当场报错。
+      if (body && typeof body === 'object'
+        && typeof body.method === 'string'
+        && Object.prototype.hasOwnProperty.call(body, 'body')) {
+        throw new Error('promptsApi 的第二个参数应该是请求体，不是 { method, body }')
+      }
       const data = await promptsRequest(path, body)
       if (data.ok === false) throw new Error(data.error || data.message || 'request failed')
       return data
@@ -9969,10 +9978,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         setTemplateBusy(template.id)
         setTemplateNotice(null)
         try {
-          const body = await promptsApi('/from-template', {
-            method: 'POST',
-            body: JSON.stringify({ templateId: template.id, kind: 'prompt' }),
-          })
+          const body = await promptsApi('/from-template', { templateId: template.id, kind: 'prompt' })
           setTemplateNotice({
             ok: true,
             text: body.reused
@@ -10022,14 +10028,14 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         setAutoBusy(true)
         setDistillNotice(null)
         try {
+          // 第二个参数就是请求体本身 —— promptsApi 内部会 JSON 序列化，
+          // 自己再包一层 { method, body } 会被当成普通对象整个发出去，
+          // 后端看到的就是 { method: 'POST', body: '...' }，什么也读不到。
           await promptsApi('/auto-memory/save', {
-            method: 'POST',
-            body: JSON.stringify({
-              distill: {
-                provider: distillDraft.provider,
-                model: distillDraft.model,
-              },
-            }),
+            distill: {
+              provider: distillDraft.provider,
+              model: distillDraft.model,
+            },
           })
           setDistillNotice({ ok: true, text: t('autoMemorySaved') })
           await loadAutoMemory()
@@ -10044,10 +10050,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         if (autoBusy) return
         setAutoBusy(true)
         try {
-          await promptsApi('/auto-memory/save', {
-            method: 'POST',
-            body: JSON.stringify({ enabled: next }),
-          })
+          await promptsApi('/auto-memory/save', { enabled: next })
           await loadAutoMemory()
         } catch {
           /* 失败就保持原样，下次刷新会显示真实状态 */

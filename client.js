@@ -818,12 +818,30 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
 
    强度参考业界：浅色主题 55%~70%（dsh-wallpaper-bg 写死 55，
    dsh-background 默认 70）。这里取 52 / 38，比之前那档 38 / 28 提一档。 */
-html[data-dsh-glass="1"],
+
+/* 蒙层只给「画面不可控」的壁纸加。
+ *
+ * 三色渐变是用户自己挑的，本来就适合看字 —— 再盖一层白只会把它冲淡，
+ * 三个色看起来就剩一个色。所以那种壁纸不加蒙层。
+ *
+ * 视频和图片不一样：画面是外面来的，明暗不可控，浅色底上的深色字随时会被
+ * 一张亮图吃掉，所以这两类保留蒙层。
+ *
+ * 判断靠 html 上的 data-dsh-wall 系列属性，它们由壁纸切换时写在根节点上。 */
+html[data-dsh-glass="1"][data-dsh-wall-video="1"],
+html[data-dsh-glass="1"][data-dsh-wall-image="1"],
 html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
   --dsh-concierge-veil: .34;
   --dsh-concierge-veil-2: .18;
 }
-html[data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] {
+
+/* 三色渐变（预设或自定义）不加蒙层。 */
+html[data-dsh-glass="1"] {
+  --dsh-concierge-veil: 0;
+  --dsh-concierge-veil-2: 0;
+}
+html[data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"],
+html[data-dsh-glass-scheme="dark"][data-dsh-wall-image="1"] {
   --dsh-concierge-veil: .34;
   --dsh-concierge-veil-2: .17;
 }
@@ -3152,6 +3170,12 @@ function measurePageFps(ms, done) {
         if (look.wall && (look.wall.mode === 'video' || look.wall.mode === 'scene') && dynamicWallpapersAllowed()) document.documentElement.dataset.dshWallVideo = '1'
 
         else delete document.documentElement.dataset.dshWallVideo
+
+        // 图片壁纸单独标一个。蒙层只给「画面不可控」的壁纸加 —— 视频和图片
+        // 是外面来的画面，明暗说不准；三色渐变是自己挑的，不加。
+        if (look.wall && look.wall.mode === 'image' && look.enabled && look.skin === 'glass') document.documentElement.dataset.dshWallImage = '1'
+
+        else delete document.documentElement.dataset.dshWallImage
 
       }
 

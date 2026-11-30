@@ -7612,6 +7612,20 @@ window.addEventListener('resize', () => {
       autoMemoryNever: '还没运行过。',
       autoMemoryLast: '上次运行：{at}　{result}',
       autoMemoryWhere: '原文归档在：{dir}',
+      autoMemoryModelTitle: '蒸馏用哪个模型',
+      autoMemoryViaLlm: '用已经连上的模型（推荐）',
+      autoMemoryViaApi: '自己填一个接口',
+      autoMemoryPickModel: '选模型',
+      autoMemoryPickPlaceholder: '— 还没选 —',
+      autoMemoryNoModels: '没列出任何模型。先在上面「索引」卡片里配好服务，或者改成自己填接口。',
+      autoMemoryBaseUrl: '地址',
+      autoMemoryModelName: '模型名',
+      autoMemoryKey: '密钥',
+      autoMemoryKeySaved: '已保存（不回显）',
+      autoMemoryKeyHint: '密钥留空表示不修改。地址要填完整的对话接口，比如 .../v1/chat/completions。',
+      autoMemorySave: '保存',
+      autoMemorySaving: '保存中…',
+      autoMemorySaved: '已保存',
       promptsMemoryTitle: '全局记忆',
       promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
       promptsCount: '{n} 条',
@@ -8327,6 +8341,20 @@ window.addEventListener('resize', () => {
       autoMemoryNever: 'Has not run yet.',
       autoMemoryLast: 'Last run: {at}  {result}',
       autoMemoryWhere: 'Transcripts are archived in: {dir}',
+      autoMemoryModelTitle: 'Model used for distilling',
+      autoMemoryViaLlm: 'Use a model already connected (recommended)',
+      autoMemoryViaApi: 'Point at your own endpoint',
+      autoMemoryPickModel: 'Model',
+      autoMemoryPickPlaceholder: '— none selected —',
+      autoMemoryNoModels: 'No models were listed. Configure a service in the Index card above, or switch to your own endpoint.',
+      autoMemoryBaseUrl: 'Endpoint',
+      autoMemoryModelName: 'Model name',
+      autoMemoryKey: 'API key',
+      autoMemoryKeySaved: 'Saved (not shown)',
+      autoMemoryKeyHint: 'Leave the key blank to keep the saved one. The endpoint must be the full chat URL, such as .../v1/chat/completions.',
+      autoMemorySave: 'Save',
+      autoMemorySaving: 'Saving…',
+      autoMemorySaved: 'Saved',
       promptsMemoryTitle: 'Global memory',
       promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
       promptsCount: '{n} entries',
@@ -9848,6 +9876,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       // 自动记忆：开关 + 状态
       const [autoMemory, setAutoMemory] = React.useState(null)
       const [autoBusy, setAutoBusy] = React.useState(false)
+      const [distillModels, setDistillModels] = React.useState(null)
+      const [distillDraft, setDistillDraft] = React.useState(null)
+      const [distillNotice, setDistillNotice] = React.useState(null)
 
       const loadItems = React.useCallback(async () => {
         setItemsLoading(true)
@@ -9906,10 +9937,56 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         try {
           const body = await promptsApi('/auto-memory/status')
           setAutoMemory(body)
+          // 用服务端的配置初始化草稿，但密钥永远不填（服务端不回显）。
+          const d = body && body.distill ? body.distill : {}
+          setDistillDraft((prev) => prev || {
+            viaLlm: d.viaLlm !== false,
+            provider: d.provider || '',
+            model: d.model || '',
+            baseUrl: d.baseUrl || '',
+            key: '',
+            hasKey: d.hasKey === true,
+          })
         } catch {
           setAutoMemory({ ok: false })
         }
       }, [])
+
+      const loadDistillModels = React.useCallback(async () => {
+        try {
+          const body = await promptsApi('/auto-memory/models')
+          setDistillModels(Array.isArray(body.items) ? body.items : [])
+        } catch {
+          setDistillModels([])
+        }
+      }, [])
+
+      const saveDistill = React.useCallback(async () => {
+        if (!distillDraft || autoBusy) return
+        setAutoBusy(true)
+        setDistillNotice(null)
+        try {
+          await promptsApi('/auto-memory/save', {
+            method: 'POST',
+            body: JSON.stringify({
+              distill: {
+                viaLlm: distillDraft.viaLlm,
+                provider: distillDraft.provider,
+                model: distillDraft.model,
+                baseUrl: distillDraft.baseUrl,
+                key: distillDraft.key,
+              },
+            }),
+          })
+          setDistillNotice({ ok: true, text: t('autoMemorySaved') })
+          setDistillDraft((prev) => (prev ? { ...prev, key: '', hasKey: prev.hasKey || Boolean(prev.key) } : prev))
+          await loadAutoMemory()
+        } catch (error) {
+          setDistillNotice({ ok: false, text: promptsErrorText(error) })
+        } finally {
+          setAutoBusy(false)
+        }
+      }, [distillDraft, autoBusy, loadAutoMemory, t])
 
       const toggleAutoMemory = React.useCallback(async (next) => {
         if (autoBusy) return
@@ -9979,7 +10056,8 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         void loadIndex()
         void loadTemplates()
         void loadAutoMemory()
-      }, [loadItems, loadKb, loadEmb, loadIndex, loadTemplates, loadAutoMemory])
+        void loadDistillModels()
+      }, [loadItems, loadKb, loadEmb, loadIndex, loadTemplates, loadAutoMemory, loadDistillModels])
 
       const openDraft = (kind, item) => {
         setItemNotice(null)
@@ -10334,6 +10412,16 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         const state = autoMemory || {}
         const ready = state.distillReady === true
         const enabled = state.enabled !== false
+        const draft = distillDraft || { viaLlm: true, provider: '', model: '', baseUrl: '', key: '', hasKey: false }
+        const models = Array.isArray(distillModels) ? distillModels : []
+
+        // 模型下拉：按 provider 分组，同名模型只在 label 里带上 provider。
+        const modelOptions = models.map((m) => h('option', {
+          key: `${m.provider}::${m.model}`,
+          value: `${m.provider}::${m.model}`,
+          selected: draft.provider === m.provider && draft.model === m.model,
+        }, `${m.name}  ·  ${m.provider}`))
+
         return h('section', { className: 'uc-card', key: 'auto-memory' },
           h('div', { className: 'uc-card-head' },
             h('div', { className: 'uc-card-title' }, t('autoMemoryTitle')),
@@ -10341,7 +10429,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           ),
           h('p', { className: 'uc-note' }, t('autoMemoryHint', { n: state.idleMinutes || 30 })),
 
-          // 没配蒸馏模型就说清楚 —— 不然用户以为开着其实不会工作。
           ready
             ? null
             : h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, t('autoMemoryNoModel')),
@@ -10357,6 +10444,97 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
               h('span', null, t('autoMemoryToggle')),
             ),
           ),
+
+          // ── 蒸馏用哪个模型 ──
+          h('div', { className: 'uc-field' },
+            h('label', { className: 'uc-field-label' }, t('autoMemoryModelTitle')),
+            h('div', { className: 'uc-radio-row' },
+              h('label', { className: 'uc-switch' },
+                h('input', {
+                  type: 'radio',
+                  name: 'distill-source',
+                  checked: draft.viaLlm,
+                  onChange: () => setDistillDraft({ ...draft, viaLlm: true }),
+                }),
+                h('span', null, t('autoMemoryViaLlm')),
+              ),
+              h('label', { className: 'uc-switch' },
+                h('input', {
+                  type: 'radio',
+                  name: 'distill-source',
+                  checked: !draft.viaLlm,
+                  onChange: () => setDistillDraft({ ...draft, viaLlm: false }),
+                }),
+                h('span', null, t('autoMemoryViaApi')),
+              ),
+            ),
+          ),
+
+          draft.viaLlm
+            ? h('div', { className: 'uc-field' },
+                h('label', { className: 'uc-field-label' }, t('autoMemoryPickModel')),
+                h('select', {
+                  className: 'uc-input',
+                  value: `${draft.provider}::${draft.model}`,
+                  onChange: (ev) => {
+                    const [provider, model] = String(ev.target.value).split('::')
+                    setDistillDraft({ ...draft, provider: provider || '', model: model || '' })
+                  },
+                },
+                  h('option', { value: '::' }, t('autoMemoryPickPlaceholder')),
+                  modelOptions,
+                ),
+                models.length === 0
+                  ? h('p', { className: 'uc-note uc-muted' }, t('autoMemoryNoModels'))
+                  : null,
+              )
+            : h('div', null,
+                h('div', { className: 'uc-field' },
+                  h('label', { className: 'uc-field-label' }, t('autoMemoryBaseUrl')),
+                  h('input', {
+                    className: 'uc-input',
+                    type: 'text',
+                    placeholder: 'https://api.example.com/v1/chat/completions',
+                    value: draft.baseUrl,
+                    onChange: (ev) => setDistillDraft({ ...draft, baseUrl: ev.target.value }),
+                  }),
+                ),
+                h('div', { className: 'uc-field' },
+                  h('label', { className: 'uc-field-label' }, t('autoMemoryModelName')),
+                  h('input', {
+                    className: 'uc-input',
+                    type: 'text',
+                    placeholder: 'deepseek-chat',
+                    value: draft.model,
+                    onChange: (ev) => setDistillDraft({ ...draft, model: ev.target.value }),
+                  }),
+                ),
+                h('div', { className: 'uc-field' },
+                  h('label', { className: 'uc-field-label' }, t('autoMemoryKey')),
+                  h('input', {
+                    className: 'uc-input',
+                    type: 'password',
+                    placeholder: draft.hasKey ? t('autoMemoryKeySaved') : '',
+                    value: draft.key,
+                    onChange: (ev) => setDistillDraft({ ...draft, key: ev.target.value }),
+                  }),
+                ),
+                h('p', { className: 'uc-note uc-muted' }, t('autoMemoryKeyHint')),
+              ),
+
+          h('div', { className: 'uc-prompt-foot' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn uc-btn-accent',
+              disabled: autoBusy,
+              onClick: saveDistill,
+            }, autoBusy ? t('autoMemorySaving') : t('autoMemorySave')),
+          ),
+          distillNotice
+            ? h('div', {
+                className: 'uc-notice uc-notice-inline ' + (distillNotice.ok ? '' : 'uc-notice-err'),
+              }, distillNotice.text)
+            : null,
 
           state.lastRunAt
             ? h('p', { className: 'uc-note' },

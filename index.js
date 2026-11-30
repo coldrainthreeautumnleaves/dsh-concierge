@@ -213,14 +213,52 @@ async function handleAutoMemoryStatus(request, response) {
       lastRunAt: store.lastRunAt || '',
       lastResult: store.lastResult || '',
       pendingSessions: autoMemoryTimers.size,
-      distillReady: Boolean(config.baseUrl && config.model && config.key),
-      distillModel: config.model || '',
+      distillReady: config.viaLlm
+        ? Boolean(config.provider && config.model)
+        : Boolean(config.baseUrl && config.model && config.key),
+      // 只回地址和模型名；密钥永远不回显，只说有没有。
+      distill: {
+        viaLlm: config.viaLlm,
+        provider: config.provider,
+        baseUrl: config.baseUrl,
+        model: config.model,
+        hasKey: Boolean(config.key),
+      },
       archiveFiles,
       dataDir: DATA_DIR,
     }, 200)
   } catch (error) {
     sendJsonError(response, 500, messageOf(error))
   }
+}
+
+/* 可用的蒸馏模型：把 DSH 里注册的所有 provider 和它们的模型列出来。
+ * 界面用它做下拉框，用户不用手抄模型 id。 */
+async function handleDistillModels(request, response, ctx) {
+  if (!allowMethod(request, response, 'GET')) return
+  const out = []
+  try {
+    const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
+    if (llm && typeof llm.listModels === 'function') {
+      const providers = typeof llm.providers === 'function' ? llm.providers() : []
+      const list = Array.isArray(providers) ? providers : []
+      for (const provider of list) {
+        const id = typeof provider === 'string' ? provider : (provider && provider.id)
+        if (!id) continue
+        let models = []
+        try {
+          models = await llm.listModels(id)
+        } catch { /* 这一路拿不到就跳过 */ }
+        for (const model of Array.isArray(models) ? models : []) {
+          if (!model || !model.id) continue
+          out.push({ provider: String(id), model: String(model.id), name: String(model.name || model.id) })
+        }
+      }
+    }
+  } catch (error) {
+    noteHealthIssue('列出蒸馏模型失败', messageOf(error))
+  }
+  sendNodeJson(response, { ok: true, items: out }, 200)
 }
 
 async function handleAutoMemorySave(request, response) {
@@ -230,15 +268,28 @@ async function handleAutoMemorySave(request, response) {
     const store = await readAutoMemory()
     const next = { ...store }
     if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
-    // 蒸馏模型可以单独配；不配就沿用 embedding 的服务地址和 key。
+
+    // 蒸馏模型：两种来源，二选一。
+    //   viaLlm=true  走 DSH 的 llm 服务，用 provider + model
+    //   viaLlm=false 打自己的 OpenAI 兼容接口，用 baseUrl + model + key
+    //
+    // 密钥处理和 embedding 那边一致：**留空表示不修改**，因为页面拿到的是
+    // 打码状态，用户没法把原密钥填回来。要清空用 clearDistillKey。
     if (body && body.distill && typeof body.distill === 'object') {
       const own = body.distill
+      const previous = store.distill && typeof store.distill === 'object' ? store.distill : {}
+      const incomingKey = typeof own.key === 'string' ? own.key.trim() : undefined
       next.distill = {
-        baseUrl: String(own.baseUrl || '').trim(),
-        model: String(own.model || '').trim(),
-        key: String(own.key || '').trim(),
+        viaLlm: own.viaLlm === true,
+        provider: typeof own.provider === 'string' ? own.provider.trim() : String(previous.provider || ''),
+        baseUrl: typeof own.baseUrl === 'string' ? own.baseUrl.trim() : String(previous.baseUrl || ''),
+        model: typeof own.model === 'string' ? own.model.trim() : String(previous.model || ''),
+        key: body.clearDistillKey === true
+          ? ''
+          : (incomingKey ? incomingKey : String(previous.key || '')),
       }
     }
+
     await writeAutoMemory(next)
     sendNodeJson(response, { ok: true, enabled: next.enabled !== false }, 200)
   } catch (error) {
@@ -1108,6 +1159,16 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handleAutoMemorySave(request, response)),
     }),
     'dsh-concierge: auto-memory save route',
+  )
+
+  // 列出 DSH 里所有可用模型，给蒸馏做下拉框。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/auto-memory/models`,
+      handler: withGuard(ctx, (request, response) => handleDistillModels(request, response, ctx)),
+    }),
+    'dsh-concierge: auto-memory models route',
   )
 
   ctx.effect(
@@ -7261,23 +7322,26 @@ async function writeAutoMemory(value) {
 
 /* 蒸馏用哪个模型。
  *
- * 默认走 embedding 那套配置里的 baseUrl 和 key —— 用户既然配了一个能用的
- * OpenAI 兼容服务，蒸馏也大概率能用。模型名单独一个字段，因为蒸馏要用
- * 便宜的对话模型，不是 embedding 模型。
+ * 两种来源，优先走 DSH 的 llm 服务：
  *
- * 用户可以在设置里单独填一套，那就用那套。 */
+ * ① **viaLlm**：provider + model，调 ctx.llm.stream()。好处是复用用户
+ *    已经在用的模型 —— 路由插件接进来的 Claude、DSH 自带的 DeepSeek 都行，
+ *    不用另配地址和密钥。
+ *
+ * ② **自己填**：baseUrl + model + key，直接打 OpenAI 兼容接口。
+ *
+ * 为什么不能回落到 embedding 配置：那边地址是 `.../v1/embeddings`、模型是
+ * bge-m3 这类向量模型 —— 接口不接受对话请求，模型也不会说话。拿它去蒸馏
+ * 每次都会失败，而且失败得很晚（等超时）。 */
 async function readDistillConfig() {
   const store = await readAutoMemory()
   const own = store.distill && typeof store.distill === 'object' ? store.distill : {}
-  if (own.baseUrl && own.model && own.key) {
-    return { baseUrl: String(own.baseUrl), model: String(own.model), key: String(own.key) }
-  }
-  // 回落到 embedding 的服务，但模型名必须另给 —— embedding 模型不能聊天。
-  const emb = await readEmbeddingConfig()
   return {
-    baseUrl: String(emb.baseUrl || ''),
-    model: String(own.model || ''),
-    key: String(emb.key || ''),
+    viaLlm: own.viaLlm === true,
+    provider: String(own.provider || '').trim(),
+    baseUrl: String(own.baseUrl || '').trim(),
+    model: String(own.model || '').trim(),
+    key: String(own.key || '').trim(),
   }
 }
 
@@ -7374,11 +7438,49 @@ function distillPrompt(transcript) {
 ${transcript}`
 }
 
-/* 调模型做蒸馏。用便宜快的模型，失败返回错误而不是抛。 */
-async function distillTranscript(transcript) {
+/* 调模型做蒸馏。失败返回错误而不是抛。
+ *
+ * 两种来源：
+ *   ① 走 DSH 的 llm 服务 —— 任何已注册的 provider 都能用，包括路由插件
+ *      接进来的 Claude，以及 DSH 自带的 DeepSeek。用户不用另配密钥。
+ *   ② 自己填一套 OpenAI 兼容的地址/模型/密钥 —— 给想用别家的用户。
+ *
+ * ① 优先。它复用了用户已经在用的模型，省掉一整套配置，也避开了「填了个
+ * 不能对话的 embedding 接口」这类错误。 */
+async function distillTranscript(transcript, ctx) {
   const config = await readDistillConfig()
+
+  // 走 llm 服务
+  if (config.viaLlm && config.provider && config.model) {
+    try {
+      const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
+      if (!llm || typeof llm.stream !== 'function') {
+        return { ok: false, error: '拿不到 DSH 的 llm 服务' }
+      }
+      const chunks = llm.stream({
+        provider: config.provider,
+        model: config.model,
+        messages: [{ role: 'user', content: [{ type: 'text', text: distillPrompt(transcript) }] }],
+        temperature: 0.2,
+        maxTokens: 2000,
+      })
+      let text = ''
+      for await (const chunk of chunks) {
+        if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+        if (chunk && chunk.type === 'finish' && chunk.reason && chunk.reason.kind === 'error') {
+          const reason = chunk.reason.error || {}
+          return { ok: false, error: '蒸馏失败：' + String(reason.message || reason.code || '未知错误') }
+        }
+      }
+      return parseDistillOutput(text)
+    } catch (error) {
+      return { ok: false, error: `蒸馏失败：${messageOf(error)}` }
+    }
+  }
+
+  // 走自己配的 OpenAI 兼容接口
   if (!config.baseUrl || !config.model || !config.key) {
-    return { ok: false, error: '还没有配置蒸馏模型（在自动记忆设置里填）' }
+    return { ok: false, error: '还没有配置蒸馏模型' }
   }
   let response
   try {
@@ -7406,10 +7508,17 @@ async function distillTranscript(transcript) {
   const content = body && body.choices && body.choices[0] && body.choices[0].message
     ? String(body.choices[0].message.content || '')
     : ''
-  if (!content) return { ok: false, error: '蒸馏返回空内容' }
+  return parseDistillOutput(content)
+}
 
-  // 模型经常把 JSON 包在 ```json 里，剥掉。
-  const match = content.match(/\{[\s\S]*\}/)
+/* 把模型吐出来的东西解析成蒸馏结果。
+ *
+ * 模型经常把 JSON 包在 ```json 里，或者前后带一段解释 —— 所以取第一个
+ * 完整的大括号块，而不是直接 JSON.parse 整段。 */
+function parseDistillOutput(content) {
+  const text = String(content || '').trim()
+  if (!text) return { ok: false, error: '蒸馏返回空内容' }
+  const match = text.match(/\{[\s\S]*\}/)
   if (!match) return { ok: false, error: '蒸馏返回里没有 JSON' }
   let parsed
   try {
@@ -7459,7 +7568,7 @@ const autoMemoryTimers = new Map()
  * 任何一步失败都要留下痕迹（noteHealthIssue），不能静默 —— 用户以为记下了
  * 其实没记，是这类系统最坏的一种失败。
  */
-async function digestSession(sessionId, events) {
+async function digestSession(sessionId, events, ctx) {
   const turns = turnsFromEvents(events)
   if (!turns.length) return { ok: true, skipped: 'no-turns' }
 
@@ -7478,7 +7587,7 @@ async function digestSession(sessionId, events) {
   const store = await readAutoMemory()
   if (!store.enabled) return { ok: true, skipped: 'disabled' }
 
-  const result = await distillTranscript(transcript)
+  const result = await distillTranscript(transcript, ctx)
   if (!result.ok) {
     noteHealthIssue('自动记忆蒸馏失败', result.error)
     await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: `失败：${result.error}` })
@@ -7538,7 +7647,7 @@ function touchAutoMemory(ctx, session, events) {
     // 到点了去拿这个会话当前的全部事件。
     try {
       const snapshot = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : []
-      digestSession(sessionId, snapshot).catch((error) => {
+      digestSession(sessionId, snapshot, ctx).catch((error) => {
         noteHealthIssue('自动记忆执行失败', messageOf(error))
       })
     } catch (error) {

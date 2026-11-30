@@ -5621,6 +5621,17 @@ function compareVersions(left, right) {
 // 同一个文件的读-改-写要排队，否则两个保存请求会互相覆盖。
 const storeLocks = new Map()
 
+/* 存储格式版本。单调整数，不是 semver。
+ *
+ * 为什么要有它：插件可以降级（回滚到旧版），而旧版读新版写的数据时，不认识
+ * 的字段会被白名单过滤掉，下一次保存就把它们永久删了。带上版本号之后，读到
+ * 比当前新的数据直接拒绝写入，把「静默丢数据」变成「明确报错」。
+ *
+ * 什么时候加一：改了字段的含义、删了字段、或者新增的字段旧版无法安全忽略。
+ * 单纯新增可选字段不用加。
+ */
+const STORE_SCHEMA_VERSION = 2
+
 function withStoreLock(file, task) {
   const previous = storeLocks.get(file) || Promise.resolve()
   const run = previous.then(task, task)
@@ -5636,12 +5647,28 @@ async function readStore(file, fallback) {
     return fallback
   }
   if (!text.trim()) return fallback
+  let parsed
   try {
-    return JSON.parse(text)
+    parsed = JSON.parse(text)
   } catch (error) {
     // 坏文件不能当成空文件：静默返回空，下一次保存就把旧数据整份盖掉了。
     throw new Error(`${path.basename(file)} 不是有效的 JSON：${messageOf(error)}`)
   }
+
+  // 版本比当前新 = 用户降级过插件。只读，不许写。
+  //
+  // 不拦的话：新版写了带新字段的数据，旧版读的时候不认那些字段，
+  // normalizePromptItem 一过滤就全丢，下次保存把文件整份覆盖 —— 数据没了，
+  // 而且是在用户完全无感的情况下没的。
+  const version = Number(parsed && parsed.schemaVersion)
+  if (Number.isFinite(version) && version > STORE_SCHEMA_VERSION) {
+    throw new Error(
+      `${path.basename(file)} 的格式版本是 v${version}，这个插件只支持到 v${STORE_SCHEMA_VERSION}。`
+      + ' 数据由更新版本的插件写入，为避免覆盖，现在是只读状态 —— 请升级插件，或先导出备份。',
+    )
+  }
+
+  return parsed
 }
 
 async function writeStore(file, value) {
@@ -5653,7 +5680,12 @@ async function writeStore(file, value) {
   // 之前靠 withStoreLock 串行掩盖着，但删除文档和建索引那两条路没上锁，
   // 真的会撞。
   const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.${randomUUID().slice(0, 8)}.tmp`
-  const data = `${JSON.stringify(value, null, 2)}\n`
+  // 每次写都盖上当前格式版本。老文件没有这个字段，读的时候当成 v1 处理
+  // （比当前小就不拦），写一次之后自然升级。
+  const payload = value && typeof value === 'object' && !Array.isArray(value)
+    ? { schemaVersion: STORE_SCHEMA_VERSION, ...value }
+    : value
+  const data = `${JSON.stringify(payload, null, 2)}\n`
 
   // 先写临时文件、fsync、再 rename。
   //
@@ -5712,7 +5744,13 @@ function kindFile(kind) {
 
 function normalizePromptItem(item) {
   const source = item && typeof item === 'object' ? item : {}
+  // 已知字段统一形状，**未知字段原样透传**。
+  //
+  // 原来是白名单重建：不认识的字段直接消失。加上 handlePromptsSave 也是
+  // 白名单重建，结果是「新版加的字段，旧版一保存就永久丢」。透传之后，
+  // 旧版读到新版写的数据，至少不会把它不认识的东西删掉。
   return {
+    ...source,
     id: String(source.id || ''),
     name: String(source.name || ''),
     text: String(source.text || ''),
@@ -5843,6 +5881,8 @@ async function handlePromptsSave(request, response) {
         : (previous && previous.scope === 'manual' ? 'manual' : 'always')
 
       const item = {
+        // 先铺旧值：不认识的字段原样留着，别在保存时被抹掉。
+        ...(previous && typeof previous === 'object' ? previous : {}),
         id: at >= 0 ? String(previous.id) : randomUUID(),
         name,
         text,

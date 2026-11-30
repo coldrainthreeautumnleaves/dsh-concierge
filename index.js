@@ -5633,24 +5633,51 @@ async function handlePromptsSave(request, response) {
   try {
     const body = await readNodeJson(request)
     const file = kindFile((body && body.kind) || 'prompt')
-    const name = String((body && body.name) || '').trim()
-    if (!name) throw new Error('name 不能为空')
-    if (name.length > 200) throw new Error('name 太长（最多 200 字）')
-    // text 允许为空：页面可以先存一条草稿，再回来补内容。
-    const text = typeof (body && body.text) === 'string' ? body.text : ''
-    const enabled = !(body && body.enabled === false)
     const id = String((body && body.id) || '').trim()
     const result = await withStoreLock(file, async () => {
       const store = await readStore(file, { items: [] })
       const items = Array.isArray(store && store.items) ? store.items.slice() : []
       const at = id ? items.findIndex((row) => row && row.id === id) : -1
       if (id && at < 0) return { ok: false, error: 'not-found' }
-      const tags = Array.isArray(body && body.tags) ? body.tags.map(String).filter(Boolean).slice(0, 12) : []
-      const rawOrder = Number(body && body.order)
-      const order = Number.isFinite(rawOrder) ? rawOrder : (at >= 0 && Number.isFinite(Number(items[at].order)) ? Number(items[at].order) : items.length)
-      const scope = body && body.scope === 'manual' ? 'manual' : 'always'
+      const previous = at >= 0 ? items[at] : null
+
+      // 部分更新：没传的字段保留原值。
+      //
+      // 以前这里是整条重建 —— 客户端拨一下开关只传 {id, enabled}，于是
+      // scope 被重置成 always、order 被重置成数组下标、tags 被清空。
+      // 用户把一条设成「手动」，拨个开关它就变成每轮注入了，而界面上
+      // 看不出发生过什么。
+      const has = (key) => body && Object.prototype.hasOwnProperty.call(body, key)
+
+      const name = has('name')
+        ? String(body.name || '').trim()
+        : String((previous && previous.name) || '').trim()
+      if (!name) throw new Error('name 不能为空')
+      if (name.length > 200) throw new Error('name 太长（最多 200 字）')
+
+      // text 允许为空：页面可以先存一条草稿，再回来补内容。
+      const text = has('text')
+        ? (typeof body.text === 'string' ? body.text : '')
+        : String((previous && previous.text) || '')
+
+      const enabled = has('enabled')
+        ? body.enabled !== false
+        : (previous ? previous.enabled !== false : true)
+
+      const tags = has('tags')
+        ? (Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean).slice(0, 12) : [])
+        : (previous && Array.isArray(previous.tags) ? previous.tags.map(String).filter(Boolean).slice(0, 12) : [])
+
+      const order = has('order') && Number.isFinite(Number(body.order))
+        ? Number(body.order)
+        : (previous && Number.isFinite(Number(previous.order)) ? Number(previous.order) : items.length)
+
+      const scope = has('scope')
+        ? (body.scope === 'manual' ? 'manual' : 'always')
+        : (previous && previous.scope === 'manual' ? 'manual' : 'always')
+
       const item = {
-        id: at >= 0 ? String(items[at].id) : randomUUID(),
+        id: at >= 0 ? String(previous.id) : randomUUID(),
         name,
         text,
         enabled,

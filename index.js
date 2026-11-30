@@ -5964,15 +5964,26 @@ async function handleKbDelete(request, response) {
     const body = await readNodeJson(request)
     const id = safeKbId(body && body.id)
     const file = kbFile(id)
-    const removed = existsSync(file)
-    if (removed) await rm(file, { force: true })
-    // 索引里这份文档的向量也一起清掉，免得 status 里数出已经不存在的块。
-    const index = await readIndex()
-    if (index.vectors[id]) {
-      const vectors = { ...index.vectors }
-      delete vectors[id]
-      await writeStore(KB_INDEX_FILE, { ...index, vectors })
-    }
+
+    // 改索引要上锁。
+    //
+    // 以前这里是「读索引 → 删 key → 写回」一整段裸操作，而建索引那边也在
+    // 最后整份覆写 kb-index.json。两边并发时：建索引拿着更早的快照，会把
+    // 刚删掉的文档的向量又写回去 —— 幽灵向量。文档已经不存在，检索时被
+    // 静默跳过，但 indexed 计数一直偏大，索引文件也只增不减。
+    const removed = await withStoreLock(KB_INDEX_FILE, async () => {
+      const had = existsSync(file)
+      if (had) await rm(file, { force: true })
+      // 索引里这份文档的向量也一起清掉，免得 status 里数出已经不存在的块。
+      const index = await readIndex()
+      if (index.vectors[id]) {
+        const vectors = { ...index.vectors }
+        delete vectors[id]
+        await writeStore(KB_INDEX_FILE, { ...index, vectors })
+      }
+      return had
+    })
+
     sendNodeJson(response, { ok: true, removed }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -6321,9 +6332,25 @@ async function handleIndexBuild(request, response) {
         dim = vec.length
       })
     }
-    await writeStore(KB_INDEX_FILE, { model: config.model, dim, updatedAt: new Date().toISOString(), vectors })
-    await writeStore(EMBEDDING_FILE, { ...config, dim }).catch(() => {})
-    sendNodeJson(response, { ok: true, chunks: tasks.length, ms: Date.now() - started }, 200)
+    // 写回前在锁里重新核对一遍文档还在不在。
+    //
+    // 建索引可能跑几十秒（每批 16 块、串行请求），这期间用户完全可能删掉
+    // 一份文档。tasks 是用开工那一刻的快照算出来的，直接整份写回就会把
+    // 已删文档的向量复活 —— 幽灵向量。
+    //
+    // 锁只包住「核对 + 写」这一小段，不能包住整个建索引过程，否则删除
+    // 请求要等几十秒。
+    const kept = await withStoreLock(KB_INDEX_FILE, async () => {
+      const alive = new Set((await listKbDocs()).map((doc) => doc.id))
+      const pruned = {}
+      for (const [docId, list] of Object.entries(vectors)) {
+        if (alive.has(docId)) pruned[docId] = list
+      }
+      await writeStore(KB_INDEX_FILE, { model: config.model, dim, updatedAt: new Date().toISOString(), vectors: pruned })
+      await writeStore(EMBEDDING_FILE, { ...config, dim }).catch(() => {})
+      return Object.keys(pruned).length
+    })
+    sendNodeJson(response, { ok: true, chunks: tasks.length, docs: kept, ms: Date.now() - started }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }

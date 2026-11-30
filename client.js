@@ -7603,6 +7603,15 @@ window.addEventListener('resize', () => {
       promptsTemplateInstalled: '已添加',
       promptsTemplateAdded: '已添加「{name}」',
       promptsTemplateAlready: '「{name}」之前就添加过了，没有重复添加',
+      autoMemoryTitle: '自动记忆',
+      autoMemoryHint: '对话静默 {n} 分钟后，把其中值得长期保留的内容整理进知识库。原文另外存一份，随时能追。',
+      autoMemoryOn: '已开启',
+      autoMemoryOff: '已关闭',
+      autoMemoryToggle: '自动整理对话内容',
+      autoMemoryNoModel: '还没配置蒸馏用的模型。到「索引」卡片里配好 embedding 服务，再在下面填一个对话模型名。',
+      autoMemoryNever: '还没运行过。',
+      autoMemoryLast: '上次运行：{at}　{result}',
+      autoMemoryWhere: '原文归档在：{dir}',
       promptsMemoryTitle: '全局记忆',
       promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
       promptsCount: '{n} 条',
@@ -8309,6 +8318,15 @@ window.addEventListener('resize', () => {
       promptsTemplateInstalled: 'Added',
       promptsTemplateAdded: 'Added “{name}”',
       promptsTemplateAlready: '“{name}” was already added; nothing was duplicated',
+      autoMemoryTitle: 'Automatic memory',
+      autoMemoryHint: 'After {n} minutes of quiet, whatever a conversation settled is filed into the knowledge base. The full transcript is kept separately.',
+      autoMemoryOn: 'On',
+      autoMemoryOff: 'Off',
+      autoMemoryToggle: 'File conversations automatically',
+      autoMemoryNoModel: 'No model is configured for distilling. Set up an embedding service in the Index card, then name a chat model below.',
+      autoMemoryNever: 'Has not run yet.',
+      autoMemoryLast: 'Last run: {at}  {result}',
+      autoMemoryWhere: 'Transcripts are archived in: {dir}',
       promptsMemoryTitle: 'Global memory',
       promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
       promptsCount: '{n} entries',
@@ -9827,6 +9845,10 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
       const [templateBusy, setTemplateBusy] = React.useState(null)
       const [templateNotice, setTemplateNotice] = React.useState(null)
 
+      // 自动记忆：开关 + 状态
+      const [autoMemory, setAutoMemory] = React.useState(null)
+      const [autoBusy, setAutoBusy] = React.useState(false)
+
       const loadItems = React.useCallback(async () => {
         setItemsLoading(true)
         setItemsError(null)
@@ -9880,6 +9902,31 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         }
       }, [templateBusy, loadItems, t])
 
+      const loadAutoMemory = React.useCallback(async () => {
+        try {
+          const body = await promptsApi('/auto-memory/status')
+          setAutoMemory(body)
+        } catch {
+          setAutoMemory({ ok: false })
+        }
+      }, [])
+
+      const toggleAutoMemory = React.useCallback(async (next) => {
+        if (autoBusy) return
+        setAutoBusy(true)
+        try {
+          await promptsApi('/auto-memory/save', {
+            method: 'POST',
+            body: JSON.stringify({ enabled: next }),
+          })
+          await loadAutoMemory()
+        } catch {
+          /* 失败就保持原样，下次刷新会显示真实状态 */
+        } finally {
+          setAutoBusy(false)
+        }
+      }, [autoBusy, loadAutoMemory])
+
       const loadKb = React.useCallback(async () => {
         setKbLoading(true)
         setKbError(null)
@@ -9931,7 +9978,8 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         void loadEmb()
         void loadIndex()
         void loadTemplates()
-      }, [loadItems, loadKb, loadEmb, loadIndex, loadTemplates])
+        void loadAutoMemory()
+      }, [loadItems, loadKb, loadEmb, loadIndex, loadTemplates, loadAutoMemory])
 
       const openDraft = (kind, item) => {
         setItemNotice(null)
@@ -10282,6 +10330,47 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         )
       }
 
+      const renderAutoMemoryCard = () => {
+        const state = autoMemory || {}
+        const ready = state.distillReady === true
+        const enabled = state.enabled !== false
+        return h('section', { className: 'uc-card', key: 'auto-memory' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('autoMemoryTitle')),
+            h('span', { className: 'uc-chip' }, enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
+          ),
+          h('p', { className: 'uc-note' }, t('autoMemoryHint', { n: state.idleMinutes || 30 })),
+
+          // 没配蒸馏模型就说清楚 —— 不然用户以为开着其实不会工作。
+          ready
+            ? null
+            : h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, t('autoMemoryNoModel')),
+
+          h('div', { className: 'uc-prompt-foot' },
+            h('label', { className: 'uc-switch' },
+              h('input', {
+                type: 'checkbox',
+                checked: enabled,
+                disabled: autoBusy,
+                onChange: (ev) => toggleAutoMemory(ev.target.checked),
+              }),
+              h('span', null, t('autoMemoryToggle')),
+            ),
+          ),
+
+          state.lastRunAt
+            ? h('p', { className: 'uc-note' },
+                t('autoMemoryLast', {
+                  at: String(state.lastRunAt).replace('T', ' ').slice(0, 16),
+                  result: state.lastResult || '',
+                }))
+            : h('p', { className: 'uc-note' }, t('autoMemoryNever')),
+
+          h('p', { className: 'uc-note uc-muted' },
+            t('autoMemoryWhere', { dir: state.dataDir || '' })),
+        )
+      }
+
       const renderKbCard = () => h('section', { className: 'uc-card', key: 'kb' },
         h('div', { className: 'uc-card-head' },
           h('div', { className: 'uc-card-title' }, t('kbTitle')),
@@ -10562,6 +10651,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
         renderTemplateCard(),
         renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
+        renderAutoMemoryCard(),
         renderKbCard(),
         renderIndexCard(),
         confirmModal,

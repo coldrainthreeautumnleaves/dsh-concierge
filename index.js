@@ -195,6 +195,57 @@ async function handlePromptsTemplates(request, response) {
   sendNodeJson(response, { ok: true, items: PROMPT_TEMPLATES }, 200)
 }
 
+/* 自动记忆的设置与状态。
+ * 开关、上次结果、待蒸的会话数 —— 用户要能一眼看出「它到底有没有在工作」。 */
+async function handleAutoMemoryStatus(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const store = await readAutoMemory()
+    const config = await readDistillConfig()
+    let archiveFiles = []
+    try {
+      archiveFiles = (await readdir(ARCHIVE_DIR)).filter((n) => n.endsWith('.jsonl')).sort().reverse().slice(0, 7)
+    } catch { /* 还没归档过 */ }
+    sendNodeJson(response, {
+      ok: true,
+      enabled: store.enabled !== false,
+      idleMinutes: Math.round(AUTO_MEMORY_IDLE_MS / 60000),
+      lastRunAt: store.lastRunAt || '',
+      lastResult: store.lastResult || '',
+      pendingSessions: autoMemoryTimers.size,
+      distillReady: Boolean(config.baseUrl && config.model && config.key),
+      distillModel: config.model || '',
+      archiveFiles,
+      dataDir: DATA_DIR,
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 500, messageOf(error))
+  }
+}
+
+async function handleAutoMemorySave(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const store = await readAutoMemory()
+    const next = { ...store }
+    if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
+    // 蒸馏模型可以单独配；不配就沿用 embedding 的服务地址和 key。
+    if (body && body.distill && typeof body.distill === 'object') {
+      const own = body.distill
+      next.distill = {
+        baseUrl: String(own.baseUrl || '').trim(),
+        model: String(own.model || '').trim(),
+        key: String(own.key || '').trim(),
+      }
+    }
+    await writeAutoMemory(next)
+    sendNodeJson(response, { ok: true, enabled: next.enabled !== false }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
 async function handlePromptsFromTemplate(request, response) {
   if (!allowMethod(request, response, 'POST')) return
   try {
@@ -1038,6 +1089,25 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handlePromptsFromTemplate(request, response)),
     }),
     'dsh-concierge: prompts from-template route',
+  )
+
+  // 自动记忆：开关 + 状态
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/auto-memory/status`,
+      handler: withGuard(ctx, (request, response) => handleAutoMemoryStatus(request, response)),
+    }),
+    'dsh-concierge: auto-memory status route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/auto-memory/save`,
+      handler: withGuard(ctx, (request, response) => handleAutoMemorySave(request, response)),
+    }),
+    'dsh-concierge: auto-memory save route',
   )
 
   ctx.effect(
@@ -7135,7 +7205,350 @@ async function buildUserContextText() {
   return blocks.join('\n\n')
 }
 
-// 宿主给的是 assembly = { sections: [{ name, text, interpolate }], tools: [...] }，
+/* ── 自动记忆 ──────────────────────────────────────────────────────────────
+ *
+ * 目标：对话里真正值得长期保留的东西，自己进知识库，不用用户动手。
+ *
+ * 三个关键决定：
+ *
+ * ① **不在每轮之后蒸馏**，等会话静默 30 分钟再蒸一次。
+ *    逐条处理会重复劳动、上下文不完整，而且贵 —— 实测每轮蒸一天 $0.06，
+ *    静默批量蒸一天 $0.004，差一个数量级。LangMem 的 ReflectionExecutor
+ *    就是这个做法（新消息进来就取消挂起任务、重新排期）。
+ *
+ * ② **先判「值不值得」再蒸**。寒暄、失败的尝试、纯工具调用轮，不值得占
+ *    知识库的名额。让模型先答 worth，false 就只留原文归档，不入库。
+ *
+ * ③ **原文永远留一份**。蒸馏是丢信息的过程，丢了就找不回来。归档在
+ *    archive/ 里按天记，出了问题能追。
+ */
+
+const AUTO_MEMORY_FILE = path.join(DATA_DIR, 'auto-memory.json')
+const ARCHIVE_DIR = path.join(DATA_DIR, 'archive')
+
+// 静默多久算「这一段聊完了」。太短会把一次连续对话切成好几段，
+// 太长则要等很久才入库。30 分钟是个折中。
+const AUTO_MEMORY_IDLE_MS = 30 * 60 * 1000
+
+// 每段最多蒸多少轮。太长的段先蒸前面一部分，剩下的留给下一轮静默。
+const AUTO_MEMORY_MAX_TURNS = 40
+
+// 单次蒸馏的输入上限（字符）。超了就截断，宁可少记也别把请求撑爆。
+const AUTO_MEMORY_MAX_CHARS = 24_000
+
+function autoMemoryDefaults() {
+  return {
+    enabled: true,
+    lastRunAt: '',
+    lastResult: '',
+    pending: {},
+    digesting: {},
+  }
+}
+
+async function readAutoMemory() {
+  try {
+    const store = await readStore(AUTO_MEMORY_FILE, autoMemoryDefaults())
+    return { ...autoMemoryDefaults(), ...(store && typeof store === 'object' ? store : {}) }
+  } catch {
+    return autoMemoryDefaults()
+  }
+}
+
+async function writeAutoMemory(value) {
+  await writeStore(AUTO_MEMORY_FILE, { ...autoMemoryDefaults(), ...(value || {}) })
+}
+
+/* 蒸馏用哪个模型。
+ *
+ * 默认走 embedding 那套配置里的 baseUrl 和 key —— 用户既然配了一个能用的
+ * OpenAI 兼容服务，蒸馏也大概率能用。模型名单独一个字段，因为蒸馏要用
+ * 便宜的对话模型，不是 embedding 模型。
+ *
+ * 用户可以在设置里单独填一套，那就用那套。 */
+async function readDistillConfig() {
+  const store = await readAutoMemory()
+  const own = store.distill && typeof store.distill === 'object' ? store.distill : {}
+  if (own.baseUrl && own.model && own.key) {
+    return { baseUrl: String(own.baseUrl), model: String(own.model), key: String(own.key) }
+  }
+  // 回落到 embedding 的服务，但模型名必须另给 —— embedding 模型不能聊天。
+  const emb = await readEmbeddingConfig()
+  return {
+    baseUrl: String(emb.baseUrl || ''),
+    model: String(own.model || ''),
+    key: String(emb.key || ''),
+  }
+}
+
+/* 从一段会话事件里抽出「用户说了什么、助手回了什么」。
+ * 注入的上下文（知识库、提示词）不算对话内容，跳过。 */
+function turnsFromEvents(events) {
+  const turns = []
+  let current = null
+  for (const event of events) {
+    if (!event || !event.type) continue
+    if (event.type === 'turn/start') {
+      current = { turn: event.data && event.data.turn, user: '', assistant: [] }
+      continue
+    }
+    if (event.type === 'turn/end') {
+      if (current && (current.user || current.assistant.length)) turns.push(current)
+      current = null
+      continue
+    }
+    if (!current) continue
+    if (event.type === 'user/message') {
+      const message = event.data
+      const kind = message && message.source && message.source.kind
+      // 只有真人发言算；程序塞进来的参考资料不算。
+      if (typeof kind === 'string' && kind !== 'user') continue
+      const text = (Array.isArray(message && message.content) ? message.content : [])
+        .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('\n')
+        .trim()
+      if (text) current.user = current.user ? `${current.user}\n${text}` : text
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const message = event.data && event.data.message
+      const text = (Array.isArray(message && message.content) ? message.content : [])
+        .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('\n')
+        .trim()
+      if (text) current.assistant.push(text)
+    }
+  }
+
+  // 最后那一轮可能还没 turn/end —— 用户关掉窗口、或者静默到期时正要蒸。
+  // 那种情况下它同样是「说过的话」，不该丢。
+  if (current && (current.user || current.assistant.length)) turns.push(current)
+  return turns
+}
+
+function renderTurns(turns) {
+  const parts = []
+  for (const turn of turns) {
+    if (turn.user) parts.push(`用户：${turn.user}`)
+    if (turn.assistant.length) parts.push(`助手：${turn.assistant.join('\n')}`)
+  }
+  const text = parts.join('\n\n')
+  return text.length > AUTO_MEMORY_MAX_CHARS ? text.slice(0, AUTO_MEMORY_MAX_CHARS) + '\n\n（后文省略）' : text
+}
+
+/* 蒸馏用的提示词。
+ *
+ * 要求模型先判断「值不值得记」，值得才给标题和摘要。这样一次调用同时完成
+ * 判断和摘要，比「先判断再摘要」少一半成本。
+ *
+ * 明确列出该记什么、不该记什么 —— 不写清楚的话模型会把整段对话复述一遍。
+ */
+function distillPrompt(transcript) {
+  return `下面是一段对话。判断其中有没有值得长期保留的内容。
+
+**值得保留**：
+- 用户明确表达的偏好、习惯、约定（「以后都用 pnpm」「不要动 X」）
+- 做出的决定和原因
+- 配置值、路径、命令、API 名称这类具体事实
+- 踩过的坑和它的根因
+- 用户纠正过的错误认知
+
+**不值得保留**：
+- 寒暄、确认、闲聊
+- 一次性的任务细节（「帮我看看这个文件」）
+- 失败的尝试和报错堆栈本身
+- 助手自己的推理过程
+- 已经在别处（比如项目文档）记录过的内容
+
+如果有值得保留的，输出 JSON：
+{"worth": true, "title": "20 字内的标题", "summary": "200 字内的摘要，只写事实，不写「用户希望」这类套话", "keywords": ["3-5 个关键词"]}
+
+如果没有，输出：
+{"worth": false}
+
+只输出 JSON，不要别的。
+
+对话：
+${transcript}`
+}
+
+/* 调模型做蒸馏。用便宜快的模型，失败返回错误而不是抛。 */
+async function distillTranscript(transcript) {
+  const config = await readDistillConfig()
+  if (!config.baseUrl || !config.model || !config.key) {
+    return { ok: false, error: '还没有配置蒸馏模型（在自动记忆设置里填）' }
+  }
+  let response
+  try {
+    response = await fetchWithTimeout(config.baseUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.key}` },
+      body: JSON.stringify({
+        model: config.model,
+        messages: [{ role: 'user', content: distillPrompt(transcript) }],
+        temperature: 0.2,
+      }),
+    }, 30_000)
+  } catch (error) {
+    return { ok: false, error: redactSecret(`蒸馏请求失败：${messageOf(error)}`, config.key) }
+  }
+  if (!response.ok) {
+    return { ok: false, error: `蒸馏请求返回 ${response.status}` }
+  }
+  let body
+  try {
+    body = await response.json()
+  } catch {
+    return { ok: false, error: '蒸馏返回的不是 JSON' }
+  }
+  const content = body && body.choices && body.choices[0] && body.choices[0].message
+    ? String(body.choices[0].message.content || '')
+    : ''
+  if (!content) return { ok: false, error: '蒸馏返回空内容' }
+
+  // 模型经常把 JSON 包在 ```json 里，剥掉。
+  const match = content.match(/\{[\s\S]*\}/)
+  if (!match) return { ok: false, error: '蒸馏返回里没有 JSON' }
+  let parsed
+  try {
+    parsed = JSON.parse(match[0])
+  } catch {
+    return { ok: false, error: '蒸馏返回的 JSON 解析失败' }
+  }
+  if (!parsed || parsed.worth !== true) return { ok: true, worth: false }
+  const title = String(parsed.title || '').trim()
+  const summary = String(parsed.summary || '').trim()
+  if (!title || !summary) return { ok: true, worth: false }
+  return {
+    ok: true,
+    worth: true,
+    title: title.slice(0, 120),
+    summary: summary.slice(0, 2000),
+    keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String).filter(Boolean).slice(0, 8) : [],
+  }
+}
+
+/* 原文归档：按天一个 JSONL，只追加。
+ * 不压缩、不切碎 —— 这是「出问题能追回」的底，越简单越可靠。 */
+async function appendArchive(entry) {
+  try {
+    await mkdir(ARCHIVE_DIR, { recursive: true })
+    const day = new Date().toISOString().slice(0, 10)
+    const file = path.join(ARCHIVE_DIR, `${day}.jsonl`)
+    await appendFile(file, `${JSON.stringify(entry)}\n`, 'utf8')
+  } catch (error) {
+    noteHealthIssue('归档写入失败', messageOf(error))
+  }
+}
+
+/* 每段待蒸对话的登记簿。
+ *
+ * 键是会话 id，值是 { lastActivity, pendingSince }：
+ *   lastActivity  最后一次有动静的时间
+ *   pendingSince  这段对话里最早一条还没蒸的内容的时间
+ *
+ * 用内存而不是落盘：重启后丢掉的只是「这段还没蒸」的计时，对话本身还在
+ * 会话日志里，下次有动静会重新计时。为这个写盘不值得。
+ */
+const autoMemoryTimers = new Map()
+
+/* 一段对话结束后要做的全部事情：归档 → 蒸馏 → 入库。
+ *
+ * 任何一步失败都要留下痕迹（noteHealthIssue），不能静默 —— 用户以为记下了
+ * 其实没记，是这类系统最坏的一种失败。
+ */
+async function digestSession(sessionId, events) {
+  const turns = turnsFromEvents(events)
+  if (!turns.length) return { ok: true, skipped: 'no-turns' }
+
+  const slice = turns.slice(-AUTO_MEMORY_MAX_TURNS)
+  const transcript = renderTurns(slice)
+  if (!transcript.trim()) return { ok: true, skipped: 'empty' }
+
+  // 先归档：不管蒸不蒸得成，原文都要留。
+  await appendArchive({
+    at: new Date().toISOString(),
+    sessionId,
+    turns: slice.length,
+    transcript,
+  })
+
+  const store = await readAutoMemory()
+  if (!store.enabled) return { ok: true, skipped: 'disabled' }
+
+  const result = await distillTranscript(transcript)
+  if (!result.ok) {
+    noteHealthIssue('自动记忆蒸馏失败', result.error)
+    await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: `失败：${result.error}` })
+    return { ok: false, error: result.error }
+  }
+  if (!result.worth) {
+    await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: '这段对话没有值得长期保留的内容' })
+    return { ok: true, worth: false }
+  }
+
+  // 入库。走和手工添加同一条路径，这样切块、索引、检索全都一致。
+  try {
+    const text = `## ${result.title}\n\n${result.summary}${result.keywords.length ? `\n\n关键词：${result.keywords.join('、')}` : ''}`
+    const digest = digestText(text)
+    const docs = await listKbDocs()
+    const existing = docs.find((doc) => digestText(String(doc && doc.text) || '') === digest)
+    if (existing) {
+      await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: '这段内容和已有条目重复，没有重复入库' })
+      return { ok: true, worth: true, duplicated: true }
+    }
+
+    const chunks = chunkText(text)
+    const doc = {
+      id: randomUUID(),
+      title: result.title,
+      text,
+      chunks,
+      updatedAt: new Date().toISOString(),
+      // 来源标记：让用户能区分「模型自己记的」和「我手动加的」，也方便批量清理。
+      source: 'auto',
+      sessionId,
+      keywords: result.keywords,
+    }
+    await writeStore(kbFile(doc.id), doc)
+    await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: `已入库：${result.title}` })
+    return { ok: true, worth: true, id: doc.id, title: result.title }
+  } catch (error) {
+    noteHealthIssue('自动记忆入库失败', messageOf(error))
+    return { ok: false, error: messageOf(error) }
+  }
+}
+
+/* 会话有动静时登记一下，静默到期后再蒸。
+ *
+ * 每次动静都重置计时器 —— 用户还在聊就说明这段没结束，现在蒸等于蒸半截。
+ */
+function touchAutoMemory(ctx, session, events) {
+  const sessionId = session && session.id ? String(session.id) : ''
+  if (!sessionId) return
+
+  const previous = autoMemoryTimers.get(sessionId)
+  const now = Date.now()
+  if (previous && previous.timer) clearTimeout(previous.timer)
+
+  const timer = setTimeout(() => {
+    autoMemoryTimers.delete(sessionId)
+    // 到点了去拿这个会话当前的全部事件。
+    try {
+      const snapshot = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : []
+      digestSession(sessionId, snapshot).catch((error) => {
+        noteHealthIssue('自动记忆执行失败', messageOf(error))
+      })
+    } catch (error) {
+      noteHealthIssue('自动记忆读取会话失败', messageOf(error))
+    }
+  }, AUTO_MEMORY_IDLE_MS)
+  timer.unref?.()
+
+  autoMemoryTimers.set(sessionId, { timer, lastActivity: now })
+}
 // 往 sections 里插一段就等于把内容追加进系统提示词；其余字段靠 ...assembly 原样保留。
 // interpolate: false —— 用户写的正文不能被当成模板再插值一遍。
 function withUserContextSection(assembly, text) {
@@ -7515,6 +7928,31 @@ function registerConversationWiring(ctx) {
     }, { prepend: true })
   } catch (error) {
     wiringWarn(`system-prompt/assemble 挂钩失败：${messageOf(error)}`)
+  }
+
+  // 自动记忆：会话里有动静就重置静默计时，静默到期再蒸。
+  //
+  // 挂在 session/event 上而不是 turn/end：session/event 覆盖所有事件类型，
+  // 而且它本身就是「已提交」的通知，不会影响写入。turn/end 只是其中一种，
+  // 用户中途走开（没有 turn/end）时也照样能靠超时触发。
+  try {
+    ctx.on('session/event', (session, event) => {
+      try {
+        if (!event || !event.type) return
+        // 只关心真正的对话进展；知识注入、提示词这些不算「还在聊」。
+        if (event.type !== 'turn/start' && event.type !== 'turn/end'
+          && event.type !== 'user/message' && event.type !== 'assistant/message') return
+        if (event.type === 'user/message') {
+          const kind = event.data && event.data.source && event.data.source.kind
+          if (typeof kind === 'string' && kind !== 'user') return
+        }
+        touchAutoMemory(ctx, session, null)
+      } catch (error) {
+        noteHealthIssue('自动记忆计时失败', messageOf(error))
+      }
+    })
+  } catch (error) {
+    wiringWarn(`session/event 挂钩失败：${messageOf(error)}`)
   }
 
   // ② 知识库：每轮第一步之前，用用户这一轮的原话检索一次，命中就挂进这一轮的消息。

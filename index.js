@@ -6532,26 +6532,77 @@ function applySystemVariables(text) {
 
 // 系统提示词那一段：只有真有条目才拼；一条都没有就返回空串，调用方据此完全不加，
 // 不会留下光秃秃的标题。
+//
+// 超预算时**按条取舍**，不按字符硬切。
+//
+// 以前是 text.slice(0, 32000)：blocks 的顺序是「提示词整块 → 记忆整块」，
+// 于是提示词一多，被整块切掉的是长期记忆 —— 用户以为记忆常驻，实际它是
+// 第一个被牺牲的，而且界面上什么也看不到。更糟的是可能切在「### 名字」
+// 和正文之间，留下一條有名字没内容的条目。
+//
+// 现在：逐条累加，放不下就整条跳过，并把跳过哪些写进文本 —— 模型知道自己
+// 看到的是不完整集合，不会把「没提到的」当成「不存在」。
 async function buildUserContextText() {
   const [prompts, memories] = await Promise.all([
     readEnabledEntries(PROMPTS_FILE).catch(() => []),
     readEnabledEntries(MEMORY_FILE).catch(() => []),
   ])
+  if (!prompts.length && !memories.length) return ''
+
+  const groups = [
+    {
+      heading: '## 用户设定的提示词',
+      intro: '以下是用户在自己的 Concierge 设置里启用、并要求你始终遵守的额外设定。',
+      items: prompts,
+    },
+    {
+      heading: '## 长期记忆',
+      intro: '以下是用户长期维护的事实与偏好，作为背景参考；与本轮无关时不要主动提起。',
+      items: memories,
+    },
+  ]
+
+  // 先给每组算出它全部条目要多长，好按比例分配预算，而不是让排在前面的
+  // 组把预算吃光。
+  const measured = groups
+    .filter((group) => group.items.length > 0)
+    .map((group) => ({
+      ...group,
+      entries: group.items.map((item) => ({
+        name: item.name || '未命名',
+        body: `### ${item.name || '未命名'}\n${applySystemVariables(item.text.trim())}`,
+      })),
+    }))
+  const totalWeight = measured.reduce((sum, group) => sum + group.entries.reduce((n, e) => n + e.body.length, 0), 0)
+  const budget = USER_CONTEXT_MAX_CHARS
+
   const blocks = []
-  if (prompts.length) {
-    blocks.push('## 用户设定的提示词')
-    blocks.push('以下是用户在自己的 Concierge 设置里启用、并要求你始终遵守的额外设定。')
-    for (const item of prompts) blocks.push(`### ${item.name || '未命名'}\n${applySystemVariables(item.text.trim())}`)
+  const omitted = []
+  for (const group of measured) {
+    const weight = group.entries.reduce((n, e) => n + e.body.length, 0)
+    // 按权重分预算，留一点给标题和说明；每组至少给 800 字，否则短组会被长组挤没。
+    const share = totalWeight > 0 ? Math.max(800, Math.floor((budget - 400) * (weight / totalWeight))) : budget
+    const kept = []
+    let used = 0
+    for (const entry of group.entries) {
+      if (used + entry.body.length > share) {
+        omitted.push(entry.name)
+        continue
+      }
+      kept.push(entry.body)
+      used += entry.body.length
+    }
+    if (kept.length === 0) continue
+    blocks.push(group.heading)
+    blocks.push(group.intro)
+    blocks.push(...kept)
   }
-  if (memories.length) {
-    blocks.push('## 长期记忆')
-    blocks.push('以下是用户长期维护的事实与偏好，作为背景参考；与本轮无关时不要主动提起。')
-    for (const item of memories) blocks.push(`### ${item.name || '未命名'}\n${applySystemVariables(item.text.trim())}`)
+
+  if (blocks.length === 0) return ''
+  if (omitted.length) {
+    blocks.push(`（以上内容超出预算，已省略 ${omitted.length} 条：${omitted.join('、')}。如果用户提到这些主题，说明你这次没看到完整内容。）`)
   }
-  if (!blocks.length) return ''
-  const text = blocks.join('\n\n')
-  if (text.length <= USER_CONTEXT_MAX_CHARS) return text
-  return `${text.slice(0, USER_CONTEXT_MAX_CHARS).trimEnd()}\n\n（内容过长，已截断）`
+  return blocks.join('\n\n')
 }
 
 // 宿主给的是 assembly = { sections: [{ name, text, interpolate }], tools: [...] }，

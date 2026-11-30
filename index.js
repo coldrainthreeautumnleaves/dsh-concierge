@@ -1294,10 +1294,13 @@ export function apply(ctx) {
   )
 
   // 自动记忆：开关 + 状态
+  //
+  // 路径都在 /prompts/ 下面 —— 前端那个 promptsRequest 辅助函数会自动在
+  // 前面拼 /prompts，写在别处就 404（这次就栽在这上面）。
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
-      path: `${ROUTE}/auto-memory/status`,
+      path: `${ROUTE}/prompts/auto-memory/status`,
       handler: withGuard(ctx, (request, response) => handleAutoMemoryStatus(request, response)),
     }),
     'dsh-concierge: auto-memory status route',
@@ -1306,7 +1309,7 @@ export function apply(ctx) {
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
-      path: `${ROUTE}/auto-memory/save`,
+      path: `${ROUTE}/prompts/auto-memory/save`,
       handler: withGuard(ctx, (request, response) => handleAutoMemorySave(request, response)),
     }),
     'dsh-concierge: auto-memory save route',
@@ -1316,7 +1319,7 @@ export function apply(ctx) {
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
-      path: `${ROUTE}/auto-memory/models`,
+      path: `${ROUTE}/prompts/auto-memory/models`,
       handler: withGuard(ctx, (request, response) => handleDistillModels(request, response, ctx)),
     }),
     'dsh-concierge: auto-memory models route',

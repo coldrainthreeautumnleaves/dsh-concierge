@@ -899,6 +899,17 @@ export function apply(ctx) {
     'dsh-concierge: prompts reorder route',
   )
 
+  // 健康状态：数据目录在哪、文件读不读得动、最近有没有失败过。
+  // 自动记忆上线后这一条更重要 —— 后台动作失败时用户得能看见。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/health`,
+      handler: withGuard(ctx, (request, response) => handlePromptsHealth(request, response)),
+    }),
+    'dsh-concierge: prompts health route',
+  )
+
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
@@ -5713,6 +5724,63 @@ function normalizePromptItem(item) {
   }
 }
 
+// 插件自己的健康状态。
+//
+// DSH 里 ctx.logger 在生产 profile 下没有出口（源码注释原话：product
+// profiles mount no console exporter），写进去等于没写。而自动记忆、知识库
+// 这些后台动作失败时，用户最需要知道「它到底有没有在工作」。
+//
+// 所以留一个进程内的小状态，由 GET /prompts/health 读给设置页。只存最近的
+// 几条，不做持久化 —— 重启后重新开始记。
+const HEALTH_MAX = 20
+const healthIssues = []
+let healthLastOkAt = ''
+
+function noteHealthIssue(what, detail) {
+  const entry = { at: new Date().toISOString(), what: String(what || ''), detail: String(detail || '').slice(0, 400) }
+  healthIssues.unshift(entry)
+  if (healthIssues.length > HEALTH_MAX) healthIssues.length = HEALTH_MAX
+}
+
+function noteHealthOk() {
+  healthLastOkAt = new Date().toISOString()
+}
+
+async function handlePromptsHealth(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  // 顺手报一下各文件的读取状态：文件坏了这里就能看出来，不用去翻磁盘。
+  const files = {}
+  const pairs = [['prompts', PROMPTS_FILE], ['memory', MEMORY_FILE], ['kb-index', KB_INDEX_FILE], ['embedding', EMBEDDING_FILE]]
+  for (const [name, file] of pairs) {
+    try {
+      if (!existsSync(file)) {
+        files[name] = { exists: false }
+        continue
+      }
+      const raw = await readFile(file, 'utf8')
+      JSON.parse(raw)
+      files[name] = { exists: true, ok: true, bytes: Buffer.byteLength(raw, 'utf8') }
+    } catch (error) {
+      files[name] = { exists: true, ok: false, error: messageOf(error) }
+    }
+  }
+  sendNodeJson(response, {
+    ok: true,
+    dataDir: DATA_DIR,
+    lastOkAt: healthLastOkAt,
+    issues: healthIssues.slice(),
+    files,
+    // 遗留开关：auto-ingest.json 曾经被写出来过，但从来没有代码读它。
+    // 自动整理功能还没做，所以这个文件目前不代表任何行为 —— 与其让它继续
+    // 骗人，不如在这里明说。真做自动整理时再让它变成有效开关。
+    legacy: {
+      autoIngest: existsSync(path.join(DATA_DIR, 'auto-ingest.json'))
+        ? '这个文件存在，但自动整理功能还没做，它目前不起作用。'
+        : undefined,
+    },
+  }, 200)
+}
+
 async function handlePromptsList(request, response) {
   if (!allowMethod(request, response, 'GET')) return
   try {
@@ -6718,9 +6786,14 @@ function applySystemVariables(text) {
 // 现在：逐条累加，放不下就整条跳过，并把跳过哪些写进文本 —— 模型知道自己
 // 看到的是不完整集合，不会把「没提到的」当成「不存在」。
 async function buildUserContextText() {
+  // 读失败不能吞成空。
+  //
+  // 以前这里是 `.catch(() => [])`：memory.json 里多一个逗号，界面上记忆就
+  // 全没了，而文件其实还好端端在那儿 —— 用户以为数据丢了，实际是读失败被
+  // 当成「没有条目」。现在把失败原因带到调用方，由它决定怎么让人看见。
   const [prompts, memories] = await Promise.all([
-    readEnabledEntries(PROMPTS_FILE).catch(() => []),
-    readEnabledEntries(MEMORY_FILE).catch(() => []),
+    readEnabledEntries(PROMPTS_FILE),
+    readEnabledEntries(MEMORY_FILE),
   ])
   if (!prompts.length && !memories.length) return ''
 
@@ -7096,9 +7169,14 @@ function registerConversationWiring(ctx) {
       const result = await next()
       try {
         const text = await buildUserContextText()
+        noteHealthOk()
         if (!text) return result
         return withUserContextSection(result, text)
       } catch (error) {
+        // 读失败要留痕，不能只写一行没人看得见的日志。
+        // ctx.logger 在生产 profile 下没有出口，界面上也没有对应面板，
+        // 所以把最近一次失败记进一个状态对象，由 /prompts/health 读给页面看。
+        noteHealthIssue('系统提示词注入失败', messageOf(error))
         wiringWarn(`系统提示词注入跳过：${messageOf(error)}`)
         return result
       }

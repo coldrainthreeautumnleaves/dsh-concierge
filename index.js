@@ -7600,12 +7600,24 @@ async function distillTranscript(transcript, ctx) {
       if (!llm || typeof llm.stream !== 'function') {
         return { ok: false, error: '拿不到 DSH 的 llm 服务' }
       }
+      // 给一个独立的工作目录。
+      //
+      // 路由那边的常驻会话是按 model + cwd 做键的。如果蒸馏用默认沙箱，
+      // 就会和用户正在聊的 Claude 会话撞在同一个 key 上 —— 蒸馏的
+      // 「帮我总结这段对话」会被塞进用户自己的对话历史里，下一轮模型就看得到。
+      // 换一个 cwd 就拿到一个全新的会话，两边互不干扰。
+      //
+      // cwd 是 GenerateOptions 之外的字段，DSH 会把 options 原样交给 adapter，
+      // adapter 读到就用。读不到（换了别的 adapter）就退回默认沙箱，不影响功能。
+      const distillCwd = path.join(DATA_DIR, 'distill-workspace')
+      await mkdir(distillCwd, { recursive: true })
       const chunks = llm.stream({
         provider: config.provider,
         model: config.model,
         messages: [{ role: 'user', content: [{ type: 'text', text: distillPrompt(transcript) }] }],
         temperature: 0.2,
         maxTokens: 2000,
+        cwd: distillCwd,
       })
       let text = ''
       for await (const chunk of chunks) {

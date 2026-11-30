@@ -232,27 +232,67 @@ async function handleAutoMemoryStatus(request, response) {
   }
 }
 
-/* 可用的蒸馏模型：把 DSH 里注册的所有 provider 和它们的模型列出来。
- * 界面用它做下拉框，用户不用手抄模型 id。 */
+/* 可用的蒸馏模型：把 DSH 里能用的模型列出来，给界面做下拉框。
+ *
+ * 麻烦在于 `llm` 服务**没有枚举 provider 的接口** —— 只有
+ * `listModels(provider)`，而且必须知道 provider 名字才能调。
+ *
+ * 所以换个办法：拿一组候选名字逐个探。候选从两个地方来：
+ *   ① DSH 的配置里出现过的（cordis.patch.yml 里的 llm-* 段）
+ *   ② 我们自己知道的常见路由（claude-code 是路由插件注册的）
+ *
+ * 探测失败的（provider 不存在）静默跳过，成功的收进列表。 */
 async function handleDistillModels(request, response, ctx) {
   if (!allowMethod(request, response, 'GET')) return
   const out = []
+  const tried = new Set()
   try {
     const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : null
-    if (llm && typeof llm.listModels === 'function') {
-      const providers = typeof llm.providers === 'function' ? llm.providers() : []
-      const list = Array.isArray(providers) ? providers : []
-      for (const provider of list) {
-        const id = typeof provider === 'string' ? provider : (provider && provider.id)
-        if (!id) continue
-        let models = []
-        try {
-          models = await llm.listModels(id)
-        } catch { /* 这一路拿不到就跳过 */ }
-        for (const model of Array.isArray(models) ? models : []) {
-          if (!model || !model.id) continue
-          out.push({ provider: String(id), model: String(model.id), name: String(model.name || model.id) })
-        }
+    if (!llm || typeof llm.listModels !== 'function') {
+      sendNodeJson(response, { ok: true, items: [], error: '拿不到 llm 服务' }, 200)
+      return
+    }
+
+    // 候选 provider：常见路由 + 配置里出现过的 + 已经存下来的。
+    const candidates = new Set([
+      // 路由插件注册的
+      'claude-code',
+      // DSH 自带/常见
+      'deepseek',
+      'deepseek-api',
+      'pi-ai',
+      'magpie',
+      'openai',
+      'anthropic',
+    ])
+    // 从配置里扫一遍 llm-* 的段名，形如 dsh-llm-deepseek → deepseek。
+    try {
+      const patch = await readFile(path.join(DSH_HOME, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8').catch(() => '')
+      for (const match of String(patch).matchAll(/dsh-llm-([a-z0-9-]+)/g)) candidates.add(match[1])
+    } catch { /* 读不到就算了 */ }
+    // 用户已经选过的那个也试一下。
+    try {
+      const store = await readAutoMemory()
+      const saved = store.distill && store.distill.provider
+      if (saved) candidates.add(String(saved))
+    } catch { /* 忽略 */ }
+
+    for (const provider of candidates) {
+      if (!provider || tried.has(provider)) continue
+      tried.add(provider)
+      let models = null
+      try {
+        models = await llm.listModels(provider)
+      } catch {
+        continue
+      }
+      for (const model of Array.isArray(models) ? models : []) {
+        if (!model || !model.id) continue
+        out.push({
+          provider: String(provider),
+          model: String(model.id),
+          name: String(model.name || model.id),
+        })
       }
     }
   } catch (error) {

@@ -9523,6 +9523,41 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   line-height: var(--uc-lh-small);
   color: var(--dsw-alias-label-secondary);
 }
+
+/* 分段选择：两个互斥选项，选中的那个有明确的底色和边框。
+ * 原生 radio 在这一堆卡片里几乎看不出区别，用户会以为两个都是普通文字。 */
+.uc-seg {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--dsw-alias-border-secondary);
+  border-radius: 8px;
+  overflow: hidden;
+  width: fit-content;
+  max-width: 100%;
+}
+.uc-seg-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: var(--uc-fs-small);
+  padding: 6px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.uc-seg-item + .uc-seg-item {
+  border-left: 1px solid var(--dsw-alias-border-secondary);
+}
+.uc-seg-item:hover {
+  background: var(--dsw-alias-bg-layer-2);
+}
+.uc-seg-on,
+.uc-seg-on:hover {
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-bg-base);
+  font-weight: 600;
+}
 .uc-field input,
 .uc-field textarea,
 .uc-field select {
@@ -10448,25 +10483,19 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
           // ── 蒸馏用哪个模型 ──
           h('div', { className: 'uc-field' },
             h('label', { className: 'uc-field-label' }, t('autoMemoryModelTitle')),
-            h('div', { className: 'uc-radio-row' },
-              h('label', { className: 'uc-switch' },
-                h('input', {
-                  type: 'radio',
-                  name: 'distill-source',
-                  checked: draft.viaLlm,
-                  onChange: () => setDistillDraft({ ...draft, viaLlm: true }),
-                }),
-                h('span', null, t('autoMemoryViaLlm')),
-              ),
-              h('label', { className: 'uc-switch' },
-                h('input', {
-                  type: 'radio',
-                  name: 'distill-source',
-                  checked: !draft.viaLlm,
-                  onChange: () => setDistillDraft({ ...draft, viaLlm: false }),
-                }),
-                h('span', null, t('autoMemoryViaApi')),
-              ),
+            // 单选做成两段按钮，选中状态一眼看得出来 —— 原生 radio 在这个
+            // 面板里几乎看不出区别，用户会以为两个都是普通文字。
+            h('div', { className: 'uc-seg' },
+              h('button', {
+                type: 'button',
+                className: 'uc-seg-item' + (draft.viaLlm ? ' uc-seg-on' : ''),
+                onClick: () => setDistillDraft({ ...draft, viaLlm: true }),
+              }, t('autoMemoryViaLlm')),
+              h('button', {
+                type: 'button',
+                className: 'uc-seg-item' + (!draft.viaLlm ? ' uc-seg-on' : ''),
+                onClick: () => setDistillDraft({ ...draft, viaLlm: false }),
+              }, t('autoMemoryViaApi')),
             ),
           ),
 

@@ -15524,7 +15524,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
     return {
 
-      inject: ['slots', 'theme'],
+      // inputTriggers 必须写在这里：DSH 的 ctx.get() 只认 inject 里声明过的
+      // 服务，不写就拿不到 —— 斜杠提示词会安静地少一个入口。
+      inject: ['slots', 'theme', 'inputTriggers'],
 
       apply(ctx) {
 

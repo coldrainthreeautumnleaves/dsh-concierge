@@ -31,7 +31,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -66,13 +66,65 @@ const SETTINGS_FILE = path.join(SAFE_DIR, 'settings.json')
 
 // 提示词 / 全局记忆 / 知识库 / 索引的数据目录。全部是普通 JSON 文件，放在 profile
 // 的 data 目录下，备份或清空都只是动一个文件夹。
-const DATA_DIR = path.join(
-  process.env.DSH_HOME || path.join(homedir(), '.dsh'),
-  'profiles',
-  'desktop',
-  'data',
-  'dsh-concierge',
-)
+// 数据放哪儿。
+//
+// 以前放在 profiles/desktop/data/ 下面 —— 也就是 profile 目录里面。看起来
+// 顺理成章，但 `dsh rescue --from-default-profile` 会整个删掉旧 profile
+// 目录（包括它的 data/），一次救援就把知识库、记忆、索引全带走。
+//
+// DSH 自己的做法是放在 $DSH_HOME 顶层、profile 之外（比如
+// $DSH_HOME/llm-deepseek/files-v3.json）。这里照做。
+const DSH_HOME = process.env.DSH_HOME || path.join(homedir(), '.dsh')
+const DATA_DIR = path.join(DSH_HOME, 'dsh-concierge')
+
+// 老位置：只在迁移时用一次。
+const LEGACY_DATA_DIR = path.join(DSH_HOME, 'profiles', 'desktop', 'data', 'dsh-concierge')
+
+/* 把老位置的数据搬到新位置。同步做，因为 apply 之后马上就有路由会读它。
+ *
+ * 什么时候搬：新位置不存在、或者存在但没有任何数据文件。
+ * 什么时候不搬：新位置已经有数据（说明搬过了，或者用户已经开始在新位置用）。
+ *
+ * 单个文件失败不影响其它的，也不抛错 —— 迁移出问题最坏是「用回空库」，
+ * 绝不能因此让整个插件起不来。 */
+function migrateLegacyData() {
+  try {
+    if (!existsSync(LEGACY_DATA_DIR)) return
+    if (path.resolve(LEGACY_DATA_DIR) === path.resolve(DATA_DIR)) return
+
+    // 新位置已经有东西了就不动。
+    if (existsSync(DATA_DIR)) {
+      const existing = readdirSync(DATA_DIR)
+      if (existing.length > 0) return
+    }
+
+    mkdirSync(DATA_DIR, { recursive: true })
+    const entries = readdirSync(LEGACY_DATA_DIR, { withFileTypes: true })
+    let moved = 0
+    for (const entry of entries) {
+      const from = path.join(LEGACY_DATA_DIR, entry.name)
+      const to = path.join(DATA_DIR, entry.name)
+      if (existsSync(to)) continue
+      try {
+        cpSync(from, to, { recursive: true, force: false, errorOnExist: false })
+        moved += 1
+      } catch {
+        /* 单个搬不动就跳过，别的继续 */
+      }
+    }
+    if (moved > 0) {
+      try {
+        writeFileSync(
+          path.join(LEGACY_DATA_DIR, 'MOVED-TO-DSH-HOME.txt'),
+          `数据已迁移到：${DATA_DIR}\n迁移时间：${new Date().toISOString()}\n\n老目录保留不动，确认新位置没问题后可以自行删除。\n`,
+          'utf8',
+        )
+      } catch { /* 标记写不了不影响迁移本身 */ }
+    }
+  } catch {
+    /* 迁移失败就按空库走，插件照常起 */
+  }
+}
 const PROMPTS_FILE = path.join(DATA_DIR, 'prompts.json')
 const MEMORY_FILE = path.join(DATA_DIR, 'memory.json')
 const KB_DIR = path.join(DATA_DIR, 'kb')
@@ -300,6 +352,16 @@ async function writeSafeModeScripts() {
 }
 
 export function apply(ctx) {
+
+  /* ------------------------------------------------------------ 数据目录迁移 --
+   *
+   * 数据以前放在 profile 里面，救援（dsh rescue）会连它一起删。现在挪到
+   * $DSH_HOME/dsh-concierge，这里把老位置的东西搬过来。
+   *
+   * 规则：只在「新位置还没有数据」时搬，搬完给老目录留一个标记文件，下次
+   * 不再搬。老目录本身不删 —— 万一新位置有问题，用户还能自己翻回去找。
+   */
+  migrateLegacyData()
 
   /* ---------------------------------------------------------------- 启动守护 --
    *

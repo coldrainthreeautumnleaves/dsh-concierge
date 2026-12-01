@@ -46,7 +46,24 @@ import path from 'node:path'
 export const SANDBOX_DIR = path.join(homedir(), '.dsh', 'dsh-concierge-routing', 'sandbox')
 
 // 空闲多久回收。常驻不等于永远占着，没人用就放掉。
-const IDLE_TIMEOUT_MS = 10 * 60 * 1000
+//
+// 30 分钟：和社区里同类插件的默认值一致。太短的话，用户去开个会回来就要
+// 重新付一次十几秒的冷启动；太长的话每个闲着的进程都占一份内存（一份
+// 384MB 的 CLI），几个会话攒下来就是几个 G。
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000
+
+// 一轮对话最多挂多久。
+//
+// 没有这个上限的话，上游一挂起就是永久等待 —— DSH 本体没有回合级超时，
+// 界面那边只会一直转「正在分析请求」，用户没法判断是模型在思考还是早就断了。
+//
+// 30 分钟：正常的单轮哪怕带着跑测试、构建这种重工具也很少超过它。真的
+// 超过了，报一个明确的错，比无限等下去强。
+const TURN_TIMEOUT_MS = 30 * 60 * 1000
+
+// 工具调用进行中给两倍时间。构建、测试套件、大文件读取都可能跑很久，
+// 那些时候没输出是正常的，不该被当成卡死。
+const TOOL_ACTIVITY_FACTOR = 2
 
 /* 一个常驻会话。
  *
@@ -63,6 +80,9 @@ class ResidentSession {
     this.sessionId = ''
     this.pending = null
     this.abort = null
+    // 看门狗用：最后一次收到消息的时间，以及当前是否在等工具结果。
+    this.lastEventAt = Date.now()
+    this.toolActive = false
     // 系统提示词在会话创建时定下来。它只在建进程那一次生效，之后再改也没用 ——
     // 所以由调用方在建会话前设好，这里只负责用。
     this.systemPrompt = ''
@@ -185,9 +205,20 @@ class ResidentSession {
   async ask(message, onEvent, signal) {
     if (this.closed) throw new Error('会话已经关了')
     this.lastUsed = Date.now()
+    // 每一轮开始，工具状态清零。上一轮留下的 true 会让这一轮的看门狗
+    // 一直按两倍时间算，等于放宽了上限。
+    this.toolActive = false
 
     const result = await new Promise((resolve) => {
       this.pending = (msg) => {
+        // 每收到一条消息就记一次时间 —— 看门狗靠它判断「多久没动静了」。
+        this.lastEventAt = Date.now()
+        // 有工具调用在跑就给看门狗放宽时间。tool_use 出现算开始，
+        // 拿到 result（或下一条 assistant 继续）算结束。
+        if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
+          this.toolActive = msg.message.content.some((b) => b && b.type === 'tool_use')
+        }
+        if (msg.type === 'result') this.toolActive = false
         if (msg.type === 'error') {
           this.pending = null
           resolve({ ok: false, error: msg.error })
@@ -234,20 +265,75 @@ class ResidentSession {
       if (wake) wake()
     })
 
+    // 回合看门狗。
+    //
+    // 没有它的话，上游挂起（进程活着但不再说话）就是永久等待：DSH 本体
+    // 没有回合级超时，界面只会一直转「正在分析请求」，用户分不清是在思考
+    // 还是早断了。这里给一个上限，到点先 interrupt 再报错。
+    //
+    // 工具调用进行中给两倍时间 —— 跑构建、跑测试的时候没输出是正常的。
+    const watchdog = setInterval(() => {
+      if (!this.pending) return
+      const idleFor = Date.now() - this.lastEventAt
+      const limit = this.toolActive ? TURN_TIMEOUT_MS * TOOL_ACTIVITY_FACTOR : TURN_TIMEOUT_MS
+      if (idleFor < limit) return
+      clearInterval(watchdog)
+      const handler = this.pending
+      this.pending = null
+      try { this.interrupt() } catch { /* 尽力而为 */ }
+      if (handler) {
+        try {
+          handler({
+            type: 'error',
+            error: new Error(
+              `这一轮超过 ${Math.round(limit / 60000)} 分钟没有任何输出，已中断。`
+              + '上游可能已经断开，检查网关状态后重试。',
+            ),
+          })
+        } catch { /* 调用方处理失败不影响超时本身 */ }
+      }
+    }, 30_000)
+    watchdog.unref?.()
+
     if (this.settleTimer) {
       clearTimeout(this.settleTimer)
       this.settleTimer = null
     }
     if (signal && signal.aborted) this.close()
+    clearInterval(watchdog)
     return result
   }
 
+  /* 关掉这个会话。
+   *
+   * 两件事必须都做，缺一件就会挂住：
+   *
+   * ① 让输入生成器返回 —— 往队列推一个 null，生成器读到就 return，
+   *    SDK 看到 stdin EOF，CLI 干净退出。这是「正常关」。
+   *
+   * ② 唤醒所有等待者并让它们看到「结束」—— 否则正在 await take() 的
+   *    消费者会永远停在那儿，界面那边就是「一直在分析」。
+   *
+   * 还有一条不能碰的：**绝不用 iterator.return() 去关 SDK 的 query**。
+   * 开放式输入下那个调用会排在永不兑现的 next() 后面，永久挂起
+   * （社区实测结论，别人踩过这个坑）。
+   */
   close() {
     if (this.closed) return
     this.closed = true
+    // 唤醒等待者：让生成器走到检查 closed 的那一步然后返回
     this.queue.push(null)
     const wake = this.waiters.shift()
     if (wake) wake()
+    // 唤醒正在等这一轮结果的调用方。它们等的 pending 回调不会再被调用，
+    // 所以直接推一条错误进去，让 ask() 立刻结算，而不是干等。
+    const handler = this.pending
+    if (handler) {
+      this.pending = null
+      try {
+        handler({ type: 'error', error: new Error('会话已关闭') })
+      } catch { /* 调用方处理失败不影响关闭 */ }
+    }
   }
 
   idleTooLong(now) {

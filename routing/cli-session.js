@@ -23,9 +23,30 @@ const TOOL_ACTIVITY_FACTOR = 2
 // 空闲多久回收
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000
 
+/* 找启动器。
+ *
+ * **必须优先走 magpie 的 `claude run`，不能直接跑 claude.exe。**
+ *
+ * 这是踩了很久才定位到的：直接 spawn claude.exe 时，Claude 模型一律回
+ * 403 upstream_error，而同一台机器上用命令框（magpie claude run）是通的。
+ * 差别就在这一层包装 —— magpie 启动时会把网关地址、鉴权方式这些东西
+ * 布置好，直接跑就没有。
+ *
+ * 返回值统一成「命令 + 前置参数」，调用方拼上自己的参数即可。
+ * 没有 magpie 时退回直接跑 claude，那种情况下只能靠 ~/.claude/settings.json
+ * 里的配置，能不能通取决于用户环境。
+ */
+export function findLauncher() {
+  const magpie = process.platform === 'win32'
+    ? path.join(homedir(), 'AppData', 'Local', 'Programs', 'magpie', 'magpie.com')
+    : path.join(homedir(), '.local', 'bin', 'magpie')
+  if (existsSync(magpie)) return { command: magpie, baseArgs: ['claude', 'run'], via: 'magpie' }
+  return { command: findClaude(), baseArgs: [], via: 'direct' }
+}
+
 /* 找 claude 可执行文件。
  *
- * 优先用插件自带的那个（SDK 包里那份二进制），找不到再看 PATH 和 magpie。
+ * 优先用插件自带的那个（SDK 包里那份二进制），找不到再看 PATH。
  * 顺序有讲究：自带那份版本固定，不会被用户升级 CLI 弄坏。 */
 export function findClaude() {
   const candidates = [
@@ -110,7 +131,8 @@ class CliSession {
         args.push('--mcp-config', JSON.stringify(this.mcpConfig))
       }
 
-      const child = spawn(findClaude(), args, {
+      const launcher = findLauncher()
+      const child = spawn(launcher.command, [...launcher.baseArgs, ...args], {
         cwd: this.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: {

@@ -324,6 +324,9 @@ function streamTestChat(model, message, onEvent, options = {}) {
     let usage = null
     let sessionId = ''
     let stderr = ''
+    // result 帧里带回来的失败说明。优先于 stderr —— 那是 CLI 自己写的，
+    // 比进程退出时残留的调试输出准确得多。
+    let resultError = ''
     let settled = false
     let timer = null
 
@@ -353,14 +356,21 @@ function streamTestChat(model, message, onEvent, options = {}) {
       }
       if (event.type === 'system' && event.subtype === 'init' && event.session_id) {
         sessionId = event.session_id
-        emit({ kind: 'ready', sessionId })
+        emit({ kind: 'ready', sessionId, model: event.model || '' })
         return
       }
       if (event.type === 'assistant' && event.message && Array.isArray(event.message.content)) {
         for (const block of event.message.content) {
-          if (block && block.type === 'text' && typeof block.text === 'string' && block.text) {
+          if (!block) continue
+          if (block.type === 'text' && typeof block.text === 'string' && block.text) {
             text += block.text
             emit({ kind: 'delta', text: block.text })
+            continue
+          }
+          // 工具调用也要显示出来。这个框存在的意义就是「看见命令框里发生了什么」，
+          // 只显示文字的话，Claude 跑了一堆 Bash/Read 用户完全不知道。
+          if (block.type === 'tool_use' && block.name) {
+            emit({ kind: 'tool', name: String(block.name) })
           }
         }
         return
@@ -371,6 +381,16 @@ function streamTestChat(model, message, onEvent, options = {}) {
           usage = { ...(usage || {}), cost: event.total_cost_usd }
         }
         if (event.session_id) sessionId = event.session_id
+        // 失败原因优先取这里。
+        //
+        // CLI 在上游出错时仍然发 subtype:"success"，只在 is_error 上标 true，
+        // 真正的说明在 result 字段里。以前不读它，退出码是 0、stderr 是空的，
+        // 界面上就只剩一句「没有输出」—— 明明有原因，却什么也看不到。
+        if (event.is_error === true || (event.subtype && event.subtype !== 'success')) {
+          const why = typeof event.result === 'string' ? event.result.trim() : ''
+          resultError = why
+            || ('CLI 报了失败但没给原因（subtype=' + String(event.subtype) + '）')
+        }
         emit({ kind: 'result', usage })
       }
     }
@@ -413,7 +433,8 @@ function streamTestChat(model, message, onEvent, options = {}) {
       // 没有正文就失败 —— stderr 里通常是能看懂的原因，优先用它。
       // 会话 id 也一并作废：下一句从新会话开始，不要接一条已经坏掉的。
       if (canResume) forgetSession()
-      const detail = String(stderr || '').trim()
+      // 顺序：CLI 自己写的失败说明 → stderr → 退出码。
+      const detail = String(resultError || stderr || '').trim()
       finish({
         ok: false,
         error: detail || ('没有输出（退出码 ' + code + '）'),

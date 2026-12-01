@@ -91,6 +91,8 @@ function mountRoutingTab() {
       '.cr-test-line[data-pending="1"]{opacity:.5;font-style:italic}',
       '.cr-test-line[data-kind="meta"]{font-size:11px;opacity:.45}',
       '.cr-test-line[data-kind="error"]{color:rgba(220,80,80,.95)}',
+      // 工具调用：小一号、偏暗，一眼能和正文分开
+      '.cr-test-line[data-kind="tool"]{font-size:11.5px;opacity:.6;font-family:ui-monospace,Consolas,monospace}',
     ].join('')
 
     function ensureStyle() {
@@ -165,8 +167,8 @@ function mountRoutingTab() {
     function createTestPanel(container, onPick) {
       const card = el('section', 'cr-card')
       const head = el('div', 'cr-head')
-      head.appendChild(el('div', 'cr-title', '测试'))
-      const hint = el('div', 'cr-sub', '走 Claude Code 命令，跑在空目录里')
+      head.appendChild(el('div', 'cr-title', '命令框'))
+      const hint = el('div', 'cr-sub', '直接驱动 magpie 的 Claude Code，跑在空目录里。它不经过聊天框，用来看命令本身通不通。')
       head.appendChild(hint)
       card.appendChild(head)
 
@@ -298,7 +300,13 @@ function mountRoutingTab() {
             appendLine('meta', `${event.elapsed} ms${ready} · ${model}${cost}${resumed}`)
             return
           }
-          if (event.kind === 'error') {
+          if (event.kind === 'tool') {
+        // Claude 自己的工具（Bash / Read / Edit…）也画出来。
+        // 不画的话，它跑了一堆命令，用户只看到最后那句话，不知道中间发生了什么。
+        appendLine('tool', '⚙ ' + String(event.name || '工具'))
+        return
+      }
+      if (event.kind === 'error') {
             if (replyLine && replyLine.dataset.pending === '1') replyLine.remove()
             appendLine('error', '失败：' + (event.error || '未知原因'))
           }

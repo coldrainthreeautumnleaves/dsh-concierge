@@ -565,6 +565,14 @@ export class ClaudeCodeAdapter {
     let session
     let coldStart = false
     let bridge = null
+    // 工作目录决定会话身份（keyOf = model + cwd）。
+    //
+    // 辅助请求（比如记忆蒸馏）带自己的 cwd，就会拿到一个**独立的常驻会话**，
+    // 不会往用户正在聊的那个会话里塞东西。不给就还是默认沙箱，行为不变。
+    //
+    // 必须在 try 外面声明：后面出错、被中止时还要用它去 dropSession，
+    // 声明在 try 里的话那个位置根本看不到这个变量（ReferenceError）。
+    const cwd = typeof (options && options.cwd) === 'string' && options.cwd ? options.cwd : undefined
     try {
       // 工具这一轮才拿得到（宿主每轮传 options.tools），而常驻会话是跨轮复用的。
       // 会话已经建好、工具列表又变了的话，只能重建 —— 旧进程里没有这些工具，
@@ -573,11 +581,6 @@ export class ClaudeCodeAdapter {
       // 工具指纹：名字排序后拼起来。CLI 只在启动时读一次 mcp 配置，
       // 所以工具集变了必须换进程，否则新工具它永远看不见。
       const toolsKey = toolList.map((t) => t && t.name).filter(Boolean).sort().join(',')
-      // 工作目录决定会话身份（keyOf = model + cwd）。
-      //
-      // 辅助请求（比如记忆蒸馏）带自己的 cwd，就会拿到一个**独立的常驻会话**，
-      // 不会往用户正在聊的那个会话里塞东西。不给就还是默认沙箱，行为不变。
-      const cwd = typeof (options && options.cwd) === 'string' && options.cwd ? options.cwd : undefined
       const existing = peekSession(model, cwd)
       if (existing && existing.toolsKey !== toolsKey) dropSession(model, cwd)
 

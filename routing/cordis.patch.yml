@@ -1,4 +1,0 @@
-# dsh-concierge-routing: 本地网关路由页，挂在维护中心的一个标签页里。
-- insert:
-    - id: dsh-concierge-routing
-      name: 'dsh-concierge-routing'

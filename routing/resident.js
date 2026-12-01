@@ -39,6 +39,7 @@ async function loadSdk() {
   return { query: sdkQuery, error: sdkError }
 }
 import { homedir } from 'node:os'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 
 // 测试会话的工作目录。工具全开着，但碰不到用户的任何项目。
@@ -100,6 +101,16 @@ class ResidentSession {
       // 主插件的其他功能不受影响。
       const sdk = await loadSdk()
       if (!sdk.query) throw new Error(sdk.error || 'claude-agent-sdk 不可用')
+
+      // 工作目录必须存在。
+      //
+      // SDK 起子进程时把 cwd 传下去，目录不在子进程就直接退出 —— 而 SDK 报的
+      // 是「二进制存在但启动失败，可能是 libc 不匹配」，跟真实原因毫无关系。
+      // 调用方（比如记忆蒸馏）会传一个自己算出来的目录，不保证已经建好。
+      try {
+        await mkdir(this.cwd, { recursive: true })
+      } catch { /* 建不了就让 SDK 自己报，至少不是这里编的 */ }
+
       const q = sdk.query({
         prompt: this.input,
         options: {

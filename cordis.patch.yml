@@ -1,15 +1,20 @@
-# dsh-concierge: settings page that checks app and plugin updates.
+# dsh-concierge: maintenance centre plus the local gateway routing tab.
 #
-# 两个插件条目：
-#   dsh-concierge          维护中心本体（设置页、壁纸、知识库、提示词、自动记忆）
-#   dsh-concierge:routing  路由（本地网关探测、Claude Code 模型切换）
+# Two plugin entries:
+#   dsh-concierge          the maintenance centre itself
+#   dsh-concierge:routing  routing: gateway probing, Claude Code model switching
 #
-# 两者代码完全分开：routing/ 是一个独立的 Cordis 插件，有自己的 inject 和
-# apply，界面也通过 window.__dshConcierge.registerTab 挂进来，不共享任何
-# 内部状态。拆开或禁用其中一个，另一个照常工作。
+# The two are separate Cordis plugins with their own inject and apply. The
+# routing UI reaches the settings page only through window.__dshConcierge
+# .registerTab, the same extension point third-party plugins use, so neither
+# half depends on the other's internals.
 #
-# 插入的 id 必须以包名加冒号开头，模块名必须是本包或本包的导出 —— 这是
-# DSH 对 bundle patch 的硬性要求，所以第二个条目写 'dsh-concierge/routing'。
+# Inserted ids must start with the package name plus a colon, and each module
+# name must be this package or one of its exports - that is why the second
+# entry is 'dsh-concierge/routing'.
+#
+# Keep this file ASCII: it is parsed as YAML before anything else runs, and a
+# mangled byte here silently drops an entry instead of reporting an error.
 - insert:
     - id: dsh-concierge
       name: 'dsh-concierge'

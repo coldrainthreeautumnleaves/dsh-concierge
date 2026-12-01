@@ -288,6 +288,21 @@ function zodShapeFrom(schema) {
   return shape
 }
 
+/* 给模型名加一道渠道标记。
+ *
+ * 网关自己也会列出同名的模型，显示成「Claude Haiku 4.5 · codeflow」。那条是
+ * 直连网关的，Claude 系会被上游 403；我们这条走 Claude Code 命令行，是通的。
+ * 两个名字一样的话，用户在列表里挑中的多半是坏的那条，还以为插件坏了。
+ *
+ * 已经在名字里带 Claude Code 的就不重复加。
+ */
+function withChannel(name) {
+  const text = String(name || '')
+  if (!text) return text
+  if (/claude\s*code/i.test(text)) return text
+  return text + ' · Claude Code'
+}
+
 /* 把 Claude 报上来的工具名还原成 DSH 认识的那个。
  *
  * 为什么需要：SDK 把 MCP 工具挂成 `mcp__<server>__<tool>`，而 DSH 只认识
@@ -439,8 +454,14 @@ export class ClaudeCodeAdapter {
     return {
       provider,
       id: model,
-      // 名字优先用网关给的 label；没有就从 id 末段生成一个能看的。
-      name: (found && found.label) || prettyModelName(model),
+      // 名字后面加一道渠道标记。
+      //
+      // 必须加：网关自己也提供同名的模型（显示成「Claude Haiku 4.5 · codeflow」），
+      // 而那条路是直连网关的，Claude 系会 403。两条在列表里长得一模一样，
+      // 用户挑中的多半是坏的那条，然后以为是插件的问题。
+      //
+      // 加上「· Claude Code」之后，能选的两条一眼就分得开。
+      name: withChannel((found && found.label) || prettyModelName(model)),
       inputModalities: ['text'],
       context: { contextWindow: reported > 0 ? reported : DEFAULT_CONTEXT_WINDOW },
     }
@@ -499,7 +520,9 @@ export class ClaudeCodeAdapter {
     return (Array.isArray(models) ? models : []).map((model) => ({
       provider,
       id: model.id,
-      name: model.label || model.id,
+      // 和 resolveModel 保持同一套命名，否则选择器显示一个名字、
+      // 选中之后底栏显示另一个，用户会以为是两个模型。
+      name: withChannel(model.label || model.id),
       inputModalities: ['text'],
       ...(Number(model.contextLength) > 0 ? { contextWindow: Number(model.contextLength) } : {}),
     }))

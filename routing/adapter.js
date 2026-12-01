@@ -288,6 +288,30 @@ function zodShapeFrom(schema) {
   return shape
 }
 
+/* 把 Claude 报上来的工具名还原成 DSH 认识的那个。
+ *
+ * 为什么需要：SDK 把 MCP 工具挂成 `mcp__<server>__<tool>`，而 DSH 只认识
+ * 自己给出的 `tool`。不还原的话，模型调了工具、DSH 那边一张卡片都不出现。
+ *
+ * 判断顺序：先看是不是原样，再看有没有 mcp__ 前缀且尾巴对得上，最后才看
+ * 纯后缀 —— 最后这条是给那些 server 名里带连字符、前缀切不干净的版本兜底。
+ * 认不出来就返回空，调用方据此判定「这是 Claude 自己的工具」。
+ */
+function originalToolName(name, known) {
+  if (!name) return ''
+  if (known.has(name)) return name
+  const parts = String(name).split('__')
+  if (parts.length >= 3 && parts[0] === 'mcp') {
+    // mcp__<server>__<tool>：工具名是最后一段，但工具名本身可能带 __
+    const tool = parts.slice(2).join('__')
+    if (known.has(tool)) return tool
+  }
+  for (const candidate of known) {
+    if (String(name).endsWith('__' + candidate)) return candidate
+  }
+  return ''
+}
+
 /* 把 DSH 这一轮的 tools 做成一个 MCP server。
  *
  * 没有工具、或者宿主没给执行入口时返回 undefined —— 不挂空 server，
@@ -702,13 +726,22 @@ export class ClaudeCodeAdapter {
           if (block.type === 'tool_use' && block.name) {
             // 只转发我们自己挂上去的工具。Claude 的内建工具由它自己执行，
             // 交给 DSH 会变成一次凭空多出来的调用。
-            if (!ourTools.has(block.name)) continue
+            //
+            // 名字要按「原始名」比：SDK 会把 MCP 工具挂成
+            // mcp__<server>__<tool>，直接拿它比永远对不上。
+            const original = originalToolName(block.name, ourTools)
+            if (process.env.DSH_CLAUDE_DEBUG === '1') {
+              console.log(`[claude-code] tool_use: ${block.name} → ${original || '（不是我们的）'}`)
+            }
+            if (!original) continue
             const id = String(block.id || '')
             if (!id || emittedCalls.has(id)) continue
             emittedCalls.add(id)
             // 真正的工具调用块，不再降级成一行思考。DSH 看到它才会去执行，
             // 也才会把结果作为 tool 消息记进会话 —— 换模型时那份记录还在。
-            push(writer.toolCall(block.id, block.name, block.input))
+            //
+            // 用原始名而不是 mcp__ 前缀那个：DSH 只认识自己给的名字。
+            push(writer.toolCall(block.id, original, block.input))
           }
         }
         // 没收到增量才补，收到过就不再重复。

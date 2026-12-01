@@ -25,30 +25,6 @@
  */
 
 import { mkdir } from 'node:fs/promises'
-/* Claude Agent SDK 的两个符号，只在「把 DSH 工具交给 Claude Code」时用到。
- *
- * 动态导入的理由和 resident.js 里一样：这个包只有路由用得到，装不上时
- * 路由应该自己降级（没有工具转接，但模型照样能对话），而不是在加载阶段
- * 就把整个插件链拖垮。 */
-let sdkToolsReady = false
-let sdkCreateServer = null
-let sdkToolFn = null
-
-async function loadSdkTools() {
-  if (sdkToolsReady) return { createSdkMcpServer: sdkCreateServer, tool: sdkToolFn }
-  sdkToolsReady = true
-  try {
-    const mod = await import('@anthropic-ai/claude-agent-sdk')
-    sdkCreateServer = mod.createSdkMcpServer || null
-    sdkToolFn = mod.tool || null
-  } catch {
-    // 没有 SDK 就不转接工具，模型仍然能对话 —— 只是用不上 DSH 自己的工具。
-    sdkCreateServer = null
-    sdkToolFn = null
-  }
-  return { createSdkMcpServer: sdkCreateServer, tool: sdkToolFn }
-}
-import { z } from 'zod'
 import { SANDBOX_DIR, takeSession, peekSession, dropSession } from './cli-session.js'
 import { createToolBridge } from './mcp-bridge.js'
 
@@ -266,28 +242,6 @@ function systemText(messages) {
   return parts.join('\n\n')
 }
 
-/* 把 DSH 的 JSON Schema 转成 zod 的原始形状。
- *
- * SDK 的 tool() 只收 zod，而 DSH 给的是 JSON Schema。只需要覆盖我们工具
- * 真正用到的类型：string / number / boolean / array / object。没见过的类型
- * 退化成「任意值」而不是报错 —— 少一个类型约束，总好过整组工具挂掉。 */
-function zodShapeFrom(schema) {
-  const properties = (schema && schema.properties) || {}
-  const required = new Set(Array.isArray(schema && schema.required) ? schema.required : [])
-  const shape = {}
-  for (const [key, spec] of Object.entries(properties)) {
-    const type = spec && spec.type
-    let field
-    if (type === 'number' || type === 'integer') field = z.number()
-    else if (type === 'boolean') field = z.boolean()
-    else if (type === 'array') field = z.array(z.string())
-    else if (type === 'object') field = z.record(z.string(), z.unknown())
-    else field = z.string()
-    if (spec && typeof spec.description === 'string') field = field.describe(spec.description)
-    shape[key] = required.has(key) ? field : field.optional()
-  }
-  return shape
-}
 
 /* 给模型名加一道渠道标记。
  *
@@ -328,45 +282,6 @@ function originalToolName(name, known) {
   return ''
 }
 
-/* 把 DSH 这一轮的 tools 做成一个 MCP server。
- *
- * 没有工具、或者宿主没给执行入口时返回 undefined —— 不挂空 server，
- * 那只会给模型多一份「什么也做不了」的噪音。 */
-async function buildToolServer(tools) {
-  const list = Array.isArray(tools) ? tools : []
-  const usable = list.filter((t) => t && typeof t.name === 'string' && t.name)
-  if (usable.length === 0) return null
-
-  const sdk = await loadSdkTools()
-  // 没有 SDK 就不转接工具。模型照样能对话，只是看不见 DSH 的工具。
-  if (typeof sdk.tool !== 'function' || typeof sdk.createSdkMcpServer !== 'function') return null
-
-  const definitions = []
-  for (const spec of usable) {
-    const description = typeof spec.description === 'string' ? spec.description : spec.name
-    const shape = zodShapeFrom(spec.parameters)
-    definitions.push(
-      sdk.tool(spec.name, description, shape, async (args) => {
-        // 执行交回 DSH：adapter 自己不知道工具怎么跑，宿主知道。
-        // 这里不 await 结果内容以外的任何东西，也不吞错 —— 工具失败要让
-        // 模型看见，它才有机会换个做法。
-        const run = spec.execute
-        if (typeof run !== 'function') {
-          return { content: [{ type: 'text', text: `工具 ${spec.name} 没有可用的执行入口` }], isError: true }
-        }
-        try {
-          const value = await run(args)
-          const text = typeof value === 'string' ? value : JSON.stringify(value)
-          return { content: [{ type: 'text', text: text || '（没有输出）' }] }
-        } catch (error) {
-          return { content: [{ type: 'text', text: String((error && error.message) || error) }], isError: true }
-        }
-      }),
-    )
-  }
-
-  return sdk.createSdkMcpServer({ name: 'dsh-tools', version: '1.0.0', tools: definitions })
-}
 
 /* 把 SDK 的失败原因翻成 DSH 认识的错误码。
  *

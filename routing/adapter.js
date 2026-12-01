@@ -834,10 +834,20 @@ export class ClaudeCodeAdapter {
     // 收尾块（关掉还开着的 text 块）在流式循环之后已经发过了，这里不再重复。
     if (!result.ok) {
       dropSession(model, cwd)
-      yield {
-        type: 'finish',
-        reason: { kind: 'error', failure: { code: 'AGENT', message: String((result.error && result.error.message) || result.error || '会话失败') } },
-      }
+      // 三个字段都要看：cli-session 在「上游报错」时给的是 failure，
+      // 在「进程起不来」时给的是 error，被中止时两个都没有。
+      // 之前只读 error，于是上游明明报了 403，界面上只显示「会话失败」，
+      // 真实原因被吞掉了 —— 那是最难查的一种错。
+      const text = String(
+        result.failure
+        || (result.error && result.error.message)
+        || result.error
+        || '会话失败',
+      )
+      const code = result.status
+        ? errorCodeOf({ api_error_status: result.status, result: text })
+        : 'AGENT'
+      yield { type: 'finish', reason: { kind: 'error', failure: { code, message: text } } }
       return
     }
 

@@ -183,9 +183,63 @@ class CliSession {
       this.started = true
     }
 
+    // CLI 发来的控制请求必须回，否则它会一直等。
+    //
+    // 我们是用 --permission-mode bypassPermissions 起的进程，语义就是
+    // 「都允许」，所以这里统一放行。不回的话 CLI 卡在等应答上，
+    // 表现和「会话失败」一模一样，很难查。
+    if (msg.type === 'control_request') {
+      this.answerControl(msg)
+      return
+    }
+
     // 迟到的、属于别的轮次的消息：只记时间，不结算、不转发。
     const handler = this.pending
     if (handler) handler(msg)
+  }
+
+  /* 回应一个控制请求。 */
+  answerControl(msg) {
+    const request = msg.request || {}
+    const subtype = request.subtype || ''
+    const requestId = msg.request_id || ''
+    if (!requestId || !this.child) return
+
+    // 工具授权：放行，并把原参数原样带回（CLI 要求 updatedInput 与请求一致）
+    const response = subtype === 'can_use_tool'
+      ? { behavior: 'allow', updatedInput: request.input }
+      : {}
+
+    try {
+      this.child.stdin.write(JSON.stringify({
+        type: 'control_response',
+        response: { subtype: 'success', request_id: requestId, response },
+      }) + '\n')
+    } catch { /* 进程没了就算了 */ }
+  }
+
+  /* 把失败帧翻成一句能定位问题的话。
+   *
+   * 为什么值得费这个劲：CLI 的失败帧经常只有 is_error，result 是空的，
+   * subtype 也只是 error_during_execution 这种没信息量的值。那时候界面上
+   * 只剩一句「会话失败」，既不知道是上游拒绝、额度用完，还是进程死了。
+   * 把能拿到的线索都拼上，下次出问题至少有个方向。 */
+  describeFailure(msg) {
+    const parts = []
+    const text = typeof msg.result === 'string' ? msg.result.trim() : ''
+    if (text) parts.push(text)
+    const subtype = msg.subtype && msg.subtype !== 'success' ? String(msg.subtype) : ''
+    if (subtype && !text.includes(subtype)) parts.push(`[${subtype}]`)
+    if (Number(msg.api_error_status) > 0) parts.push(`HTTP ${msg.api_error_status}`)
+    if (Number(msg.num_turns) > 0) parts.push(`第 ${msg.num_turns} 轮`)
+    if (msg.is_error === true && !text) {
+      // 没有正文时才去翻 stderr，那是最后的线索
+      const tail = String(this.stderr || '').trim().slice(-300)
+      const stray = String(this.stray || '').trim().slice(-200)
+      if (tail) parts.push(tail)
+      else if (stray) parts.push(stray)
+    }
+    return parts.length ? parts.join('  ') : 'CLI 报了失败但没给原因'
   }
 
   /* 让当前这一轮失败。 */
@@ -262,7 +316,10 @@ class CliSession {
             resolve({
               ok: !failed,
               result: msg,
-              failure: failed ? (msg.result || msg.subtype || '会话失败') : '',
+              // 失败原因要尽量凑全。以前只取 msg.result，它为空时就落到一句
+              // 「会话失败」—— 用户看到的是这句话，我们查的时候也是这句话，
+              // 什么线索都没有。现在把 subtype、轮数、stderr 尾巴都带上。
+              failure: failed ? this.describeFailure(msg) : '',
               status: Number(msg.api_error_status) || 0,
             })
           }

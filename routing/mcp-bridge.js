@@ -202,11 +202,20 @@ export function createToolBridge(tools) {
 
     /* CLI 的 --mcp-config 要的东西。
      * timeout 必须给：CLI 对长时间不返回的 MCP 调用有它自己的上限，
-     * 不显式给的话跑构建、跑测试那种长工具会被它掐掉。 */
+     * 不显式给的话跑构建、跑测试那种长工具会被它掐掉。
+     *
+     * 服务器名**不能正好是 dsh**。
+     *
+     * CLI 把工具挂成 mcp__<服务器名>__<工具名>。实测 codeflow 对这个位置
+     * 恰好是 dsh 的请求回 403，其它名字都正常：
+     *   mcp__dsh__x               403
+     *   mcp__concierge__x         200
+     *   mcp__dsh-concierge__x     200
+     * 换个名字没有代价，就换了。 */
     config() {
       return {
         mcpServers: {
-          dsh: {
+          concierge: {
             type: 'http',
             url: this.url(),
             headers: { [KEY_HEADER]: key },

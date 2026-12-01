@@ -333,17 +333,34 @@ export class ClaudeCodeAdapter {
     return { id: provider, name: 'Claude Code' }
   }
 
-  /* 重试策略交给宿主默认值：这条链路每次都是真的起一个会话，自动重试只会
-   * 把一次失败变成几次。 */
+  /* 重试策略：不重试，但必须返回**完整**的结构。
+   *
+   * 宿主拿到这个对象之后直接用 policy.retryableCodes.includes(...)，
+   * 少给一个字段就是 undefined.includes —— 整轮直接失败，
+   * 而且报错只说「Cannot read properties of undefined」，看不出是这里。 */
   providerRetryPolicy() {
-    // 不重试。
+    // 不重试，但要给**完整**的策略对象。
     //
-    // Claude Code 自己会重试它发出去的请求（429、5xx 都有退避）。宿主这边
-    // 再包一层重试，同一个请求就被打两遍 —— 额度烧双份，而且用户看到的
-    // 等待时间是两层退避叠加起来的。
+    // 这里踩过一个坑：只返回 { maxRetries: 0 } 会让宿主崩在
+    // 「Cannot read properties of undefined (reading 'includes')」——
+    // 它读的是 policy.retryableCodes.includes(...)，缺这个字段就是 undefined。
     //
-    // 真的失败了就把错误交回去，让用户看见原因，而不是闷头再试一次。
-    return { maxRetries: 0 }
+    // 宿主要的结构是 ResolvedRetryPolicy：mode + maxRetries + retryableCodes
+    // + 三个退避参数。少一个都不行。
+    //
+    // 为什么不重试：Claude Code 自己会对它发出去的请求做退避重试，宿主这边
+    // 再包一层，同一个请求就被打两遍 —— 额度烧双份，等待时间也是两层叠加。
+    // 真失败了就把错误交回去，让用户看见原因。
+    return {
+      mode: 'normal',
+      maxRetries: 0,
+      // 空的也行：maxRetries 是 0 时这个数组不会被真正用到。
+      // 但字段必须在，否则上面那个报错还会出现。
+      retryableCodes: [],
+      initialDelayMs: 500,
+      maxDelayMs: 10_000,
+      jitterRatio: 0.1,
+    }
   }
 
 /* 把模型 id 解析成一个 DSH 认的模型描述。

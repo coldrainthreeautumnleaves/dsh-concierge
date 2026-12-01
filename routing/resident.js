@@ -11,7 +11,33 @@
  * 所以模型路由还是走 magpie 那套，这点实测确认过。
  */
 
-import { query } from '@anthropic-ai/claude-agent-sdk'
+/* Claude Agent SDK。
+ *
+ * 用动态导入而不是顶层 import：这个包只有路由用得到，万一没装上
+ * （比如用户装的是精简版、或者 npm 安装时跳过了可选依赖），路由应该
+ * 自己报错、自己不可用，而不是在加载阶段就把整个插件链拖垮。
+ *
+ * 顶层 import 的失败发生在模块求值之前 —— 那时主插件可能已经加载了，
+ * 也可能还没，取决于加载顺序，这种不确定性不能留。 */
+let sdkQuery = null
+let sdkError = null
+let sdkLoaded = false
+
+async function loadSdk() {
+  if (sdkLoaded) return { query: sdkQuery, error: sdkError }
+  sdkLoaded = true
+  try {
+    const mod = await import('@anthropic-ai/claude-agent-sdk')
+    sdkQuery = mod.query
+    if (typeof sdkQuery !== 'function') {
+      sdkError = 'claude-agent-sdk 里没有 query 导出'
+      sdkQuery = null
+    }
+  } catch (error) {
+    sdkError = `装不上 claude-agent-sdk：${error && error.message ? error.message : String(error)}`
+  }
+  return { query: sdkQuery, error: sdkError }
+}
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -70,7 +96,11 @@ class ResidentSession {
    * 比杀进程干净：它让当前这一轮停下来，会话本身还活着，下一轮能接着用。 */
   async createConsumer() {
     try {
-      const q = query({
+      // 先确保 SDK 能加载。装不上就在这里抛，路由自己不可用，
+      // 主插件的其他功能不受影响。
+      const sdk = await loadSdk()
+      if (!sdk.query) throw new Error(sdk.error || 'claude-agent-sdk 不可用')
+      const q = sdk.query({
         prompt: this.input,
         options: {
           cwd: this.cwd,

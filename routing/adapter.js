@@ -25,7 +25,29 @@
  */
 
 import { mkdir } from 'node:fs/promises'
-import { createSdkMcpServer, tool as sdkTool } from '@anthropic-ai/claude-agent-sdk'
+/* Claude Agent SDK 的两个符号，只在「把 DSH 工具交给 Claude Code」时用到。
+ *
+ * 动态导入的理由和 resident.js 里一样：这个包只有路由用得到，装不上时
+ * 路由应该自己降级（没有工具转接，但模型照样能对话），而不是在加载阶段
+ * 就把整个插件链拖垮。 */
+let sdkToolsReady = false
+let sdkCreateServer = null
+let sdkToolFn = null
+
+async function loadSdkTools() {
+  if (sdkToolsReady) return { createSdkMcpServer: sdkCreateServer, tool: sdkToolFn }
+  sdkToolsReady = true
+  try {
+    const mod = await import('@anthropic-ai/claude-agent-sdk')
+    sdkCreateServer = mod.createSdkMcpServer || null
+    sdkToolFn = mod.tool || null
+  } catch {
+    // 没有 SDK 就不转接工具，模型仍然能对话 —— 只是用不上 DSH 自己的工具。
+    sdkCreateServer = null
+    sdkToolFn = null
+  }
+  return { createSdkMcpServer: sdkCreateServer, tool: sdkToolFn }
+}
 import { z } from 'zod'
 import { SANDBOX_DIR, takeSession, peekSession, dropSession } from './resident.js'
 
@@ -270,17 +292,21 @@ function zodShapeFrom(schema) {
  *
  * 没有工具、或者宿主没给执行入口时返回 undefined —— 不挂空 server，
  * 那只会给模型多一份「什么也做不了」的噪音。 */
-function buildToolServer(tools) {
+async function buildToolServer(tools) {
   const list = Array.isArray(tools) ? tools : []
   const usable = list.filter((t) => t && typeof t.name === 'string' && t.name)
   if (usable.length === 0) return null
+
+  const sdk = await loadSdkTools()
+  // 没有 SDK 就不转接工具。模型照样能对话，只是看不见 DSH 的工具。
+  if (typeof sdk.tool !== 'function' || typeof sdk.createSdkMcpServer !== 'function') return null
 
   const definitions = []
   for (const spec of usable) {
     const description = typeof spec.description === 'string' ? spec.description : spec.name
     const shape = zodShapeFrom(spec.parameters)
     definitions.push(
-      sdkTool(spec.name, description, shape, async (args) => {
+      sdk.tool(spec.name, description, shape, async (args) => {
         // 执行交回 DSH：adapter 自己不知道工具怎么跑，宿主知道。
         // 这里不 await 结果内容以外的任何东西，也不吞错 —— 工具失败要让
         // 模型看见，它才有机会换个做法。
@@ -299,7 +325,7 @@ function buildToolServer(tools) {
     )
   }
 
-  return createSdkMcpServer({ name: 'dsh-tools', version: '1.0.0', tools: definitions })
+  return sdk.createSdkMcpServer({ name: 'dsh-tools', version: '1.0.0', tools: definitions })
 }
 
 export class ClaudeCodeAdapter {
@@ -493,7 +519,7 @@ export class ClaudeCodeAdapter {
       // 工具这一轮才拿得到（宿主每轮传 options.tools），而常驻会话是跨轮复用的。
       // 会话已经建好、工具列表又变了的话，只能重建 —— 旧进程里没有这些工具，
       // 硬塞进去它也看不见。
-      const tools = buildToolServer(options && options.tools)
+      const tools = await buildToolServer(options && options.tools)
       const toolsKey = tools ? 'with-tools' : 'no-tools'
       // 工作目录决定会话身份（keyOf = model + cwd）。
       //

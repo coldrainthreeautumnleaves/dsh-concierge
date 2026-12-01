@@ -1,4 +1,17 @@
 # dsh-concierge: settings page that checks app and plugin updates.
+#
+# 两个插件条目：
+#   dsh-concierge          维护中心本体（设置页、壁纸、知识库、提示词、自动记忆）
+#   dsh-concierge:routing  路由（本地网关探测、Claude Code 模型切换）
+#
+# 两者代码完全分开：routing/ 是一个独立的 Cordis 插件，有自己的 inject 和
+# apply，界面也通过 window.__dshConcierge.registerTab 挂进来，不共享任何
+# 内部状态。拆开或禁用其中一个，另一个照常工作。
+#
+# 插入的 id 必须以包名加冒号开头，模块名必须是本包或本包的导出 —— 这是
+# DSH 对 bundle patch 的硬性要求，所以第二个条目写 'dsh-concierge/routing'。
 - insert:
     - id: dsh-concierge
       name: 'dsh-concierge'
+    - id: 'dsh-concierge:routing'
+      name: 'dsh-concierge/routing'

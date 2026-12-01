@@ -1,12 +1,14 @@
 {
   "name": "dsh-concierge",
-  "version": "0.34.0",
+  "version": "0.35.0-beta.1",
   "description": "Maintenance center for DeepSeek Harness: checks the desktop app feed and installed plugin updates, updates and rolls back plugins, watches GitHub sources, and keeps long chats smooth.",
   "type": "module",
   "main": "index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./routing": "./routing/index.js",
+    "./routing/client": "./routing/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -22,7 +24,8 @@
     "CHANGELOG.md",
     "LICENSE",
     "assets",
-    "screenshots.json"
+    "screenshots.json",
+    "routing"
   ],
   "keywords": [
     "deepseek",
@@ -36,7 +39,8 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "webwallgl": "^3.1.1"
+    "webwallgl": "^3.1.1",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.332"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

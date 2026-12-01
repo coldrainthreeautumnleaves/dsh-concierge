@@ -477,7 +477,17 @@ export function takeSession(model, cwd, systemPrompt, mcpConfig, toolsKey) {
     const sameTools = existing.toolsKey === nextTools
     const samePrompt = existing.systemPrompt === String(systemPrompt || '')
     if (sameTools && samePrompt) return existing
-    // 变了就重建：不重建的话新工具它永远看不见
+    // 变了就重建：不重建的话新工具它永远看不见。
+    //
+    // 但重建的代价很大 —— 新进程没有缓存，第一轮要重新写两万多个 token，
+    // 实测冷启动六十多秒。所以这里留一行日志：如果它每轮都在重建，
+    // 说明上游（DSH 的注入内容）在抖，那才是「怎么这么慢」的真凶。
+    if (process.env.DSH_CLAUDE_DEBUG === '1') {
+      const why = []
+      if (!sameTools) why.push('工具变了')
+      if (!samePrompt) why.push('系统提示变了')
+      console.log(`[claude-code] 重建会话（${why.join('、')}）—— 这一轮是冷启动，会明显变慢`)
+    }
     existing.close()
     pool.delete(key)
   }

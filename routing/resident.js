@@ -159,8 +159,12 @@ class ResidentSession {
           //
           // 用 preset 打底再 append：完全替换会丢掉 Claude Code 自己的工具说明，
           // 那些是它能用 Bash/Read 的前提。
+          //
+          // snapshot: false 是必须的。默认行为是 CLI 在第一次请求时把系统提示
+          // 记进会话文件，之后每次续接都回放那一份 —— 用户在 Concierge 里改了
+          // 记忆或提示词，Claude 那边收到的还是旧的，而且不会有任何报错。
           ...(this.systemPrompt
-            ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: this.systemPrompt } }
+            ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: this.systemPrompt, snapshot: false } }
             : {}),
           // DSH 自己的工具（concierge_remember 等）做成 MCP server 挂进来，
           // 否则 Claude 一个都调不到，记忆写入对它是断的。

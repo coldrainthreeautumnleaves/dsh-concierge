@@ -511,7 +511,7 @@ export class ClaudeCodeAdapter {
           type: 'finish',
           reason: {
             kind: 'error',
-            error: {
+            failure: {
               code: 'EMPTY_PROMPT',
               message: `这一轮没有可发送的内容（${list.length} 条消息：${detail || '空'}）`,
             },
@@ -633,6 +633,24 @@ export class ClaudeCodeAdapter {
     let failureCode = 'AGENT'
     // result 里带回来的用量，等这一轮结算完再发出去（原因见下面 usage 那一段）
     let pendingUsage = null
+    // 这一条 assistant 期间有没有收到过 text_delta。没有就说明 CLI 没发增量，
+    // 得用完整消息兜底，否则用户看到空回复。
+    // 用局部变量而不是实例字段：多个会话可能同时在跑，实例字段会串。
+    let deltaSinceAssistant = false
+    // 这一轮我们挂了哪些工具，以及已经发过 tool-call 的 id。
+    //
+    // 为什么要过滤：Claude Code 有一整套自己的内建工具（Bash/Read/Edit…），
+    // 那些它自己执行、自己回答，DSH 不该看见，更不该当成 step 边界去调度。
+    // 只有名字在我们这一轮 tools 里的，才是要交给 DSH 跑的。
+    //
+    // 为什么要去重：同一条 tool_use 可能因为消息分片出现两次。重复发
+    // tool-call 会让宿主那边收到两个同名同 id 的调用，卡片画两遍。
+    const ourTools = new Set(
+      (Array.isArray(options && options.tools) ? options.tools : [])
+        .map((t) => t && t.name)
+        .filter((n) => typeof n === 'string' && n),
+    )
+    const emittedCalls = new Set()
     const askPromise = session.ask(prompt, (msg) => {
       // 增量：SDK 开了 includePartialMessages 之后，每来一小段文字都会有一条
       // stream_event。这里立刻推给队列，界面才能逐字长出来。
@@ -642,6 +660,7 @@ export class ClaudeCodeAdapter {
       if (msg.type === 'stream_event' && msg.event) {
         const ev = msg.event
         if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) {
+          deltaSinceAssistant = true
           push(writer.append('text', ev.delta.text))
         }
         return
@@ -672,15 +691,56 @@ export class ClaudeCodeAdapter {
         }
         // 开了增量之后，assistant 消息是「这一段的完整版」，文字已经逐字发过了，
         // 不能再整段重发一遍（会重复）。这里只处理工具调用。
+        //
+        // 但有一种情况必须补发：CLI 不发增量。某些版本/配置下
+        // include-partial-messages 不生效，只给完整消息 —— 那时候如果这里
+        // 也不发，用户看到的是一条空回复，而模型明明回答了。
+        // 判断依据是这一条 assistant 期间有没有收到过 text_delta。
+        let sawDelta = false
         for (const block of msg.message.content) {
           if (!block) continue
           if (block.type === 'tool_use' && block.name) {
+            // 只转发我们自己挂上去的工具。Claude 的内建工具由它自己执行，
+            // 交给 DSH 会变成一次凭空多出来的调用。
+            if (!ourTools.has(block.name)) continue
+            const id = String(block.id || '')
+            if (!id || emittedCalls.has(id)) continue
+            emittedCalls.add(id)
             // 真正的工具调用块，不再降级成一行思考。DSH 看到它才会去执行，
             // 也才会把结果作为 tool 消息记进会话 —— 换模型时那份记录还在。
             push(writer.toolCall(block.id, block.name, block.input))
           }
         }
+        // 没收到增量才补，收到过就不再重复。
+        if (!deltaSinceAssistant) {
+          const text = msg.message.content
+            .filter((b) => b && b.type === 'text' && typeof b.text === 'string' && b.text)
+            .map((b) => b.text)
+            .join('')
+          if (text) push(writer.append('text', text))
+        }
+        deltaSinceAssistant = false
       }
+      // CLI 正在重试上游请求。
+      //
+      // 这个帧平时看不见，但它正是「界面卡住不动」最常见的成因：CLI 拿到
+      // 429/5xx/首字节超时之后会按退避重试，重试期间一个 token 都不发。
+      // 用户看到的是「正在分析请求」一动不动，以为死了。
+      //
+      // 把它写进思考轨，用户就知道是在等重试，而不是卡死。no_response 说明
+      // 上游连响应头都没给，那种最值得说出来。
+      if (msg.type === 'system' && msg.subtype === 'api_retry') {
+        const attempt = Number(msg.attempt) || 0
+        const max = Number(msg.max_retries) || 0
+        const delay = Math.round((Number(msg.retry_delay_ms) || 0) / 1000)
+        const status = msg.error_status == null ? '无响应' : `HTTP ${msg.error_status}`
+        const waited = msg.no_response && Number(msg.no_response.waited_ms)
+          ? `，上一轮等了 ${Math.round(msg.no_response.waited_ms / 1000)} 秒没等到响应`
+          : ''
+        push(writer.append('reasoning',
+          `上游出错（${status}）${waited}。正在第 ${attempt}/${max} 次重试，等 ${delay} 秒。`))
+      }
+
       // 工具执行结果不在这里回传。DSH 的 StreamChunk 协议没有 tool-result
       // 块，工具结果是 session 里的一条 tool/result 消息，由宿主执行完自己写。
       // 我们这边让宿主「只记录不重跑」（见 index.js 的 tools/pre-execute 拦截）。

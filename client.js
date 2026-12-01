@@ -11508,15 +11508,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         renderTemplateCard(),
         renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
-        // 自动记忆整块先不显示。
-        //
-        // 后端（归档、蒸馏、入库）都写好了，链路也验证过，但「静默到期自动
-        // 触发」这一步还没在真机上跑到过 —— 见 docs/PLAN-0.35.0-FINAL.md。
-        // 没跑通过的功能摆在设置里，用户配好了也不会发生任何事，那比没有更糟。
-        //
-        // 想放出来：把下面这行换成 renderAutoMemoryCard()，
-        // 并去掉 autoMemoryTesting 那条说明。
-        // renderAutoMemoryCard(),
+        renderAutoMemoryCard(),
         renderKbCard(),
         renderIndexCard(),
         confirmModal,
@@ -16604,17 +16596,10 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       apply(ctx) {
 
         const slots = ctx.slots || (typeof ctx.get === 'function' ? ctx.get('slots') : null)
-        // 「路由」标签页暂时不挂。
-        //
-        // 路由还没开发完（见 docs/PLAN-0.35.0-FINAL.md），这一版先不给用户看 ——
-        // 一个半成品的入口比没有入口更糟：点进去是空的选择器，用户会以为插件坏了。
-        //
-        // 代码和挂载函数都留着，注释掉这一行就回来了。后端那两个插件条目也照常
-        // 加载，所以模型列表、切换模型这些能力不受影响，只是没有那个标签页。
-        //
-        // try { mountRoutingTab() } catch (error) {
-        //   console.warn('[dsh-concierge] 路由标签挂载失败：' + (error && error.message ? error.message : error))
-        // }
+        // 挂上「路由」标签页。它自己判断时机，不阻塞这里。
+        try { mountRoutingTab() } catch (error) {
+          console.warn('[dsh-concierge] 路由标签挂载失败：' + (error && error.message ? error.message : error))
+        }
 
         // Access `locale` through get(): a service not named in `inject` throws on property access.
 

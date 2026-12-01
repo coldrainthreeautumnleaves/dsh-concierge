@@ -610,6 +610,29 @@ export class ClaudeCodeAdapter {
         return
       }
       if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
+        // 单次 API 请求的用量。
+        //
+        // 必须是这一条 assistant 的 usage，不能等 result 里那份 ——
+        // result.usage 是整个回合的累计值，一轮里有几次工具调用就有几个
+        // step，累计值会把 cacheRead 加好几遍。实测一个 3 次工具调用的
+        // 回合：result 报 cacheRead 34150，而每一步真实只有几千，算出来的
+        // 命中率被拉到 66%，和实际的 99% 差得离谱。
+        //
+        // DSH 的 token 表把 input + cacheRead + cacheWrite 当作**一次请求**
+        // 的提示占用，喂累计值会让它算出超过上下文窗口的数字，然后 clamp
+        // 成假的 100%。所以这里每次 assistant 消息覆盖一次，最后留下的
+        // 就是最后那一步 —— 那才是「这一轮最后看到的上下文规模」。
+        if (msg.message.usage) {
+          const u = msg.message.usage
+          pendingUsage = {
+            inputTokens: Number(u.input_tokens) || 0,
+            outputTokens: Number(u.output_tokens) || 0,
+            cacheReadTokens: Number(u.cache_read_input_tokens) || 0,
+            cacheWriteTokens: Number(u.cache_creation_input_tokens) || 0,
+          }
+          pendingUsage.totalTokens = pendingUsage.inputTokens + pendingUsage.outputTokens
+            + pendingUsage.cacheReadTokens + pendingUsage.cacheWriteTokens
+        }
         // 开了增量之后，assistant 消息是「这一段的完整版」，文字已经逐字发过了，
         // 不能再整段重发一遍（会重复）。这里只处理工具调用。
         for (const block of msg.message.content) {
@@ -637,7 +660,11 @@ export class ClaudeCodeAdapter {
       //
       // 不能 push 进队列：result 到达时，收尾往往已经触发、队列已关，
       // push 进去没人消费。这里只记下来，等 outcome 结算后由主循环发。
-      if (msg.type === 'result' && msg.usage) {
+      //
+      // ⚠️ 只当兜底：result.usage 是整个回合的累计值，上面按 assistant 消息
+      // 逐条记下来的才是单次请求的真实值。只有在一条 assistant 都没带
+      // usage 时才用它。
+      if (msg.type === 'result' && msg.usage && !pendingUsage) {
         const u = msg.usage
         pendingUsage = {
           inputTokens: Number(u.input_tokens) || 0,

@@ -118,6 +118,19 @@ class ResidentSession {
           model: this.model,
           permissionMode: 'bypassPermissions',
           settingSources: ['user', 'project', 'local'],
+          // 提示词缓存放 1 小时。
+          //
+          // Claude 的缓存默认只活 5 分钟 —— 用户读完一段回答、去开个会再回来，
+          // 上一轮写好的缓存已经过期，下一轮要把整个前缀重新写一遍，那正是
+          // 我们看到的「冷启动十几秒」。拉到 1 小时，这个窗口放大 12 倍，
+          // 常见的对话间隔就都落在缓存有效期内了。
+          //
+          // 代价：1 小时的缓存写入费率比 5 分钟高。我们是长会话、长间隔的
+          // 场景，命中一次省下的远超多付的写入费。
+          env: {
+            ...process.env,
+            ENABLE_PROMPT_CACHING_1H: '1',
+          },
           // 把 DSH 组装好的系统提示词接进来。
           //
           // 不接的话 Claude 用的是 Claude Code 自带那一套 —— 用户在 Concierge

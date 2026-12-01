@@ -711,7 +711,6 @@ export class ClaudeCodeAdapter {
         // include-partial-messages 不生效，只给完整消息 —— 那时候如果这里
         // 也不发，用户看到的是一条空回复，而模型明明回答了。
         // 判断依据是这一条 assistant 期间有没有收到过 text_delta。
-        let sawDelta = false
         for (const block of msg.message.content) {
           if (!block) continue
           if (block.type === 'tool_use' && block.name) {

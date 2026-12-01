@@ -51,7 +51,10 @@ export function findClaude() {
 class CliSession {
   constructor(model, cwd) {
     this.model = model
-    this.cwd = cwd
+    // 必须兜底。DSH 不一定传 cwd —— 不给的话这里是 undefined，
+    // 后面 mkdir(undefined) 直接抛，spawn 也会退回到 DSH 自己的目录，
+    // 那意味着 Claude 的工具能碰到插件的源码。
+    this.cwd = cwd || SANDBOX_DIR
     this.child = null
     this.ready = null
     this.closed = false
@@ -350,7 +353,9 @@ class CliSession {
 const pool = new Map()
 
 function keyOf(model, cwd) {
-  return model + '\u0000' + (cwd || '')
+  // 和构造函数保持同一套兜底，否则「不传 cwd」和「传沙箱目录」会被当成
+  // 两个不同的会话，白起一个进程。
+  return model + '\u0000' + (cwd || SANDBOX_DIR)
 }
 
 function sweep(now) {

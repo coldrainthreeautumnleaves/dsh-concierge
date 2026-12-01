@@ -109,6 +109,12 @@ class CliSession {
         '-p',
         '--input-format', 'stream-json',
         '--output-format', 'stream-json',
+        // --verbose 不能省。
+        //
+        // 少了它 CLI 直接退出（退出码 1），stderr 写的是
+        //   "When using --print, --output-format=stream-json requires --verbose"
+        // 看起来像「启动失败」，实际只是漏了一个开关。它不是「多说点话」的意思，
+        // 是 stream-json 输出的前提条件。
         '--verbose',
         '--include-partial-messages',
         '--model', this.model,

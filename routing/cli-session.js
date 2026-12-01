@@ -93,8 +93,13 @@ class CliSession {
 
       // 系统提示：追加到 Claude Code 自己那套后面，而不是替换 ——
       // 替换会丢掉工具说明，它就不能用 Bash/Read 了。
+      //
+      // snapshot 必须关掉。CLI 默认把第一次请求的系统提示记进会话，之后
+      // 每次续接都回放那一份 —— 用户在 Concierge 里改了记忆或提示词，这边
+      // 收到的还是旧的，而且不会有任何报错。
       if (this.systemPrompt) {
         args.push('--append-system-prompt', this.systemPrompt)
+        args.push('--system-prompt-snapshot', 'off')
       }
 
       // 工具桥。CLI 只在启动时读一次，所以工具集变了要重建进程。

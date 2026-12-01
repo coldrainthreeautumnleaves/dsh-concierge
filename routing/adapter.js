@@ -460,6 +460,32 @@ export class ClaudeCodeAdapter {
       }
     }
 
+    // prompt 为空是「对话永远停在分析中」最常见的原因：SDK 收不到输入，
+    // 进程就一直挂着等，界面那边看起来就是在分析。这种情况必须立刻报错，
+    // 而不是把空字符串喂进去。
+    {
+      const probe = promptText(options && options.messages, { coldStart: !peekSession(model) })
+      if (!probe) {
+        const list = Array.isArray(options && options.messages) ? options.messages : []
+        const detail = list.map((m) => {
+          const kind = (m && m.source && m.source.kind) || '?'
+          const n = (Array.isArray(m && m.content) ? m.content : []).filter((b) => b && b.type === 'text').length
+          return `${m && m.role}/${kind}/${n}块`
+        }).join(' ')
+        yield {
+          type: 'finish',
+          reason: {
+            kind: 'error',
+            error: {
+              code: 'EMPTY_PROMPT',
+              message: `这一轮没有可发送的内容（${list.length} 条消息：${detail || '空'}）`,
+            },
+          },
+        }
+        return
+      }
+    }
+
     const signal = options && options.signal
 
     if (!model) {

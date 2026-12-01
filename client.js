@@ -7610,6 +7610,8 @@ window.addEventListener('resize', () => {
       autoMemoryToggle: '自动整理对话内容',
       autoMemoryNoModel: '还没选蒸馏用的模型。在上面选一个已经连上的，或者切到「自己填一个接口」。',
       autoMemoryNever: '还没运行过。',
+      autoMemoryPending: '{n} 个会话正在等静默，满 {m} 分钟就整理一次。',
+      autoMemoryIdle: '当前没有会话在等静默 —— 聊几句就会开始计时。',
       autoMemoryLast: '上次运行：{at}　{result}',
       autoMemoryWhere: '原文归档在：{dir}',
       autoMemoryModelTitle: '蒸馏用哪个模型',
@@ -8334,6 +8336,8 @@ window.addEventListener('resize', () => {
       autoMemoryToggle: 'File conversations automatically',
       autoMemoryNoModel: 'No model is selected for distilling yet. Pick one above, or switch to your own endpoint.',
       autoMemoryNever: 'Has not run yet.',
+      autoMemoryPending: '{n} sessions are waiting out their quiet period; each is filed after {m} minutes.',
+      autoMemoryIdle: 'No session is waiting right now — say something and the clock starts.',
       autoMemoryLast: 'Last run: {at}  {result}',
       autoMemoryWhere: 'Transcripts are archived in: {dir}',
       autoMemoryModelTitle: 'Model used for distilling',
@@ -10480,12 +10484,16 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         const draft = distillDraft || { viaLlm: true, provider: '', model: '', baseUrl: '', key: '', hasKey: false }
         const models = Array.isArray(distillModels) ? distillModels : []
 
-        // 模型下拉：每项后面标出来源，官方 / 中转一目了然。
+        // 模型下拉：只显示模型名。
+        //
+        // 名字本身已经带渠道了（magpie 的 label 形如「DeepSeek V4.1 Flash · codeflow」），
+        // 再拼一段「中转 · Magpie · Anthropic」就是同一件事说两遍，还把下拉撑得
+        // 老长。和聊天框的选择器保持一致。
         const modelOptions = models.map((m) => h('option', {
           key: `${m.provider}::${m.model}`,
           value: `${m.provider}::${m.model}`,
           selected: draft.provider === m.provider && draft.model === m.model,
-        }, m.routeLabel ? `${m.name}　·　${m.routeLabel}` : `${m.name}  ·  ${m.provider}`))
+        }, m.name))
 
         return h('section', { className: 'uc-card', key: 'auto-memory' },
           h('div', { className: 'uc-card-head' },
@@ -10561,6 +10569,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               }, distillNotice.text)
             : null,
 
+          // 运行状态：说清楚现在是在等、还是跑过了、还是没配好。
+          //
+          // 只写「还没运行过」等于没说 —— 用户没法判断它是坏了还是在等。
           state.lastRunAt
             ? h('p', { className: 'uc-note' },
                 t('autoMemoryLast', {
@@ -10568,6 +10579,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                   result: state.lastResult || '',
                 }))
             : h('p', { className: 'uc-note' }, t('autoMemoryNever')),
+
+          // 有几个会话正在等静默期。没有就说没有 —— 那通常意味着用户刚打开
+          // DSH 还没聊，或者刚蒸完。
+          h('p', { className: 'uc-note uc-muted' },
+            Number(state.pendingSessions) > 0
+              ? t('autoMemoryPending', { n: state.pendingSessions, m: state.idleMinutes || 30 })
+              : t('autoMemoryIdle')),
 
           h('p', { className: 'uc-note uc-muted' },
             t('autoMemoryWhere', { dir: state.dataDir || '' })),

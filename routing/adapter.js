@@ -596,7 +596,7 @@ export class ClaudeCodeAdapter {
     } catch (error) {
       yield {
         type: 'finish',
-        reason: { kind: 'error', error: { code: 'SPAWN', message: String((error && error.message) || error) } },
+        reason: { kind: 'error', failure: { code: 'SPAWN', message: String((error && error.message) || error) } },
       }
       return
     }
@@ -735,18 +735,21 @@ export class ClaudeCodeAdapter {
 
     // 被中止：这一轮作废，会话也要丢掉 —— 它可能停在半句话上，
     // 接下去只会把残缺的上下文带进下一轮。
+    //
+    // 必须带上 cwd：会话是按 (model, cwd) 分的，只给 model 会关掉**另一个
+    // 目录**下同模型的会话，而真正该丢的这个反而留在池子里。
     if (aborted) {
-      dropSession(model)
+      dropSession(model, cwd)
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
 
     // 收尾块（关掉还开着的 text 块）在流式循环之后已经发过了，这里不再重复。
     if (!result.ok) {
-      dropSession(model)
+      dropSession(model, cwd)
       yield {
         type: 'finish',
-        reason: { kind: 'error', error: { code: 'AGENT', message: String((result.error && result.error.message) || result.error || '会话失败') } },
+        reason: { kind: 'error', failure: { code: 'AGENT', message: String((result.error && result.error.message) || result.error || '会话失败') } },
       }
       return
     }
@@ -758,7 +761,7 @@ export class ClaudeCodeAdapter {
     }
 
     if (failure) {
-      yield { type: 'finish', reason: { kind: 'error', error: { code: failureCode, message: String(failure) } } }
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: failureCode, message: String(failure) } } }
       return
     }
 

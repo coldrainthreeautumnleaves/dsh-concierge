@@ -208,72 +208,23 @@ class ResidentSession {
     // 每一轮开始，工具状态清零。上一轮留下的 true 会让这一轮的看门狗
     // 一直按两倍时间算，等于放宽了上限。
     this.toolActive = false
+    this.lastEventAt = Date.now()
 
-    const result = await new Promise((resolve) => {
-      this.pending = (msg) => {
-        // 每收到一条消息就记一次时间 —— 看门狗靠它判断「多久没动静了」。
-        this.lastEventAt = Date.now()
-        // 有工具调用在跑就给看门狗放宽时间。tool_use 出现算开始，
-        // 拿到 result（或下一条 assistant 继续）算结束。
-        if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
-          this.toolActive = msg.message.content.some((b) => b && b.type === 'tool_use')
-        }
-        if (msg.type === 'result') this.toolActive = false
-        if (msg.type === 'error') {
-          this.pending = null
-          resolve({ ok: false, error: msg.error })
-          return
-        }
-        try {
-          onEvent(msg)
-        } catch {
-          /* 界面那边出错不影响这一轮 */
-        }
-        if (msg.type === 'result') {
-          this.pending = null
-          resolve({ ok: true, result: msg })
-          return
-        }
-        // 提前收尾：最后一段回答已经说完，不必等 SDK 的 result。
-        //
-        // Claude Code 说完话之后还要收尾（落会话文件、结算 token），才发
-        // result —— 那段时间界面上的发送按钮一直是「进行中」，用户以为
-        // 还在跑。一条 assistant 消息里没有工具调用，就说明这轮不会再调
-        // 工具了，回答到此为止。
-        //
-        // 判断条件要严：有 tool_use 就说明还要接着跑，不能提前结束。
-        if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
-          const blocks = msg.message.content
-          const hasToolUse = blocks.some((b) => b && b.type === 'tool_use')
-          const hasText = blocks.some((b) => b && b.type === 'text' && String(b.text || '').trim())
-          if (!hasToolUse && hasText) {
-            // 不立刻 resolve：SDK 后面可能还会补一段，给它一个很短的窗口。
-            // 80ms 足够收掉同一批里紧随其后的收尾消息，又不会让用户等。
-            if (this.settleTimer) clearTimeout(this.settleTimer)
-            this.settleTimer = setTimeout(() => {
-              this.settleTimer = null
-              if (!this.pending) return
-              this.pending = null
-              resolve({ ok: true, result: { type: 'result', subtype: 'success', early: true } })
-            }, 80)
-            this.settleTimer.unref?.()
-          }
-        }
-      }
-      this.queue.push({ type: 'user', message: { role: 'user', content: message } })
-      const wake = this.waiters.shift()
-      if (wake) wake()
-    })
+    // 轮次编号。
+    //
+    // 上一轮提前收尾之后，SDK 还会把它自己的 result 送上来（那是上一轮的
+    // 结算，不是这一轮的）。如果这一轮已经开始等，那条迟到的 result 会把
+    // 这一轮当场判成「完成」，用户看到的是空回复。所以每次发问换一个编号，
+    // 回调里对不上号的消息一律只记时间、不结算。
+    const turn = (this.turnSeq = (this.turnSeq || 0) + 1)
 
-    // 回合看门狗。
+    // 看门狗必须在发问之前就武装。
     //
-    // 没有它的话，上游挂起（进程活着但不再说话）就是永久等待：DSH 本体
-    // 没有回合级超时，界面只会一直转「正在分析请求」，用户分不清是在思考
-    // 还是早断了。这里给一个上限，到点先 interrupt 再报错。
-    //
-    // 工具调用进行中给两倍时间 —— 跑构建、跑测试的时候没输出是正常的。
+    // 之前的写法是先 await 这一轮的结果、再去建定时器，然后紧接着
+    // clearInterval —— 等于它从来没跑过。上游一旦不吭声，就是永久等待，
+    // 界面一直转「正在分析请求」。
     const watchdog = setInterval(() => {
-      if (!this.pending) return
+      if (this.turnSeq !== turn || !this.pending) return
       const idleFor = Date.now() - this.lastEventAt
       const limit = this.toolActive ? TURN_TIMEOUT_MS * TOOL_ACTIVITY_FACTOR : TURN_TIMEOUT_MS
       if (idleFor < limit) return
@@ -295,12 +246,77 @@ class ResidentSession {
     }, 30_000)
     watchdog.unref?.()
 
+    let result
+    try {
+      result = await new Promise((resolve) => {
+        this.pending = (msg) => {
+          // 迟到的、属于别的轮次的消息：只记时间，不结算、不转发。
+          if (this.turnSeq !== turn) {
+            this.lastEventAt = Date.now()
+            return
+          }
+          // 每收到一条消息就记一次时间 —— 看门狗靠它判断「多久没动静了」。
+          this.lastEventAt = Date.now()
+          // 有工具调用在跑就给看门狗放宽时间。tool_use 出现算开始，
+          // 拿到 result（或下一条 assistant 继续）算结束。
+          if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
+            this.toolActive = msg.message.content.some((b) => b && b.type === 'tool_use')
+          }
+          if (msg.type === 'result') this.toolActive = false
+          if (msg.type === 'error') {
+            this.pending = null
+            resolve({ ok: false, error: msg.error })
+            return
+          }
+          try {
+            onEvent(msg)
+          } catch {
+            /* 界面那边出错不影响这一轮 */
+          }
+          if (msg.type === 'result') {
+            this.pending = null
+            resolve({ ok: true, result: msg })
+            return
+          }
+          // 提前收尾：最后一段回答已经说完，不必等 SDK 的 result。
+          //
+          // Claude Code 说完话之后还要收尾（落会话文件、结算 token），才发
+          // result —— 那段时间界面上的发送按钮一直是「进行中」，用户以为
+          // 还在跑。一条 assistant 消息里没有工具调用，就说明这轮不会再调
+          // 工具了，回答到此为止。
+          //
+          // 判断条件要严：有 tool_use 就说明还要接着跑，不能提前结束。
+          if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
+            const blocks = msg.message.content
+            const hasToolUse = blocks.some((b) => b && b.type === 'tool_use')
+            const hasText = blocks.some((b) => b && b.type === 'text' && String(b.text || '').trim())
+            if (!hasToolUse && hasText) {
+              // 不立刻 resolve：SDK 后面可能还会补一段，给它一个很短的窗口。
+              // 80ms 足够收掉同一批里紧随其后的收尾消息，又不会让用户等。
+              if (this.settleTimer) clearTimeout(this.settleTimer)
+              this.settleTimer = setTimeout(() => {
+                this.settleTimer = null
+                if (!this.pending || this.turnSeq !== turn) return
+                this.pending = null
+                resolve({ ok: true, result: { type: 'result', subtype: 'success', early: true } })
+              }, 80)
+              this.settleTimer.unref?.()
+            }
+          }
+        }
+        this.queue.push({ type: 'user', message: { role: 'user', content: message } })
+        const wake = this.waiters.shift()
+        if (wake) wake()
+      })
+    } finally {
+      clearInterval(watchdog)
+    }
+
     if (this.settleTimer) {
       clearTimeout(this.settleTimer)
       this.settleTimer = null
     }
     if (signal && signal.aborted) this.close()
-    clearInterval(watchdog)
     return result
   }
 

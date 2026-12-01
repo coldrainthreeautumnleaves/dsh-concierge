@@ -328,6 +328,34 @@ async function buildToolServer(tools) {
   return sdk.createSdkMcpServer({ name: 'dsh-tools', version: '1.0.0', tools: definitions })
 }
 
+/* 把 SDK 的失败原因翻成 DSH 认识的错误码。
+ *
+ * 为什么值得做：默认所有失败都落到 UNKNOWN，界面上就是一句「本轮运行失败」
+ * 加一段英文原文。用户看不出是自己没登录、额度用完了、还是网关在限流 ——
+ * 而这三种的处理方式完全不同（去登录 / 去充值 / 等一会儿再试）。
+ *
+ * 映射依据是 api_error_status（HTTP 状态码）和结果里的文字。有状态码时只信
+ * 状态码，没有才去匹配文字 —— 状态码比文字稳。
+ */
+function errorCodeOf(msg) {
+  const status = Number(msg && msg.api_error_status) || 0
+  if (status === 401 || status === 403) return 'AUTH'
+  if (status === 402) return 'BILLING'
+  if (status === 429) return 'RATE_LIMIT'
+  if (status === 529) return 'OVERLOADED'
+  if (status >= 500) return 'PROVIDER_ERROR'
+
+  const text = String((msg && msg.result) || '').toLowerCase()
+  if (!text) return 'AGENT'
+  if (/please run \/login|not logged in|invalid api key|unauthorized|authentication/.test(text)) return 'AUTH'
+  if (/credit|billing|quota exceeded|insufficient/.test(text)) return 'BILLING'
+  if (/rate.?limit|too many requests|429/.test(text)) return 'RATE_LIMIT'
+  if (/overloaded|529/.test(text)) return 'OVERLOADED'
+  if (/max.?tokens|context.*(length|window).*exceed/.test(text)) return 'MAX_TOKENS'
+  if (/upstream_error|bad gateway|service unavailable|5\d\d/.test(text)) return 'PROVIDER_ERROR'
+  return 'AGENT'
+}
+
 export class ClaudeCodeAdapter {
   /* 模型列表由外面注入 —— 网关那边有什么，这里就能选什么。
    *
@@ -345,10 +373,17 @@ export class ClaudeCodeAdapter {
   /* 重试策略交给宿主默认值：这条链路每次都是真的起一个会话，自动重试只会
    * 把一次失败变成几次。 */
   providerRetryPolicy() {
-    return undefined
+    // 不重试。
+    //
+    // Claude Code 自己会重试它发出去的请求（429、5xx 都有退避）。宿主这边
+    // 再包一层重试，同一个请求就被打两遍 —— 额度烧双份，而且用户看到的
+    // 等待时间是两层退避叠加起来的。
+    //
+    // 真的失败了就把错误交回去，让用户看见原因，而不是闷头再试一次。
+    return { maxRetries: 0 }
   }
 
-  /* 把模型 id 解析成一个 DSH 认的模型描述。
+/* 把模型 id 解析成一个 DSH 认的模型描述。
    *
    * 宿主在调 stream() 之前先走这一步（prepareCall 里），所以它必须存在 ——
    * 少了它就是「resolveModel is not a function」，整条链路起不来。
@@ -594,6 +629,8 @@ export class ClaudeCodeAdapter {
     })
 
     let failure = null
+    // 失败时的错误码。默认 AGENT，具体原因由 errorCodeOf 判定。
+    let failureCode = 'AGENT'
     // result 里带回来的用量，等这一轮结算完再发出去（原因见下面 usage 那一段）
     let pendingUsage = null
     const askPromise = session.ask(prompt, (msg) => {
@@ -649,6 +686,7 @@ export class ClaudeCodeAdapter {
       // 我们这边让宿主「只记录不重跑」（见 index.js 的 tools/pre-execute 拦截）。
       if (msg.type === 'result' && msg.subtype && msg.subtype !== 'success') {
         failure = msg.result || msg.subtype
+        failureCode = errorCodeOf(msg)
       }
 
       // 用量。
@@ -720,7 +758,7 @@ export class ClaudeCodeAdapter {
     }
 
     if (failure) {
-      yield { type: 'finish', reason: { kind: 'error', error: { code: 'AGENT', message: String(failure) } } }
+      yield { type: 'finish', reason: { kind: 'error', error: { code: failureCode, message: String(failure) } } }
       return
     }
 

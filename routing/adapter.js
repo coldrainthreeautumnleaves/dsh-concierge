@@ -594,6 +594,8 @@ export class ClaudeCodeAdapter {
     })
 
     let failure = null
+    // result 里带回来的用量，等这一轮结算完再发出去（原因见下面 usage 那一段）
+    let pendingUsage = null
     const askPromise = session.ask(prompt, (msg) => {
       // 增量：SDK 开了 includePartialMessages 之后，每来一小段文字都会有一条
       // stream_event。这里立刻推给队列，界面才能逐字长出来。
@@ -624,6 +626,27 @@ export class ClaudeCodeAdapter {
       // 我们这边让宿主「只记录不重跑」（见 index.js 的 tools/pre-execute 拦截）。
       if (msg.type === 'result' && msg.subtype && msg.subtype !== 'success') {
         failure = msg.result || msg.subtype
+      }
+
+      // 用量。
+      //
+      // Claude Code 在 result 里带一份 usage，包含缓存读写。之前这里没读，
+      // 于是 DSH 底栏一直不显示 Claude 会话的 token 和花费 —— 用户看到的
+      // 是「这个模型不花钱」。实测同一会话第三轮 cache_read 已经到 16884、
+      // 命中 99.4%，这些数字值得让用户看到。
+      //
+      // 不能 push 进队列：result 到达时，收尾往往已经触发、队列已关，
+      // push 进去没人消费。这里只记下来，等 outcome 结算后由主循环发。
+      if (msg.type === 'result' && msg.usage) {
+        const u = msg.usage
+        pendingUsage = {
+          inputTokens: Number(u.input_tokens) || 0,
+          outputTokens: Number(u.output_tokens) || 0,
+          cacheReadTokens: Number(u.cache_read_input_tokens) || 0,
+          cacheWriteTokens: Number(u.cache_creation_input_tokens) || 0,
+        }
+        pendingUsage.totalTokens = pendingUsage.inputTokens + pendingUsage.outputTokens
+          + pendingUsage.cacheReadTokens + pendingUsage.cacheWriteTokens
       }
     })
 
@@ -661,6 +684,12 @@ export class ClaudeCodeAdapter {
         reason: { kind: 'error', error: { code: 'AGENT', message: String((result.error && result.error.message) || result.error || '会话失败') } },
       }
       return
+    }
+
+    // 用量发在 finish 之前 —— DSH 收到 usage 会记进会话，finish 之后
+    // 这一轮就结算了，再发容易赶不上。
+    if (pendingUsage) {
+      yield { type: 'usage', usage: pendingUsage }
     }
 
     if (failure) {

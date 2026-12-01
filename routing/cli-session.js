@@ -1,0 +1,415 @@
+// 直接和 `claude` 命令行通信的常驻会话。
+//
+// 为什么不用 Agent SDK：SDK 就是给 `claude -p` 套的一层壳，但它把事件过滤了
+// 一遍 —— 拿不到 control 帧、hook 事件、后台任务状态，出问题只能猜。直接用
+// 命令行，每一帧都看得见。另外省掉 102 个 npm 依赖。
+//
+// 协议：stdin 一行一个 JSON 喂用户消息，stdout 一行一个 JSON 出事件。
+// 进程不结束，所以是常驻的。
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { existsSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import path from 'node:path'
+
+// 测试会话的工作目录。工具全开着，但碰不到用户的任何项目。
+export const SANDBOX_DIR = path.join(homedir(), '.dsh', 'dsh-concierge-routing', 'sandbox')
+
+// 一轮最多挂多久。没有它，上游一挂起就是永久等待。
+const TURN_TIMEOUT_MS = 30 * 60 * 1000
+// 工具执行中给两倍时间 —— 跑构建、跑测试的时候没输出是正常的。
+const TOOL_ACTIVITY_FACTOR = 2
+// 空闲多久回收
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000
+
+/* 找 claude 可执行文件。
+ *
+ * 优先用插件自带的那个（SDK 包里那份二进制），找不到再看 PATH 和 magpie。
+ * 顺序有讲究：自带那份版本固定，不会被用户升级 CLI 弄坏。 */
+export function findClaude() {
+  const candidates = [
+    // 插件自带的
+    path.join(import.meta.dirname || '', '..', 'node_modules', '@anthropic-ai',
+      'claude-agent-sdk-win32-x64', 'claude.exe'),
+    path.join(import.meta.dirname || '', '..', 'node_modules', '@anthropic-ai',
+      'claude-agent-sdk-linux-x64', 'claude'),
+    path.join(import.meta.dirname || '', '..', 'node_modules', '@anthropic-ai',
+      'claude-agent-sdk-darwin-arm64', 'claude'),
+  ]
+  for (const c of candidates) {
+    if (existsSync(c)) return c
+  }
+  // 退回到 PATH 里的 claude（Windows 要 .exe）
+  return process.platform === 'win32' ? 'claude.exe' : 'claude'
+}
+
+/* 一个常驻会话。
+ *
+ * 输入用队列喂给 stdin，进程就一直活着 —— 这是「热会话第二轮 1 秒」的来源，
+ * 因为 CLI 的初始化（约 1 秒）和系统提示缓存（约 20k token）都不用重来。 */
+class CliSession {
+  constructor(model, cwd) {
+    this.model = model
+    this.cwd = cwd
+    this.child = null
+    this.ready = null
+    this.closed = false
+    this.lastUsed = Date.now()
+    this.sessionId = ''
+    this.pending = null
+    this.turnSeq = 0
+    this.lastEventAt = Date.now()
+    this.toolActive = false
+    this.stderr = ''
+    this.stray = ''
+    // 每轮的工具桥。CLI 启动时读一次 mcp 配置，所以工具集变了要重建进程。
+    this.toolsKey = ''
+    this.mcpConfig = null
+    this.systemPrompt = ''
+    // 工具桥跟着会话走。CLI 进程活着就一直连着它，所以不能在每轮结束时关掉。
+    this.bridge = null
+  }
+
+  /* 起进程。第一次 ask 时调，之后复用。 */
+  async start() {
+    if (this.child) return
+    if (this.ready) return this.ready
+
+    this.ready = (async () => {
+      try {
+        await mkdir(this.cwd, { recursive: true })
+      } catch { /* 建不了就让 CLI 自己报 */ }
+
+      const args = [
+        '-p',
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
+        '--verbose',
+        '--include-partial-messages',
+        '--model', this.model,
+        '--permission-mode', 'bypassPermissions',
+      ]
+
+      // 系统提示：追加到 Claude Code 自己那套后面，而不是替换 ——
+      // 替换会丢掉工具说明，它就不能用 Bash/Read 了。
+      if (this.systemPrompt) {
+        args.push('--append-system-prompt', this.systemPrompt)
+      }
+
+      // 工具桥。CLI 只在启动时读一次，所以工具集变了要重建进程。
+      if (this.mcpConfig) {
+        args.push('--mcp-config', JSON.stringify(this.mcpConfig))
+      }
+
+      const child = spawn(findClaude(), args, {
+        cwd: this.cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          // 缓存活一小时。默认五分钟，用户读完一段回答再回来就过期了，
+          // 下一轮要把整个前缀重新写一遍 —— 那才是「等十几秒」的主因。
+          ENABLE_PROMPT_CACHING_1H: '1',
+          // 关掉工具搜索。
+          //
+          // 开着的话模型要先调一次 ToolSearch 去查工具 schema，然后才真正调
+          // 工具 —— 白白多一个来回（实测 600ms 左右），而且这一轮会在
+          // ToolSearch 之后直接结束，工具根本没跑到。
+          //
+          // 我们挂上去的工具本来就都写清楚了参数，不需要它去搜。
+          ENABLE_TOOL_SEARCH: 'false',
+        },
+      })
+      this.child = child
+
+      child.on('error', (error) => {
+        this.fail(new Error(`启动 claude 失败：${error.message}`))
+      })
+
+      child.on('exit', (code, signal) => {
+        this.child = null
+        this.ready = null
+        if (this.closed) return
+        const tail = (this.stderr || this.stray || '').trim().slice(-400)
+        this.fail(new Error(
+          `claude 退出了（code=${code}${signal ? ' signal=' + signal : ''}）`
+          + (tail ? `：${tail}` : ''),
+        ))
+      })
+
+      child.stderr.on('data', (chunk) => {
+        this.stderr = (this.stderr + chunk.toString()).slice(-4000)
+      })
+
+      // stdout 一行一个 JSON。用 readline 处理半行和换行差异。
+      const rl = createInterface({ input: child.stdout, crlfDelay: Infinity })
+      rl.on('line', (line) => {
+        const text = line.trim()
+        if (!text) return
+        let msg
+        try {
+          msg = JSON.parse(text)
+        } catch {
+          // 非 JSON 行留着当错误信息，不静默丢
+          this.stray = (this.stray + text + '\n').slice(-2000)
+          return
+        }
+        if (!msg || typeof msg.type !== 'string') {
+          this.stray = (this.stray + text + '\n').slice(-2000)
+          return
+        }
+        this.dispatch(msg)
+      })
+    })()
+
+    return this.ready
+  }
+
+  /* 收到一帧。 */
+  dispatch(msg) {
+    this.lastEventAt = Date.now()
+
+    if (msg.type === 'system' && msg.subtype === 'init') {
+      if (msg.session_id) this.sessionId = msg.session_id
+      // 初始化完才算真的能用
+      this.started = true
+    }
+
+    // 迟到的、属于别的轮次的消息：只记时间，不结算、不转发。
+    const handler = this.pending
+    if (handler) handler(msg)
+  }
+
+  /* 让当前这一轮失败。 */
+  fail(error) {
+    const handler = this.pending
+    if (!handler) return
+    this.pending = null
+    try {
+      handler({ type: 'error', error })
+    } catch { /* 调用方处理失败不影响这里 */ }
+  }
+
+  /* 发一轮。onEvent 收到原始帧，调用方自己转。 */
+  async ask(content, onEvent, signal) {
+    if (this.closed) throw new Error('会话已经关了')
+    this.lastUsed = Date.now()
+    this.toolActive = false
+    this.lastEventAt = Date.now()
+    const turn = (this.turnSeq += 1)
+
+    await this.start()
+    if (!this.child) throw new Error('claude 进程没起来')
+
+    // 看门狗在发问之前就武装。之前放在 await 之后，等于从来没跑过。
+    const watchdog = setInterval(() => {
+      if (this.turnSeq !== turn || !this.pending) return
+      const idle = Date.now() - this.lastEventAt
+      const limit = this.toolActive ? TURN_TIMEOUT_MS * TOOL_ACTIVITY_FACTOR : TURN_TIMEOUT_MS
+      if (idle < limit) return
+      clearInterval(watchdog)
+      const handler = this.pending
+      this.pending = null
+      this.interrupt()
+      if (handler) {
+        try {
+          handler({
+            type: 'error',
+            error: new Error(
+              `这一轮超过 ${Math.round(limit / 60000)} 分钟没有任何输出，已中断。`
+              + '上游可能已经断开，检查网关状态后重试。',
+            ),
+          })
+        } catch { /* 忽略 */ }
+      }
+    }, 30_000)
+    watchdog.unref?.()
+
+    let result
+    try {
+      result = await new Promise((resolve) => {
+        this.pending = (msg) => {
+          if (this.turnSeq !== turn) return
+          this.lastEventAt = Date.now()
+          if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
+            this.toolActive = msg.message.content.some((b) => b && b.type === 'tool_use')
+          }
+          if (msg.type === 'result') this.toolActive = false
+          if (msg.type === 'error') {
+            this.pending = null
+            resolve({ ok: false, error: msg.error })
+            return
+          }
+          try {
+            onEvent(msg)
+          } catch { /* 界面出错不影响这一轮 */ }
+          if (msg.type === 'result') {
+            this.pending = null
+            // subtype 是 success 不代表成功。
+            //
+            // CLI 在上游返回 4xx 时仍然发 subtype:"success"，只在 is_error
+            // 上标 true —— 只比 subtype 的话，一次 403 会被当成正常结束，
+            // 界面显示「已完成」但一个字都没有。
+            const failed = msg.is_error === true || (msg.subtype && msg.subtype !== 'success')
+            resolve({
+              ok: !failed,
+              result: msg,
+              failure: failed ? (msg.result || msg.subtype || '会话失败') : '',
+              status: Number(msg.api_error_status) || 0,
+            })
+          }
+        }
+
+        const line = JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content },
+          parent_tool_use_id: null,
+        }) + '\n'
+        try {
+          this.child.stdin.write(line)
+        } catch (error) {
+          this.pending = null
+          resolve({ ok: false, error })
+        }
+
+        if (signal) {
+          const onAbort = () => {
+            if (!this.pending) return
+            this.pending = null
+            this.interrupt()
+            resolve({ ok: false, aborted: true })
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      })
+    } finally {
+      clearInterval(watchdog)
+    }
+
+    return result
+  }
+
+  /* 打断当前这一轮。发 control_request，CLI 会回一个 result 并保持存活。 */
+  interrupt() {
+    if (!this.child) return false
+    try {
+      this.child.stdin.write(JSON.stringify({
+        type: 'control_request',
+        request_id: `int-${Date.now()}`,
+        request: { subtype: 'interrupt' },
+      }) + '\n')
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /* 关掉。先关 stdin 让 CLI 干净退出，再兜底杀。
+   *
+   * 不能只 kill：CLI 会把会话写到一半，下次 resume 读到残缺记录。 */
+  close() {
+    if (this.closed) return
+    this.closed = true
+    // 工具桥跟着会话一起关 —— CLI 走了，这个端口再开着也没人连。
+    try { this.bridge?.close() } catch { /* 忽略 */ }
+    this.bridge = null
+    const handler = this.pending
+    if (handler) {
+      this.pending = null
+      try {
+        handler({ type: 'error', error: new Error('会话已关闭') })
+      } catch { /* 忽略 */ }
+    }
+    const child = this.child
+    if (!child) return
+    try {
+      child.stdin.end()
+    } catch { /* 忽略 */ }
+    // 给它一点时间自己退，超时就杀
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* 忽略 */ }
+    }, 2000)
+    timer.unref?.()
+  }
+
+  idleTooLong(now) {
+    return this.closed || now - this.lastUsed > IDLE_TIMEOUT_MS
+  }
+}
+
+/* 会话池：按 (model, cwd) 分组。
+ *
+ * 为什么按模型分：接上一段 A 模型的上下文去问 B 模型，比不复用更容易误导。
+ * 为什么按目录分：工作目录不同，工具能碰到的东西就不同，混用会串。 */
+const pool = new Map()
+
+function keyOf(model, cwd) {
+  return model + '\u0000' + (cwd || '')
+}
+
+function sweep(now) {
+  for (const [key, session] of pool) {
+    if (session.idleTooLong(now)) {
+      session.close()
+      pool.delete(key)
+    }
+  }
+}
+
+setInterval(() => sweep(Date.now()), 60 * 1000).unref?.()
+
+/* 拿一个常驻会话。工具集或系统提示变了就重建 —— CLI 只在启动时读这两样。 */
+export function takeSession(model, cwd, systemPrompt, mcpConfig, toolsKey) {
+  sweep(Date.now())
+  const key = keyOf(model, cwd)
+  const existing = pool.get(key)
+  const nextTools = String(toolsKey || '')
+  if (existing && !existing.closed) {
+    const sameTools = existing.toolsKey === nextTools
+    const samePrompt = existing.systemPrompt === String(systemPrompt || '')
+    if (sameTools && samePrompt) return existing
+    // 变了就重建：不重建的话新工具它永远看不见
+    existing.close()
+    pool.delete(key)
+  }
+  const session = new CliSession(model, cwd)
+  session.systemPrompt = String(systemPrompt || '')
+  session.mcpConfig = mcpConfig || null
+  session.toolsKey = nextTools
+  pool.set(key, session)
+  return session
+}
+
+export function peekSession(model, cwd) {
+  const session = pool.get(keyOf(model, cwd))
+  if (!session || session.closed) return null
+  return session
+}
+
+export function dropSession(model, cwd) {
+  const key = keyOf(model, cwd)
+  const session = pool.get(key)
+  if (!session) return
+  session.close()
+  pool.delete(key)
+}
+
+export function dropAll() {
+  for (const [key, session] of pool) {
+    session.close()
+    pool.delete(key)
+  }
+}
+
+export function poolStatus() {
+  const now = Date.now()
+  return [...pool.entries()].map(([key, s]) => ({
+    key,
+    model: s.model,
+    cwd: s.cwd,
+    idleMs: now - s.lastUsed,
+    hasProcess: Boolean(s.child),
+    sessionId: s.sessionId,
+  }))
+}

@@ -49,7 +49,8 @@ async function loadSdkTools() {
   return { createSdkMcpServer: sdkCreateServer, tool: sdkToolFn }
 }
 import { z } from 'zod'
-import { SANDBOX_DIR, takeSession, peekSession, dropSession } from './resident.js'
+import { SANDBOX_DIR, takeSession, peekSession, dropSession } from './cli-session.js'
+import { createToolBridge } from './mcp-bridge.js'
 
 export const PROVIDER_ID = 'claude-code'
 
@@ -631,12 +632,15 @@ export class ClaudeCodeAdapter {
 
     let session
     let coldStart = false
+    let bridge = null
     try {
       // 工具这一轮才拿得到（宿主每轮传 options.tools），而常驻会话是跨轮复用的。
       // 会话已经建好、工具列表又变了的话，只能重建 —— 旧进程里没有这些工具，
       // 硬塞进去它也看不见。
-      const tools = await buildToolServer(options && options.tools)
-      const toolsKey = tools ? 'with-tools' : 'no-tools'
+      const toolList = Array.isArray(options && options.tools) ? options.tools : []
+      // 工具指纹：名字排序后拼起来。CLI 只在启动时读一次 mcp 配置，
+      // 所以工具集变了必须换进程，否则新工具它永远看不见。
+      const toolsKey = toolList.map((t) => t && t.name).filter(Boolean).sort().join(',')
       // 工作目录决定会话身份（keyOf = model + cwd）。
       //
       // 辅助请求（比如记忆蒸馏）带自己的 cwd，就会拿到一个**独立的常驻会话**，
@@ -644,11 +648,26 @@ export class ClaudeCodeAdapter {
       const cwd = typeof (options && options.cwd) === 'string' && options.cwd ? options.cwd : undefined
       const existing = peekSession(model, cwd)
       if (existing && existing.toolsKey !== toolsKey) dropSession(model, cwd)
+
       // 没有可用会话 = 这是新开的进程，它不知道之前聊过什么。
       coldStart = !peekSession(model, cwd)
-      session = takeSession(model, cwd, systemText(options && options.messages), tools)
-      session.toolsKey = toolsKey
+
+      // 工具桥只在**新建会话**时起。
+      //
+      // CLI 进程启动时读一次 mcp 配置，之后一直连着那个端口 —— 所以桥必须
+      // 跟着会话活着，不能在每轮结束时关掉，否则下一轮它就断开了。
+      // 复用的会话已经带着自己的桥，不用再起。
+      let mcpConfig = null
+      if (coldStart && toolList.length > 0) {
+        bridge = createToolBridge(toolList)
+        await bridge.start()
+        mcpConfig = bridge.config()
+      }
+
+      session = takeSession(model, cwd, systemText(options && options.messages), mcpConfig, toolsKey)
+      if (coldStart && bridge) session.bridge = bridge
     } catch (error) {
+      if (bridge) bridge.close()
       yield {
         type: 'finish',
         reason: { kind: 'error', failure: { code: 'SPAWN', message: String((error && error.message) || error) } },

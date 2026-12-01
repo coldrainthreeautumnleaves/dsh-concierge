@@ -15,7 +15,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { ClaudeCodeAdapter, PROVIDER_ID } from './adapter.js'
-import { poolStatus, dropAll } from './resident.js'
+import { poolStatus, dropAll } from './cli-session.js'
 
 export const name = 'dsh-concierge-routing'
 

@@ -67,14 +67,21 @@ export function createToolBridge(tools) {
             inputSchema: t.parameters && typeof t.parameters === 'object'
               ? t.parameters
               : { type: 'object', properties: {} },
-            // alwaysLoad 必须给。
+            // _meta 默认不发。
             //
-            // 不给的话 CLI 把 MCP 工具当成「延迟加载」，模型看不到参数，
-            // 得先调一次 ToolSearch 去查 schema —— 白白多一个来回，而且
-            // 这一轮经常就在 ToolSearch 之后结束了，工具根本没跑到。
+            // 它本来是 Anthropic 的扩展字段，用来让工具「预先加载」而不是
+            // 延迟加载 —— 不给的话模型会先调一次 ToolSearch 去查 schema，
+            // 白多一个来回。
             //
-            // 我们挂上去的工具数量有限、参数都写清楚了，直接全量加载更划算。
-            _meta: { 'anthropic/alwaysLoad': true },
+            // 但实测 codeflow 这个网关不接受它：只要工具定义里带 _meta，
+            // 整个请求就被回 403 upstream_error，表现是「一加工具就认证失败」，
+            // 和工具本身毫无关系。查了很久才定位到这一个字段。
+            //
+            // 所以默认关掉。想要回那个加速的话，设 DSH_CLAUDE_ALWAYS_LOAD=1，
+            // 但只有在你确认网关能接受时才有效。
+            ...(process.env.DSH_CLAUDE_ALWAYS_LOAD === '1'
+              ? { _meta: { 'anthropic/alwaysLoad': true } }
+              : {}),
           })),
         },
       }

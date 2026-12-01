@@ -363,20 +363,28 @@ async function buildToolServer(tools) {
  */
 function errorCodeOf(msg) {
   const status = Number(msg && msg.api_error_status) || 0
+  const text = String((msg && msg.result) || '').toLowerCase()
+
+  // 先看上游自己怎么说。
+  //
+  // 网关的 403 不一定是「你没登录」—— codeflow 在上游拒绝时也回 403，
+  // 但它自己的报错写的是 upstream_error。按状态码直接判 AUTH 会让界面显示
+  // 「认证失败」，把人引去重新登录，而实际上该等一等或者换通道。
+  if (/upstream_error|upstream service error/.test(text)) return 'PROVIDER_ERROR'
+
   if (status === 401 || status === 403) return 'AUTH'
   if (status === 402) return 'BILLING'
   if (status === 429) return 'RATE_LIMIT'
   if (status === 529) return 'OVERLOADED'
   if (status >= 500) return 'PROVIDER_ERROR'
 
-  const text = String((msg && msg.result) || '').toLowerCase()
   if (!text) return 'AGENT'
   if (/please run \/login|not logged in|invalid api key|unauthorized|authentication/.test(text)) return 'AUTH'
   if (/credit|billing|quota exceeded|insufficient/.test(text)) return 'BILLING'
   if (/rate.?limit|too many requests|429/.test(text)) return 'RATE_LIMIT'
   if (/overloaded|529/.test(text)) return 'OVERLOADED'
   if (/max.?tokens|context.*(length|window).*exceed/.test(text)) return 'MAX_TOKENS'
-  if (/upstream_error|bad gateway|service unavailable|5\d\d/.test(text)) return 'PROVIDER_ERROR'
+  if (/bad gateway|service unavailable|5\d\d/.test(text)) return 'PROVIDER_ERROR'
   return 'AGENT'
 }
 
@@ -661,6 +669,11 @@ export class ClaudeCodeAdapter {
     // 得用完整消息兜底，否则用户看到空回复。
     // 用局部变量而不是实例字段：多个会话可能同时在跑，实例字段会串。
     let deltaSinceAssistant = false
+    // 这一轮到底有没有产出。既没文字也没工具调用，就是一次空回合 ——
+    // 界面上会显示「已完成」但一片空白，用户完全不知道发生了什么。
+    // 与其这样，不如明说模型没返回内容。
+    let sawText = false
+    let sawToolCall = false
     // 这一轮我们挂了哪些工具，以及已经发过 tool-call 的 id。
     //
     // 为什么要过滤：Claude Code 有一整套自己的内建工具（Bash/Read/Edit…），
@@ -685,6 +698,7 @@ export class ClaudeCodeAdapter {
         const ev = msg.event
         if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) {
           deltaSinceAssistant = true
+          sawText = true
           push(writer.append('text', ev.delta.text))
         }
         return
@@ -737,6 +751,7 @@ export class ClaudeCodeAdapter {
             const id = String(block.id || '')
             if (!id || emittedCalls.has(id)) continue
             emittedCalls.add(id)
+            sawToolCall = true
             // 真正的工具调用块，不再降级成一行思考。DSH 看到它才会去执行，
             // 也才会把结果作为 tool 消息记进会话 —— 换模型时那份记录还在。
             //
@@ -750,7 +765,10 @@ export class ClaudeCodeAdapter {
             .filter((b) => b && b.type === 'text' && typeof b.text === 'string' && b.text)
             .map((b) => b.text)
             .join('')
-          if (text) push(writer.append('text', text))
+          if (text) {
+            sawText = true
+            push(writer.append('text', text))
+          }
         }
         deltaSinceAssistant = false
       }
@@ -855,6 +873,24 @@ export class ClaudeCodeAdapter {
 
     if (failure) {
       yield { type: 'finish', reason: { kind: 'error', failure: { code: failureCode, message: String(failure) } } }
+      return
+    }
+
+    // 空回合：既没说话也没调工具。
+    //
+    // 这种情况以前直接发 finish stop，界面上是「已完成」加一片空白 ——
+    // 用户看不出是模型真的无话可说、还是通道半路断了。说清楚比装作成功好。
+    if (!sawText && !sawToolCall) {
+      yield {
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: {
+            code: 'EMPTY_RESPONSE',
+            message: '这一轮模型没有返回任何内容。可能是上游中断、额度用尽，或上下文被拒；换个模型或稍后重试。',
+          },
+        },
+      }
       return
     }
 

@@ -282,30 +282,28 @@ class ResidentSession {
             resolve({ ok: true, result: msg })
             return
           }
-          // 提前收尾：最后一段回答已经说完，不必等 SDK 的 result。
+          // 提前收尾。
           //
           // Claude Code 说完话之后还要收尾（落会话文件、结算 token），才发
-          // result —— 那段时间界面上的发送按钮一直是「进行中」，用户以为
-          // 还在跑。一条 assistant 消息里没有工具调用，就说明这轮不会再调
-          // 工具了，回答到此为止。
+          // result —— 那段时间发送按钮一直是「进行中」。所以我们不必非等到
+          // result，但**必须等 API 自己的结束信号**。
           //
-          // 判断条件要严：有 tool_use 就说明还要接着跑，不能提前结束。
-          if (msg.type === 'assistant' && msg.message && Array.isArray(msg.message.content)) {
-            const blocks = msg.message.content
-            const hasToolUse = blocks.some((b) => b && b.type === 'tool_use')
-            const hasText = blocks.some((b) => b && b.type === 'text' && String(b.text || '').trim())
-            if (!hasToolUse && hasText) {
-              // 不立刻 resolve：SDK 后面可能还会补一段，给它一个很短的窗口。
-              // 80ms 足够收掉同一批里紧随其后的收尾消息，又不会让用户等。
-              if (this.settleTimer) clearTimeout(this.settleTimer)
-              this.settleTimer = setTimeout(() => {
-                this.settleTimer = null
-                if (!this.pending || this.turnSeq !== turn) return
-                this.pending = null
-                resolve({ ok: true, result: { type: 'result', subtype: 'success', early: true } })
-              }, 80)
-              this.settleTimer.unref?.()
-            }
+          // 之前是按「一条 assistant 消息有文字、没工具调用」就收尾，这个判断
+          // 是错的：assistant 消息只是某一轮 API 调用的产物，后面还可能有下一
+          // 轮。80ms 之后就把这一轮结掉，后面那些消息全被当成「迟到的」丢掉，
+          // 用户看到的是「已完成」加一片空白。
+          //
+          // message_stop 是这次 API 响应的真正结尾，用它判断才可靠。
+          const ev = msg.type === 'stream_event' ? msg.event : null
+          if (ev && ev.type === 'message_stop' && !this.toolActive) {
+            if (this.settleTimer) clearTimeout(this.settleTimer)
+            this.settleTimer = setTimeout(() => {
+              this.settleTimer = null
+              if (!this.pending || this.turnSeq !== turn) return
+              this.pending = null
+              resolve({ ok: true, result: { type: 'result', subtype: 'success', early: true } })
+            }, 250)
+            this.settleTimer.unref?.()
           }
         }
         this.queue.push({ type: 'user', message: { role: 'user', content: message } })

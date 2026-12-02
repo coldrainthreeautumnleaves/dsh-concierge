@@ -3807,6 +3807,11 @@ window.addEventListener('resize', () => {
 
         }))
 
+        // 顺手把三个降档开关写进它们自己的存档。放在这里而不是各个开关的
+        // 回调里，是因为回调漏掉一处就等于那个开关永远记不住；保存函数是所有
+        // 性能设置共同的出口，接在这里不会漏。
+        writePerfToggles()
+
       } catch {
 
         /* storage unavailable */
@@ -15489,8 +15494,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
               savePerfPrefs()
 
-              writePerfToggles()
-
               applyPerfMode()
 
               perfUpdate({})
@@ -15502,8 +15505,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               perf.longPref = !perf.longPref
 
               savePerfPrefs()
-
-              writePerfToggles()
 
               perfUpdate({ longActive: perf.longPref && perf.rows > 60 })
 
@@ -15550,8 +15551,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               perf.offscreen = !perf.offscreen
 
               savePerfPrefs()
-
-              writePerfToggles()
 
               applyOffscreen()
 

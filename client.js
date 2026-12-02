@@ -6756,7 +6756,30 @@ window.addEventListener('resize', () => {
 
         const shown = useTypewriter(target, active, typer.speed)
 
-        const gate = React.useRef({ props: null, at: 0 })
+        const gate = React.useRef({ props: null, at: 0, timer: 0, latest: null })
+
+        // 补发用：把挂起的最后一次更新真正渲染出去。
+        const [, forceRender] = React.useReducer((n) => n + 1, 0)
+
+        const flush = React.useCallback(() => {
+
+          if (typeof forceRender === 'function') forceRender()
+
+        }, [])
+
+        React.useEffect(() => () => {
+
+          const state = gate.current
+
+          if (state.timer) {
+
+            clearTimeout(state.timer)
+
+            state.timer = 0
+
+          }
+
+        }, [])
 
         let nextProps = props
 
@@ -6771,8 +6794,17 @@ window.addEventListener('resize', () => {
         }
 
         // Batch the app's per-token renders into one commit per interval: a
-
         // markdown block re-parsed 30 times a second is what reads as flicker.
+        //
+        // The cache must never swallow the LAST update. It used to return the
+        // stale props and drop everything that arrived inside the window, so a
+        // final commit landing in that window never rendered: the reply looked
+        // stuck (a queued message sat on the composer until the page reloaded)
+        // until some unrelated render happened to flush it. Now every skipped
+        // update is kept as `latest` and flushed by a timer at the end of the
+        // window, and leaving streaming resets the cache completely.
+
+        const state = gate.current
 
         const throttling = running && typer.throttle && !lowPerf
 
@@ -6780,11 +6812,55 @@ window.addEventListener('resize', () => {
 
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
 
-          const state = gate.current
-
           const interval = active ? 50 : typer.throttleMs
 
-          if (state.props !== null && now - state.at < interval) return h(MemoInner, state.props)
+          state.latest = nextProps
+
+          if (state.props !== null && now - state.at < interval) {
+
+            if (!state.timer) {
+
+              const wait = Math.max(0, interval - (now - state.at))
+
+              const fire = () => {
+
+                state.timer = 0
+
+                const pending = state.latest
+
+                if (pending === null) return
+
+                state.props = pending
+
+                state.at = typeof performance !== 'undefined' ? performance.now() : Date.now()
+
+                flush()
+
+              }
+
+              if (typeof setTimeout === 'function') {
+
+                state.timer = setTimeout(fire, wait)
+
+              } else {
+
+                fire()
+
+              }
+
+            }
+
+            return h(MemoInner, state.props)
+
+          }
+
+          if (state.timer) {
+
+            clearTimeout(state.timer)
+
+            state.timer = 0
+
+          }
 
           state.props = nextProps
 
@@ -6792,7 +6868,18 @@ window.addEventListener('resize', () => {
 
         } else {
 
-          gate.current.props = null
+          // 退出流式：清掉缓存和挂起的补发，下一次流式从干净的起点开始。
+          if (state.timer) {
+
+            clearTimeout(state.timer)
+
+            state.timer = 0
+
+          }
+
+          state.props = null
+
+          state.latest = null
 
         }
 

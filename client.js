@@ -144,15 +144,11 @@ window.__ModuleLoader__.load({
 
       forced: false,
 
-      // Off by default: Chromium reports content-visibility repaints and scroll
-
-      // stutter with it, and the chat already virtualizes its rows.
-
-      // Offscreen rows are skipped with content-visibility (the transcript is
-
-      // not virtualized, so this is what keeps layout bounded).
-
-      offscreen: true,
+      // Off by default. Skipping offscreen rows with content-visibility makes
+      // Chromium re-estimate row heights as they scroll back into view, which
+      // reads as the chat jumping or flashing while scrolling up. Turn it on
+      // only if long chats are too heavy to render and scrolling is smooth.
+      offscreen: false,
 
       // Skip offscreen rows only while the sidebar animates its width.
 

@@ -9335,7 +9335,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
    不预设任何内部结构 —— 对方的 DOM 我们不该有意见。 */
 .uc-ext-tab { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 100%; }
 
-.uc-tab { position: relative; appearance: none; border: 0; background: transparent; padding: 7px 1px 9px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-tertiary); cursor: pointer; white-space: nowrap; transition: color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-tab { position: relative; appearance: none; border: 0; background: transparent; padding: 8px 2px 10px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-tertiary); cursor: pointer; white-space: nowrap; transition: color var(--uc-dur-fast) var(--uc-ease-std); }
+
+/* 非当前标签：悬停时在底部画一道淡下划线，预告「点了会切过去」。 */
+.uc-tab::after { content: ''; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); opacity: 0; transition: opacity var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-tab:hover::after { opacity: 1; }
 
 .uc-tab:hover { color: var(--dsw-alias-label-primary); background: transparent; }
 
@@ -9453,7 +9457,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-token-link:hover { text-decoration: underline; }
 
-.uc-changelog { margin-top: 8px; padding: 12px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.uc-changelog { margin-top: 8px; padding: 12px 14px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
 
 .uc-install { display: flex; gap: 8px; padding: 8px 16px 4px; }
 
@@ -9473,7 +9477,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-perf-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 
-.uc-perf-stat { border-radius: var(--uc-r-card); padding: 12px 16px; background: var(--uc-surface-2); }
+.uc-perf-stat { border-radius: var(--uc-r-card); padding: 12px 16px; background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-perf-value { font-size: var(--uc-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -9625,7 +9629,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-modal-mask { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--dsw-alias-bg-mask-2, rgba(0, 0, 0, .32)); animation: uc-fade 120ms var(--uc-ease-std); }
 
-.uc-modal { width: min(440px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 20px; border: var(--uc-hairline) solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--uc-shadow-3); }
+.uc-modal { width: min(440px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 20px; border: var(--uc-hairline) solid var(--uc-stroke); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-settings-card-fill); box-shadow: var(--uc-shadow-3), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-modal-title { font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); }
 
@@ -9670,8 +9674,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px 16px 16px;
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  padding: 14px 16px 16px;
+  border-top: var(--uc-hairline) solid var(--uc-sep);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent);
   min-width: 0;
 }
 .uc-field {

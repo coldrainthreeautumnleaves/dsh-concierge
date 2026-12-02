@@ -6739,7 +6739,12 @@ window.addEventListener('resize', () => {
 
     function makeTypewriterWrapper(inner) {
 
-      const MemoInner = typeof React.memo === 'function' ? React.memo(inner) : inner
+      // 不要用 React.memo 包这一层。memo 默认做浅比较，而节流门补发时传的
+      // props.node 和上一轮是同一个引用，memo 会判定「没变化」直接跳过渲染，
+      // 于是补发的那次更新永远画不出来：消息在跑，界面却停在旧内容，
+      // 只有切走再切回来（组件重新挂载、memo 缓存失效）才显示出来。
+      // 渲染频率本来就由下面的节流门控制，memo 在这里只是额外的坑。
+      const MemoInner = inner
 
       function TypewriterAssistant(props) {
 

@@ -3708,13 +3708,15 @@ window.addEventListener('resize', () => {
 
         const parsed = JSON.parse(raw)
 
-        if (typeof parsed.auto === 'boolean') perf.auto = parsed.auto
-
-        if (typeof parsed.long === 'boolean') perf.longPref = parsed.long
+        // `auto` / `long` / `offscreen` 三项不再从本地存储恢复。
+        //
+        // 它们都改成了「默认关闭」，为的是修滚动抽搐：旧版本会把它们写进
+        // dsh-concierge:perf:v2，而这份存档只要用户动过任何一个性能设置就会
+        // 整个保存一次。于是旧存档里的 true 会在每次启动时把默认值覆盖回去，
+        // 表现就是「改了默认也没用」。这三个开关在性能页上仍然能手动打开，
+        // 但打开后的选择只对本次会话有效，不再跨版本继承。
 
         if (typeof parsed.forced === 'boolean') perf.forced = parsed.forced
-
-        if (typeof parsed.offscreen === 'boolean') perf.offscreen = parsed.offscreen
 
         if (typeof parsed.resizeShield === 'boolean') perf.resizeShield = parsed.resizeShield
 

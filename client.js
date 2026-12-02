@@ -122,7 +122,12 @@ window.__ModuleLoader__.load({
 
       mode: 'normal',
 
-      auto: true,
+      // Off by default. Auto degrade flips between normal and low mode based
+      // on sampled FPS, and each flip changes animations and transitions
+      // across the page, which reads as stutter that comes and goes. The
+      // sample is taken while streaming, i.e. exactly when FPS is lowest, so
+      // it tends to oscillate. Turn it on only if a slow machine needs it.
+      auto: false,
 
       // 壁纸渲染：和全局性能共用一套设置。
 
@@ -7615,7 +7620,7 @@ window.addEventListener('resize', () => {
 
       guideReadme: '打开仓库',
 
-      perfAutoHint: '低于 45 帧 2 秒就精简，回升 3 秒恢复',
+      perfAutoHint: '帧率低时自动精简动画，回升再恢复（会来回切换）',
 
       perfLongHint: '超过 60 行时关掉聊天动画',
 
@@ -8407,7 +8412,7 @@ window.addEventListener('resize', () => {
 
       guideReadme: 'Open repo',
 
-      perfAutoHint: 'Below 45 FPS 2s: lite; above 55 3s: restore',
+      perfAutoHint: 'Trim animations when FPS drops, restore when it recovers (toggles)',
 
       perfLongHint: 'Above 60 rows: chat animations off',
 

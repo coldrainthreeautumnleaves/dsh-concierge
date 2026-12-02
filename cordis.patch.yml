@@ -1,22 +1,19 @@
-# dsh-concierge: maintenance centre plus the local gateway routing tab.
+# dsh-concierge: the maintenance centre.
 #
-# Two plugin entries:
+# One plugin entry:
 #   dsh-concierge          the maintenance centre itself
-#   dsh-concierge:routing  routing: gateway probing, Claude Code model switching
 #
-# The two are separate Cordis plugins with their own inject and apply. The
-# routing UI reaches the settings page only through window.__dshConcierge
-# .registerTab, the same extension point third-party plugins use, so neither
-# half depends on the other's internals.
+# The local gateway routing tab (id 'dsh-concierge:routing') used to live here.
+# It was removed: gateway discovery, process control and Claude Code switching
+# belong to the separate desktop/daemon product, not to a DSH settings page.
+# The implementation still ships under routing/ for that migration, but it is
+# no longer loaded and no longer exported from package.json.
 #
 # Inserted ids must start with the package name plus a colon, and each module
-# name must be this package or one of its exports - that is why the second
-# entry is 'dsh-concierge/routing'.
+# name must be this package or one of its exports.
 #
 # Keep this file ASCII: it is parsed as YAML before anything else runs, and a
 # mangled byte here silently drops an entry instead of reporting an error.
 - insert:
     - id: dsh-concierge
       name: 'dsh-concierge'
-    - id: 'dsh-concierge:routing'
-      name: 'dsh-concierge/routing'

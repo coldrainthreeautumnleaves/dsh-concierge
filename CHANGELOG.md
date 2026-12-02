@@ -4,7 +4,68 @@
 
 版本号规则：每段只到 x.y.9，然后进下一位（0.2.0 → … → 0.2.9 → 0.3.0）。
 
-## [Unreleased]
+## [0.35.0] - 2026-12-02
+
+### Changed
+
+- **瘦身，npm 包从 765 KB 降到 345 KB**：
+  - `docs/` 里的预览图与预览页不再打包（451 KB；README 和代码都没引用它们），
+    只留 GUIDE / DETAIL / GLASS-SURFACES / RESIZE-BAND 这几份说明文档；
+  - `screenshots.json` 从 `files` 去掉 —— 同样没有任何地方引用；
+  - `files` 里声明的 `acp.js` 其实不存在，删掉这个条目；
+  - `index.js` 里没用到的 `readFileSync` 导入去掉。
+
+### Removed
+
+- **路由整体移除，连代码一起**。网关探测、模型切换、Claude Code 会话这套东西归
+  桌面端/守护进程管，不该长在 DSH 的设置页里：它要 spawn 外部可执行文件、动态
+  import SDK、注册 llm 适配器，是全插件里和宿主耦合最深、坏起来最难解释的一块
+  （表现就是「标签在、点了没反应」）。
+  - 界面：`client.js` 的 `mountRoutingTab`，连同它自己的样式
+  - 宿主：`cordis.patch.yml` 的 `dsh-concierge:routing`
+  - 目录：`routing/` 四个文件（adapter / resident / client / index）全部删除
+  - 依赖：`@anthropic-ai/claude-agent-sdk` 去掉，`exports` 里两个 routing 入口去掉
+  - 主插件里的遗留也清了：`runMagpieCli` / `readMagpieRoute` / `mergeMagpieRoute` /
+    `trimRouteModels`（约 190 行，没有任何调用方）、`readModelsFromGateway`（读
+    `dsh-concierge-routing.json` 再打 `127.0.0.1:3425`）、`.uc-gw` 网关芯片样式
+- **修掉一个会吃掉模型的问题**。`dedupeModels` 原先假设「Claude 只有 `claude-code`
+  能跑」，把别的 provider 的 Claude 模型直接丢掉。那个 provider 随路由一起没了，
+  这条规则会让 Claude 模型从自动记忆的模型下拉里消失 —— 现在只按官方/第三方排序，
+  不再过滤。
+- 升级后 `~/.dsh/dsh-concierge-routing.json` 会留在原处，没有代码读它，可以手动删。
+
+> 提示词页原先只做了一半：后端写好的接口没有入口，界面上看不见的东西藏了一堆。
+
+### Added
+
+- **导出 / 导入 / 排序 / 数据体检**。`/prompts/export`、`/prompts/import`、
+  `/prompts/reorder`、`/prompts/health` 四个接口一直有实现、界面没有入口，
+  这一版全部接上。导出走一段可选中复制的 JSON（宿主会拦掉 `a[download]`），
+  导入按 id 或同名替换。
+- **注入范围**。条目本来就有 `scope: manual`，注入会跳过它，但界面没有开关。
+  现在编辑器里能选「每轮注入 / 仅手动」，列表上也能看出哪条是手动。
+- **知识库文档能看能改**。新增 `/prompts/kb/get`、`/kb/chunks`、`/kb/save`：
+  能看到切出来的每一块，也能改标题和正文；改动会重新切块，并把这份文档的
+  旧向量摘掉，避免检索命中一段已经不存在的文本。
+- **索引可以清空**。`/prompts/index/clear`，只删向量不动文档，清完能重建。
+- **自动记忆的两个参数可调**。静默阈值与每段轮数原本是代码里的常量，现在
+  存进 `auto-memory.json`，页面上能改，改完下一次会话动静就生效。
+- **立即整理一次**。不用等静默到期，手动跑一遍「归档 → 蒸馏 → 入库」。
+- **注入预览**。把每轮真正拼进系统提示词的文本端出来，连带预算占用一起显示。
+- **数据体检卡片**。数据目录、各 JSON 文件是否还能解析、最近的问题，都在这张卡里。
+
+### Changed
+
+- **排序会同时改数组顺序和 `order` 字段**。原来只写 `order`：列表按数组顺序
+  返回，所以点「上移」页面纹丝不动，而每轮注入的顺序其实已经变了。
+
+### Fixed
+
+- **编辑器里能看到变量**。`{{date}}`、`{{time}}`、`{{weekday}}`、
+  `{{datetime}}` 一直有用，但界面上从没提过。
+- **补上英文界面缺的 `autoMemoryModelHint`**。英文环境下这里以前直接显示键名。
+- **删掉一段永远跑不到的壁纸引擎加载代码**。`loadSceneEngine` 及其 `sceneEnginePromise`、`SCENE_ENGINE_URL` 三件套互相引用、没有任何调用方——场景壁纸实际走的是沙箱 iframe，引擎在 iframe 内部自己加载。删掉不影响壁纸，只是少了一段会让人误以为「壁纸引擎坏了」的死代码。
+
 
 ## [0.35.0-beta.2] - 2026-12-01
 

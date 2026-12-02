@@ -1,647 +1,5 @@
 
 
-// ===== 路由（函数形态） =====
-//
-// 路由的界面逻辑。它曾经是一个独立的 __ModuleLoader__ 模块，但那样它永远
-// 等不到激活 —— DSH 每个包只为 dsh.client 声明的那一个模块建 entry。
-//
-// 现在是主模块里的一个函数：调用一次就把「路由」标签注册进去。函数内部的
-// 变量（TAB_KEY、API、所有渲染函数）都在自己的作用域里，和主模块互不可见；
-// 它只通过 window.__dshConcierge.registerTab 这个公开接口和外面打交道。
-//
-// 拆掉也容易：删掉这个函数和下面 apply 里那一行调用即可。
-function mountRoutingTab() {
-
-
-    const TAB_KEY = 'routing'
-
-    const TAB_TITLE = '路由'
-
-    // 等多久就放弃。30 秒还没等到，说明维护中心没装或版本太旧。
-    const WAIT_LIMIT_MS = 30000
-
-    const API = '/dsh-concierge-routing'
-
-    function whenConciergeReady(done) {
-      if (typeof window === 'undefined') return
-      if (window.__dshConcierge && window.__dshConcierge.apiVersion >= 1) {
-        done(window.__dshConcierge)
-        return
-      }
-      const started = Date.now()
-      const timer = setInterval(() => {
-        if (window.__dshConcierge && window.__dshConcierge.apiVersion >= 1) {
-          clearInterval(timer)
-          done(window.__dshConcierge)
-          return
-        }
-        if (Date.now() - started > WAIT_LIMIT_MS) {
-          clearInterval(timer)
-          console.warn('[dsh-concierge-routing] 30 秒内没等到维护中心的标签接口，这个标签不会出现')
-        }
-      }, 150)
-    }
-
-    // ── 样式：跟着维护中心的观感走，但不依赖它的类名 ──
-    const CSS = [
-      '.cr-root{display:flex;flex-direction:column;gap:14px;min-width:0;max-width:100%}',
-      '.cr-card{border:1px solid rgba(127,127,127,.22);border-radius:12px;background:rgba(127,127,127,.06);overflow:hidden}',
-      '.cr-head{display:flex;align-items:baseline;gap:10px;padding:14px 16px 0}',
-      '.cr-title{font-size:13px;font-weight:600;line-height:1.4}',
-      '.cr-sub{font-size:11px;line-height:1.5;opacity:.6}',
-      '.cr-list{display:flex;flex-direction:column;padding:8px 8px 10px}',
-      '.cr-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px}',
-      '.cr-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}',
-      '.cr-dot[data-up="1"]{background:#2fbf71}',
-      '.cr-dot[data-up="0"]{background:rgba(127,127,127,.45)}',
-      '.cr-name{font-size:12.5px;line-height:1.5;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.cr-state{margin-left:auto;font-size:11.5px;line-height:1.5;opacity:.7;flex:0 0 auto}',
-      '.cr-empty{padding:14px 16px;font-size:12px;line-height:1.6;opacity:.7}',
-      '.cr-models{display:flex;flex-direction:column;gap:1px;padding:0 10px 8px 27px}',
-      '.cr-model{display:flex;align-items:baseline;gap:8px;padding:5px 8px;border-radius:6px;font-size:12px;line-height:1.5}',
-      '.cr-model-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.cr-model-id{margin-left:auto;font-size:11px;line-height:1.5;opacity:.5;flex:0 0 auto;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.cr-model-ctx{font-size:10.5px;opacity:.45;flex:0 0 auto}',
-      '.cr-model[data-clickable="1"]{cursor:pointer}',
-      '.cr-model[data-clickable="1"]:hover{background:rgba(127,127,127,.14)}',
-      '.cr-model[data-state="busy"]{opacity:.55}',
-      '.cr-model[data-state="done"]{background:rgba(47,191,113,.18)}',
-      '.cr-model[data-current="1"]{background:rgba(47,191,113,.13)}',
-      '.cr-model[data-current="1"] .cr-model-label{font-weight:600}',
-      '.cr-current-tag{margin-left:6px;font-size:10px;line-height:1.4;padding:1px 6px;border-radius:999px;background:rgba(47,191,113,.22);flex:0 0 auto}',
-      '.cr-model[data-state="failed"]{background:rgba(220,80,80,.18)}',
-      '.cr-toggles{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px 0}',
-      '.cr-toggle{appearance:none;font:inherit;font-size:12px;line-height:1.5;padding:4px 12px;border-radius:999px;cursor:pointer;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;opacity:.55;transition:opacity .12s ease,background-color .12s ease,border-color .12s ease}',
-      '.cr-toggle:hover{opacity:.85}',
-      '.cr-toggle[data-on="1"]{opacity:1;border-color:transparent;background:rgba(47,191,113,.16);color:inherit;font-weight:500}',
-      '.cr-test-controls{display:flex;gap:8px;align-items:center;padding:10px 16px 0}',
-      '.cr-test-select{appearance:none;font:inherit;font-size:12px;line-height:1.5;padding:5px 8px;border-radius:8px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;max-width:38%;cursor:pointer}',
-      '.cr-test-input{flex:1;min-width:0;font:inherit;font-size:12.5px;line-height:1.5;padding:6px 10px;border-radius:8px;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;outline:none}',
-      '.cr-test-input:focus{border-color:rgba(47,191,113,.6)}',
-      '.cr-test-input:disabled{opacity:.55}',
-      '.cr-test-send{appearance:none;font:inherit;font-size:12px;line-height:1.5;padding:6px 14px;border-radius:8px;border:0;cursor:pointer;background:rgba(47,191,113,.85);color:#fff;flex:0 0 auto}',
-      '.cr-test-send:disabled{opacity:.5;cursor:default}',
-      '.cr-test-options{display:flex;align-items:center;gap:8px;padding:8px 16px 0}',
-      '.cr-test-check{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.5;opacity:.7;cursor:pointer}',
-      '.cr-test-check input{accent-color:rgba(47,191,113,.9);cursor:pointer}',
-      '.cr-test-log{display:flex;flex-direction:column;gap:6px;padding:12px 16px 14px;max-height:280px;overflow-y:auto;font-size:12.5px;line-height:1.6}',
-      '.cr-test-line{white-space:pre-wrap;word-break:break-word}',
-      '.cr-test-line[data-kind="me"]{opacity:.6}',
-      '.cr-test-line[data-kind="reply"]{}',
-      '.cr-test-line[data-pending="1"]{opacity:.5;font-style:italic}',
-      '.cr-test-line[data-kind="meta"]{font-size:11px;opacity:.45}',
-      '.cr-test-line[data-kind="error"]{color:rgba(220,80,80,.95)}',
-      // 工具调用：小一号、偏暗，一眼能和正文分开
-      '.cr-test-line[data-kind="tool"]{font-size:11.5px;opacity:.6;font-family:ui-monospace,Consolas,monospace}',
-    ].join('')
-
-    function ensureStyle() {
-      if (document.getElementById('cr-style')) return
-      const style = document.createElement('style')
-      style.id = 'cr-style'
-      style.textContent = CSS
-      document.head.appendChild(style)
-    }
-
-    function el(tag, className, text) {
-      const node = document.createElement(tag)
-      if (className) node.className = className
-      if (text !== undefined) node.textContent = text
-      return node
-    }
-
-    /* 切到某个模型。走宿主，宿主再交给 magpie 的 CLI —— 我们不改
-     * settings.json，那个文件里还有 token 和上下文上限。
-     *
-     * onDone 在成功之后调，用来把「使用中」挪到这一行、并让测试框跟上。 */
-    function switchTo(gateway, model, node, onDone) {
-      if (node.dataset.busy === '1') return
-      node.dataset.busy = '1'
-      const before = node.dataset.state || ''
-      node.dataset.state = 'busy'
-      fetch(`${API}/switch`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ gateway, model }),
-      })
-        .then((response) => response.json())
-        .then((payload) => {
-          const ok = Boolean(payload && payload.ok)
-          node.dataset.state = ok ? 'done' : 'failed'
-          node.title = ok
-            ? '已切换'
-            : '切换失败：' + ((payload && payload.error) || '未知原因')
-          if (ok) {
-            if (typeof onDone === 'function') onDone(model)
-          } else {
-            console.warn('[dsh-concierge-routing] 切换失败：' + ((payload && payload.error) || '未知原因'))
-          }
-        })
-        .catch((error) => {
-          node.dataset.state = 'failed'
-          node.title = '切换失败：' + (error && error.message ? error.message : String(error))
-        })
-        .finally(() => {
-          node.dataset.busy = ''
-          setTimeout(() => {
-            if (node.dataset.state === 'done') node.dataset.state = before
-          }, 2000)
-        })
-    }
-
-    function formatContext(value) {
-      const n = Number(value)
-      if (!n) return ''
-      if (n >= 1048576) return Math.round(n / 1048576) + 'M'
-      if (n >= 1024) return Math.round(n / 1024) + 'K'
-      return String(n)
-    }
-
-    /* 测试框：选一个模型，发一句话，看它回什么。     *
-     * 走的是 `magpie claude run`，不是直连网关 —— 网关对 Claude 系列是
-     * 403，只有走 Claude Code 这条通道两种模型都能用。宿主会把会话放在
-     * 一个空目录里跑，工具全开着但碰不到用户的任何项目。
-     *
-     * 串行：上一句没回来之前不发下一句。每句话背后都是一个真的 Claude Code
-     * 进程，并发几个就够把这台机器拖慢。 */
-    function createTestPanel(container, onPick) {
-      const card = el('section', 'cr-card')
-      const head = el('div', 'cr-head')
-      head.appendChild(el('div', 'cr-title', '命令框'))
-      const hint = el('div', 'cr-sub', '直接驱动 magpie 的 Claude Code，跑在空目录里。它不经过聊天框，用来看命令本身通不通。')
-      head.appendChild(hint)
-      card.appendChild(head)
-
-      const controls = el('div', 'cr-test-controls')
-      const select = document.createElement('select')
-      select.className = 'cr-test-select'
-      controls.appendChild(select)
-
-      const input = document.createElement('input')
-      input.className = 'cr-test-input'
-      input.type = 'text'
-      input.placeholder = '发一句话试试'
-      controls.appendChild(input)
-
-      const send = el('button', 'cr-test-send', '发送')
-      send.type = 'button'
-      controls.appendChild(send)
-      card.appendChild(controls)
-
-      // 会话复用：接上上一句，快一半，但前一句会进上下文。
-      const options = el('div', 'cr-test-options')
-      const resumeLabel = document.createElement('label')
-      resumeLabel.className = 'cr-test-check'
-      const resume = document.createElement('input')
-      resume.type = 'checkbox'
-      resumeLabel.appendChild(resume)
-      resumeLabel.appendChild(document.createTextNode('接上上一句（更快，但前一句会影响这一句）'))
-      options.appendChild(resumeLabel)
-      card.appendChild(options)
-
-      resume.addEventListener('change', () => {
-        fetch(`${API}/resume`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: resume.checked }),
-        })
-          .then((response) => response.json())
-          .then((payload) => {
-            if (payload && payload.ok) return
-            throw new Error((payload && payload.error) || '保存失败')
-          })
-          .catch((error) => {
-            resume.checked = !resume.checked
-            appendLine('error', '开关没保存上：' + (error && error.message ? error.message : String(error)))
-          })
-      })
-
-      const log = el('div', 'cr-test-log')
-      card.appendChild(log)
-
-      container.appendChild(card)
-
-      let busy = false
-      let cancelled = false
-
-      const setBusy = (value) => {
-        busy = value
-        send.disabled = value
-        send.textContent = value ? '跑着…' : '发送'
-        input.disabled = value
-      }
-
-      const appendLine = (kind, text) => {
-        const line = el('div', 'cr-test-line')
-        line.dataset.kind = kind
-        line.textContent = text
-        log.appendChild(line)
-        log.scrollTop = log.scrollHeight
-      }
-
-      const submit = () => {
-        if (busy || cancelled) return
-        const message = input.value.trim()
-        if (!message) return
-        const model = select.value
-        if (!model) {
-          appendLine('error', '没有可测的模型 —— 先在上面打开一个网关')
-          return
-        }
-        appendLine('me', message)
-        input.value = ''
-        setBusy(true)
-        const startedAt = Date.now()
-
-        // 回答边到边画。先挂一行空的，收到第一段文字再往里填，
-        // 这样「已连接」和「正在回答」能分得开 —— 初始化那 1.8 秒不该是空白。
-        let replyLine = null
-        let replyText = ''
-        let readyAt = 0
-
-        const ensureReplyLine = () => {
-          if (replyLine) return replyLine
-          replyLine = el('div', 'cr-test-line')
-          replyLine.dataset.kind = 'reply'
-          log.appendChild(replyLine)
-          return replyLine
-        }
-
-        const handleEvent = (event) => {
-          if (!event || !event.kind) return
-          if (event.kind === 'ready') {
-            readyAt = Date.now() - startedAt
-            ensureReplyLine().textContent = '（已连接，等模型回话…）'
-            replyLine.dataset.pending = '1'
-            return
-          }
-          if (event.kind === 'delta') {
-            const line = ensureReplyLine()
-            if (line.dataset.pending === '1') {
-              line.dataset.pending = ''
-              line.textContent = ''
-            }
-            replyText += event.text
-            line.textContent = replyText
-            log.scrollTop = log.scrollHeight
-            return
-          }
-          if (event.kind === 'done') {
-            const line = ensureReplyLine()
-            if (line.dataset.pending === '1') {
-              line.dataset.pending = ''
-              line.textContent = '（没有正文）'
-            }
-            const cost = event.usage && typeof event.usage.cost === 'number'
-              ? ' · $' + event.usage.cost.toFixed(5)
-              : ''
-            const ready = readyAt ? ` · 连接 ${readyAt} ms` : ''
-            const resumed = event.resumed ? ' · 接上了上一句' : ''
-            appendLine('meta', `${event.elapsed} ms${ready} · ${model}${cost}${resumed}`)
-            return
-          }
-          if (event.kind === 'tool') {
-        // Claude 自己的工具（Bash / Read / Edit…）也画出来。
-        // 不画的话，它跑了一堆命令，用户只看到最后那句话，不知道中间发生了什么。
-        appendLine('tool', '⚙ ' + String(event.name || '工具'))
-        return
-      }
-      if (event.kind === 'error') {
-            if (replyLine && replyLine.dataset.pending === '1') replyLine.remove()
-            appendLine('error', '失败：' + (event.error || '未知原因'))
-          }
-        }
-
-        fetch(`${API}/test`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model, message, resume: resume.checked }),
-        })
-          .then((response) => {
-            if (!response.ok || !response.body) {
-              throw new Error('HTTP ' + response.status)
-            }
-            const reader = response.body.getReader()
-            const decoder = new TextDecoder()
-            let buffer = ''
-            const pump = () => reader.read().then(({ done, value }) => {
-              if (cancelled) return
-              if (done) {
-                if (buffer.trim()) drain(buffer)
-                return
-              }
-              buffer += decoder.decode(value, { stream: true })
-              let at = buffer.indexOf('\n\n')
-              while (at >= 0) {
-                drain(buffer.slice(0, at))
-                buffer = buffer.slice(at + 2)
-                at = buffer.indexOf('\n\n')
-              }
-              return pump()
-            })
-            const drain = (chunk) => {
-              for (const line of chunk.split('\n')) {
-                if (!line.startsWith('data: ')) continue
-                try {
-                  handleEvent(JSON.parse(line.slice(6)))
-                } catch {
-                  /* 坏掉的一行跳过，不影响其余 */
-                }
-              }
-            }
-            return pump()
-          })
-          .catch((error) => {
-            if (cancelled) return
-            if (replyLine && replyLine.dataset.pending === '1') replyLine.remove()
-            appendLine('error', '请求失败：' + (error && error.message ? error.message : String(error)))
-          })
-          .finally(() => {
-            if (!cancelled) setBusy(false)
-          })
-      }
-
-      send.addEventListener('click', submit)
-      input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault()
-          submit()
-        }
-      })
-      // 在下拉里换模型，列表上的「使用中」也要跟着换。
-      select.addEventListener('change', () => {
-        if (typeof onPick === 'function') onPick(select.value)
-      })
-
-      return {
-        /* 网关列表变了就重填下拉。选项内容没变就不动，免得把用户选的那个重置掉。 */
-        setModels(models, currentId) {          const wanted = models.map((m) => m.id).join('\n')
-          if (select.dataset.signature === wanted) return
-          const previous = select.value
-          select.dataset.signature = wanted
-          select.textContent = ''
-          for (const model of models) {
-            const option = document.createElement('option')
-            option.value = model.id
-            option.textContent = model.label + '  ·  ' + model.id
-            select.appendChild(option)
-          }
-          // 优先留住用户刚选的；否则落到 Claude Code 当前那个；再否则第一个。
-          if (previous && models.some((m) => m.id === previous)) select.value = previous
-          else if (currentId && models.some((m) => m.id === currentId)) select.value = currentId
-          else if (models.length) select.value = models[0].id
-        },
-        /* 会话复用的开关状态由宿主存，这里只是把它画出来。 */
-        setResume(enabled) {
-          resume.checked = enabled === true
-        },
-        /* 下拉里换了一个模型。列表上的「使用中」跟着它走 ——
-         * 用户在这一页选了谁，谁就是这一页正在用的那个。 */
-        select(modelId) {
-          if (!modelId) return
-          const exists = Array.from(select.options).some((option) => option.value === modelId)
-          if (exists) select.value = modelId
-        },
-        dispose() {
-          cancelled = true
-        },
-      }
-    }
-
-    /* 网关卡片：先答「在不在」，在线的话把它有哪些模型一起列出来。
-     * 模型是跟着探测结果一起来的 —— 同一个请求已经在拿这份数据了，
-     * 没有理由为了显示它再发一次。 */
-    function renderGateways(container, testPanel, registerMarkSelected) {
-      const card = el('section', 'cr-card')
-
-      const head = el('div', 'cr-head')
-      head.appendChild(el('div', 'cr-title', '本地网关'))
-      const sub = el('div', 'cr-sub', '正在探测…')
-      head.appendChild(sub)
-      card.appendChild(head)
-
-      const list = el('div', 'cr-list')
-      card.appendChild(list)
-
-      // 「想用哪个」那一排开关。放在列表上面 —— 先决定看谁，再看它怎么样。
-      const toggleBar = el('div', 'cr-toggles')
-      card.insertBefore(toggleBar, list)
-
-      /* 画开关。每一项是一个按钮，按下去就切，切完重新拉一次网关状态 ——
-       * 关掉的网关宿主不会探测，列表也得跟着变。 */
-      function renderToggles(toggles) {
-        toggleBar.textContent = ''
-        if (!toggles.length) return
-        for (const item of toggles) {
-          const pill = el('button', 'cr-toggle')
-          pill.type = 'button'
-          pill.dataset.on = item.enabled ? '1' : '0'
-          pill.textContent = item.name || item.id
-          pill.title = item.enabled ? '点一下关掉' : '点一下打开'
-          pill.addEventListener('click', () => {
-            if (pill.dataset.busy === '1') return
-            pill.dataset.busy = '1'
-            fetch(`${API}/toggles`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ id: item.id, enabled: !item.enabled }),
-            })
-              .then((response) => response.json())
-              .then((payload) => {
-                if (!payload || !payload.ok) throw new Error((payload && payload.error) || '保存失败')
-                if (!cancelled) load()
-              })
-              .catch((error) => {
-                console.warn('[dsh-concierge-routing] 开关保存失败：' + (error && error.message ? error.message : String(error)))
-                pill.dataset.busy = ''
-              })
-          })
-          toggleBar.appendChild(pill)
-        }
-      }
-
-      container.appendChild(card)
-
-      let cancelled = false
-
-      /* 列表里「使用中」那个模型。
-       *
-       * 它不是 Claude Code 配置里那个 —— 是用户在这里选中的那个，测试框
-       * 也跟着它走。两者分开是有意的：测试用 --model 临时指定，不该去改
-       * 配置文件；但用户在看这个页面时，「我选的」才是他要的那个。
-       *
-       * 第一次加载时没有选择，落到 Claude Code 配置里那个，这样打开就能
-       * 看到现在的实际状态。 */
-      let selectedId = ''
-      let loadedOnce = false
-
-      const renderList = (gateways, allModels) => {
-        list.textContent = ''
-        for (const gw of gateways) {
-          const row = el('div', 'cr-row')
-          const dot = el('span', 'cr-dot')
-          dot.dataset.up = gw.up ? '1' : '0'
-          row.appendChild(dot)
-          row.appendChild(el('span', 'cr-name', gw.name || gw.id))
-          const state = el('span', 'cr-state')
-          state.textContent = gw.up
-            ? (gw.base || '').replace(/^https?:\/\//, '')
-            : (gw.error ? '没响应' : '未运行')
-          row.appendChild(state)
-          list.appendChild(row)
-
-          // 在线就把它有哪些模型列在下面
-          const models = Array.isArray(gw.models) ? gw.models : []
-          if (gw.up && models.length) {
-            const box = el('div', 'cr-models')
-            for (const model of models) {
-              const item = el('div', 'cr-model')
-              item.dataset.modelId = model.id
-              item.appendChild(el('span', 'cr-model-label', model.label || model.id))
-              const ctx = formatContext(model.contextLength)
-              if (ctx) item.appendChild(el('span', 'cr-model-ctx', ctx))
-              item.appendChild(el('span', 'cr-model-id', model.id))
-              // 正在用的那个标出来 —— 不然点完只能靠一闪的绿色猜。
-              if (selectedId && model.id === selectedId) {
-                item.dataset.current = '1'
-                item.appendChild(el('span', 'cr-current-tag', '使用中'))
-              }
-              // 点一下切过去。只有 magpie 有写入口，别的网关先不给点击。
-              if (gw.id === 'magpie') {
-                item.dataset.clickable = '1'
-                item.title = '切到 ' + (model.label || model.id)
-                item.addEventListener('click', () => {
-                  switchTo(gw.id, model.id, item, markSelected)
-                })
-              }
-              box.appendChild(item)
-            }
-            list.appendChild(box)
-          } else if (gw.up) {
-            list.appendChild(el('div', 'cr-models cr-model', '这个网关没有列出任何模型'))
-          }
-        }
-        void allModels
-      }
-
-      /* 切换成功之后：这一行变成「使用中」，别的行摘掉。
-       * 不重新拉整份列表 —— 换一次高亮不值得再探一遍网关。 */
-      function markSelected(modelId) {
-        selectedId = modelId
-        for (const node of list.querySelectorAll('.cr-model')) {
-          if (node.dataset.modelId === modelId) {
-            node.dataset.current = '1'
-            if (!node.querySelector('.cr-current-tag')) {
-              node.appendChild(el('span', 'cr-current-tag', '使用中'))
-            }
-          } else if (node.dataset.current === '1') {
-            node.dataset.current = ''
-            const tag = node.querySelector('.cr-current-tag')
-            if (tag) tag.remove()
-          }
-        }
-        // 测试框跟着切 —— 列表选谁，就测谁。
-        testPanel.select(modelId)
-      }
-
-      // 把「使用中」的更新交给外面 —— 测试框下拉换模型时要回调到这里。
-      if (typeof registerMarkSelected === 'function') registerMarkSelected(markSelected)
-
-      const load = () => {
-        fetch(`${API}/gateways`, { cache: 'no-store' })          .then((response) => response.json())
-          .then((payload) => {
-            if (cancelled) return
-            if (!payload || !payload.ok) throw new Error((payload && payload.error) || '宿主返回异常')
-            renderToggles(Array.isArray(payload.toggles) ? payload.toggles : [])
-            const configuredId = payload.current && payload.current.ok ? payload.current.model : ''
-            const gateways = Array.isArray(payload.gateways) ? payload.gateways : []
-            list.textContent = ''
-            if (!gateways.length) {
-              list.appendChild(el('div', 'cr-empty', '没有启用任何网关 —— 在上面打开一个'))
-              sub.textContent = ''
-              return
-            }
-
-            // 测试框的模型下拉跟着网关列表走 —— 列表里有什么就能测什么。
-            const allModels = []
-            for (const gw of gateways) {
-              for (const model of (gw.models || [])) {
-                allModels.push({ gateway: gw.id, id: model.id, label: model.label || model.id })
-              }
-            }
-
-            // 首次加载（或选中的那个被关掉/下线了）时回到配置里那个。
-            if (!loadedOnce || !allModels.some((m) => m.id === selectedId)) {
-              selectedId = configuredId
-              loadedOnce = true
-            }
-
-            renderList(gateways, allModels)
-
-            const modelTotal = Number(payload.modelCount) || 0
-            const shown = allModels.some((m) => m.id === selectedId)
-            const currentNote = selectedId && !shown ? ` · 当前 ${selectedId}（不在已启用的网关里）` : ''
-            sub.textContent = (payload.upCount > 0
-              ? `${payload.upCount} / ${gateways.length} 在线 · ${modelTotal} 个模型`
-              : '一个都没开') + currentNote
-
-            testPanel.setModels(allModels, selectedId)
-            testPanel.setResume(Boolean(payload.resume))
-          })
-          .catch((error) => {
-            if (cancelled) return
-            list.textContent = ''
-            list.appendChild(el('div', 'cr-empty', '取不到网关状态：' + (error && error.message ? error.message : String(error))))
-            sub.textContent = ''
-          })
-      }
-
-      load()
-
-      return () => {
-        cancelled = true
-      }
-    }
-
-    function renderRouting(host) {
-      ensureStyle()
-      const root = el('div', 'cr-root')
-      host.appendChild(root)
-      // 测试框要在网关卡片之后创建，但网关卡片要能反过来喂它模型列表 ——
-      // 所以先建对象、再把它交进去。
-      //
-      // 反向那条线也通着：在测试框下拉里换模型，列表上的「使用中」跟着走。
-      // 用户在这一页选了谁，谁就是这一页正在用的那个。
-      let markSelectedRef = null
-      const testPanel = createTestPanel(root, (modelId) => {
-        if (typeof markSelectedRef === 'function') markSelectedRef(modelId)
-      })
-      const gateways = renderGateways(root, testPanel, (fn) => { markSelectedRef = fn })
-      const disposers = [gateways, () => testPanel.dispose()]
-      return () => {
-        for (const dispose of disposers) {
-          if (typeof dispose === 'function') {
-            try { dispose() } catch { /* 单个清理失败不影响其他 */ }
-          }
-        }
-        if (root.parentNode) root.parentNode.removeChild(root)
-      }
-    }
-
-    // 把标签注册进去。
-    //
-    // 这一段原本在 return { apply() { ... } } 里 —— 那时路由是个独立模块，
-    // 靠 DSH 调它的 apply。现在它是主模块里的一个函数，所以直接在这里调。
-    whenConciergeReady((api) => {
-      api.registerTab({
-        key: TAB_KEY,
-        title: TAB_TITLE,
-        order: 70,
-        render: renderRouting,
-      })
-    })
-}
-
 /**
 
  * dsh-concierge — Client half.
@@ -2992,8 +2350,6 @@ function measurePageFps(ms, done) {
      * 之后这张壁纸直接走静态图，不再重试。任何一步失败都只是没有壁纸，
      * 绝不影响对话功能。
      */
-    const SCENE_ENGINE_URL = '/dsh-concierge/wallpaper-engine/engine/webwallgl.global.min.js'
-
     const SCENE_FILES_URL = '/dsh-concierge/wallpaper-engine/scene-files'
 
     const SCENE_PROGRESS_URL = '/dsh-concierge/wallpaper-engine/scene-files-progress'
@@ -3065,8 +2421,6 @@ function measurePageFps(ms, done) {
     let sceneDprScale = Number.POSITIVE_INFINITY
 
     let sceneRetryCount = 0
-
-    let sceneEnginePromise = null
 
     // 显卡能力探测：只探一次，结果缓存。
     //
@@ -3276,29 +2630,6 @@ function measurePageFps(ms, done) {
         applyWallpaper()
         return sceneFailedIds()
       }
-    }
-
-    // 引擎只在 scene 模式按需引入：<script> 经典脚本（UMD 暴露 window.WebWallGL），
-    // 与参考实现同一条路 —— 这个包是 UMD 单文件，不用 ESM 引是为了避开
-    // 「ESM 版对 mediabunny 是裸导入」那个坑（全局版已内联）。
-    function loadSceneEngine() {
-      if (typeof window !== 'undefined' && window.WebWallGL) return Promise.resolve(window.WebWallGL)
-      if (sceneEnginePromise) return sceneEnginePromise
-      sceneEnginePromise = new Promise((resolve, reject) => {
-        const script = document.createElement('script')
-        script.src = SCENE_ENGINE_URL
-        script.async = true
-        script.onload = () => {
-          if (window.WebWallGL) resolve(window.WebWallGL)
-          else reject(new Error('引擎加载完成但没有 WebWallGL 全局'))
-        }
-        script.onerror = () => {
-          sceneEnginePromise = null
-          reject(new Error('引擎脚本加载失败（' + SCENE_ENGINE_URL + '）'))
-        }
-        document.head.appendChild(script)
-      })
-      return sceneEnginePromise
     }
 
     function disposeSceneLive() {
@@ -8291,6 +7622,72 @@ window.addEventListener('resize', () => {
       promptsEnabled: '启用',
       promptsRetry: '重试',
       promptsLoadFailed: '加载失败：{error}',
+      promptsExport: "导出",
+      promptsImport: "导入",
+      promptsExportTitle: "导出为 JSON",
+      promptsImportTitle: "从 JSON 导入",
+      promptsXferHint: "一段 JSON：导出时可以复制走做备份；导入时把它粘回来，按 id 或同名条目替换。",
+      promptsXferPlaceholder: "粘贴 JSON 数组…",
+      promptsXferCopy: "复制",
+      promptsXferCopied: "已复制",
+      promptsXferCopyFail: "复制失败，请手动选中文本复制",
+      promptsXferRun: "开始导入",
+      promptsXferImportDone: "已导入 {total} 条（新增 {added}，替换 {replaced}）",
+      promptsXferEmpty: "还没有条目，先新建一条再导出",
+      promptsXferBad: "这段文本不是合法的条目数组",
+      promptsMoveUp: "上移",
+      promptsMoveDown: "下移",
+      promptsScope: "注入范围",
+      promptsScopeAlways: "每轮注入",
+      promptsScopeManual: "仅手动",
+      promptsScopeHint: "「仅手动」的条目不会每轮注入，只在你需要时用。",
+      promptsVarsHint: "正文里可以用 {{date}}、{{time}}、{{weekday}}、{{datetime}}，注入时换成当前时间。",
+      kbView: "查看",
+      kbChunkCount: "{n} 块",
+      kbChunkNo: "第 {n} 块",
+      kbChunkChars: "{n} 字",
+      kbChunksHint: "这些就是检索时真正参与匹配的块。",
+      kbSave: "保存并重新切块",
+      kbSaving: "保存中…",
+      kbSavedReindex: "已保存，重新切成 {n} 块；索引要重建一次才会生效",
+      idxClear: "清空索引",
+      idxClearing: "清空中…",
+      idxClearTitle: "清空索引？",
+      idxClearBody: "只删向量，知识库文档都还在，之后可以随时重建索引。",
+      idxCleared: "已清空 {n} 个向量",
+      autoMemoryTimingTitle: "静默阈值（分钟）与每段轮数",
+      autoMemoryIdleLabel: "静默分钟数",
+      autoMemoryTurnsLabel: "每段最多轮数",
+      autoMemoryTimingHint: "前者是「多久没说话算一段聊完」，后者是单次蒸馏最多读多少轮。",
+      autoMemoryRunNow: "立即整理一次",
+      autoMemoryRunning: "整理中…",
+      autoMemoryRan: "已整理 {n} 个会话",
+      injectTitle: "注入预览",
+      injectHint: "每轮真正会拼进系统提示词的文本，以及它占了多少预算。",
+      injectRatio: "占 {pct}%",
+      injectChars: "合计",
+      injectCharsValue: "{n} / {budget} 字",
+      injectPrompts: "提示词",
+      injectMemory: "长期记忆",
+      injectGroupValue: "{n} 条 · {chars} 字",
+      injectKbMax: "知识库单次上限",
+      injectPreviewShow: "展开完整文本",
+      injectEmpty: "当前没有启用的提示词或记忆，每轮不会注入任何内容。",
+      healthTitle: "数据体检",
+      healthHint: "这些 JSON 文件坏掉时界面只会显示空，这里能分清到底是空的还是读坏了。",
+      healthDir: "数据目录",
+      healthLast: "上次成功",
+      healthIssues: "最近的问题",
+      healthClean: "最近没有记录到问题。",
+      healthFileOk: "{n} 字节，能正常解析",
+      healthFileOkShort: "正常",
+      healthFileMissing: "文件还不存在",
+      healthFileMissingShort: "未生成",
+      healthFileBroken: "读不出来",
+      kbFromFile: "从文件读取",
+      kbFileHint: "读纯文本类文件（.txt / .md / .json 等）填进正文，之后照常上传。",
+      kbFileRead: "已读取 {n}",
+      kbFileUnsupported: "这个环境读不了文件内容，请把正文复制粘贴进来",
       kbTitle: '知识库',
       kbHint: '粘贴的文档会被切块索引，回答时按需检索，不占每轮上下文。',
       kbCount: '{n} 篇',
@@ -8989,6 +8386,7 @@ window.addEventListener('resize', () => {
       autoMemoryViaApi: 'Point at your own endpoint',
       autoMemoryPickModel: 'Model',
       autoMemoryPickPlaceholder: '— none selected —',
+      autoMemoryModelHint: "Only models already connected in DSH are listed. To add another service, configure it in the DSH model settings — it then appears here automatically.",
       autoMemoryNoModels: 'No models were listed. Configure a service in the Index card above, or switch to your own endpoint.',
       autoMemoryDiag: 'Why it is empty:',
       autoMemoryRetryModels: 'Read again',
@@ -9024,6 +8422,72 @@ window.addEventListener('resize', () => {
       promptsEnabled: 'Enabled',
       promptsRetry: 'Retry',
       promptsLoadFailed: 'Failed to load: {error}',
+      promptsExport: "Export",
+      promptsImport: "Import",
+      promptsExportTitle: "Export as JSON",
+      promptsImportTitle: "Import from JSON",
+      promptsXferHint: "One JSON blob: copy it out as a backup, or paste it back to import. Entries are matched by id or by name.",
+      promptsXferPlaceholder: "Paste a JSON array…",
+      promptsXferCopy: "Copy",
+      promptsXferCopied: "Copied",
+      promptsXferCopyFail: "Copy failed — select the text and copy it manually",
+      promptsXferRun: "Import",
+      promptsXferImportDone: "Imported {total} entries ({added} added, {replaced} replaced)",
+      promptsXferEmpty: "No entries yet — create one before exporting",
+      promptsXferBad: "This text is not a valid entry array",
+      promptsMoveUp: "Move up",
+      promptsMoveDown: "Move down",
+      promptsScope: "Injection scope",
+      promptsScopeAlways: "Every turn",
+      promptsScopeManual: "Manual only",
+      promptsScopeHint: "Manual-only entries are never injected every turn; they are there when you need them.",
+      promptsVarsHint: "The body may use {{date}}, {{time}}, {{weekday}} and {{datetime}}; they are replaced with the current time.",
+      kbView: "View",
+      kbChunkCount: "{n} chunks",
+      kbChunkNo: "Chunk {n}",
+      kbChunkChars: "{n} chars",
+      kbChunksHint: "These are the chunks that retrieval actually matches against.",
+      kbSave: "Save and re-chunk",
+      kbSaving: "Saving…",
+      kbSavedReindex: "Saved, re-chunked into {n} chunks; rebuild the index for it to take effect",
+      idxClear: "Clear index",
+      idxClearing: "Clearing…",
+      idxClearTitle: "Clear the index?",
+      idxClearBody: "Only vectors are removed — documents stay, and you can rebuild the index anytime.",
+      idxCleared: "Cleared {n} vectors",
+      autoMemoryTimingTitle: "Idle threshold (minutes) and turns per digest",
+      autoMemoryIdleLabel: "Idle minutes",
+      autoMemoryTurnsLabel: "Max turns per digest",
+      autoMemoryTimingHint: "The first decides how long silence counts as a finished stretch; the second caps how many turns one digest reads.",
+      autoMemoryRunNow: "Digest now",
+      autoMemoryRunning: "Digesting…",
+      autoMemoryRan: "Digested {n} sessions",
+      injectTitle: "Injection preview",
+      injectHint: "The text that actually gets merged into the system prompt each turn, and how much budget it uses.",
+      injectRatio: "{pct}% of budget",
+      injectChars: "Total",
+      injectCharsValue: "{n} / {budget} chars",
+      injectPrompts: "Prompts",
+      injectMemory: "Long-term memory",
+      injectGroupValue: "{n} entries · {chars} chars",
+      injectKbMax: "Knowledge cap per turn",
+      injectPreviewShow: "Show the full text",
+      injectEmpty: "No prompts or memories are enabled, so nothing is injected each turn.",
+      healthTitle: "Data health",
+      healthHint: "When these JSON files break the UI just looks empty; this tells an empty file apart from a broken one.",
+      healthDir: "Data directory",
+      healthLast: "Last success",
+      healthIssues: "Recent issues",
+      healthClean: "No issues recorded recently.",
+      healthFileOk: "{n} bytes, parses fine",
+      healthFileOkShort: "OK",
+      healthFileMissing: "File does not exist yet",
+      healthFileMissingShort: "Missing",
+      healthFileBroken: "Unreadable",
+      kbFromFile: "Read from file",
+      kbFileHint: "Reads plain-text files (.txt / .md / .json …) into the body; upload as usual after that.",
+      kbFileRead: "Loaded {n}",
+      kbFileUnsupported: "This environment cannot read file contents — paste the text instead",
       kbTitle: 'Knowledge base',
       kbHint: 'Pasted documents are chunked and indexed, then retrieved on demand instead of taking up context on every turn.',
       kbCount: '{n} docs',
@@ -9711,21 +9175,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-tag-bad { color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); }
 
-/* 网关切换按钮：一个芯片代表一个本机网关。
-
-   亮着 = 在跑且可切；on = 当前正在用；暗的 = 没运行 */
-
-.uc-gw { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); background: var(--uc-surface-2); color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); cursor: pointer; transition: border-color .12s ease, color .12s ease, background .12s ease; }
-
-.uc-gw:hover:not(:disabled) { color: var(--dsw-alias-label-primary); border-color: color-mix(in srgb, var(--uc-accent) 40%, var(--dsw-alias-border-l1)); }
-
-.uc-gw-on { color: var(--dsw-alias-label-primary); border-color: var(--uc-accent); background: color-mix(in srgb, var(--uc-accent) 10%, var(--uc-surface-2)); }
-
-.uc-gw:disabled { opacity: .45; cursor: default; }
-
-.uc-gw-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-label-tertiary, #bbb); flex: none; }
-
-.uc-gw-dot-on { background: var(--dsw-alias-state-business-primary, #2a9d6e); }
 
 /* 预览文本改成最多两行。原来是 nowrap + ellipsis，但少了 overflow: hidden，
    所以省略号从来没生效过 —— 96 字的长文本直接溢出，把开关和按钮挤出卡片。 */
@@ -10583,6 +10032,35 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [templateBusy, setTemplateBusy] = React.useState(null)
       const [templateNotice, setTemplateNotice] = React.useState(null)
 
+      // 导出 / 导入：共用一张模态，text 里是 JSON 文本
+      const [xfer, setXfer] = React.useState(null)
+      const [xferBusy, setXferBusy] = React.useState(false)
+      const [xferNotice, setXferNotice] = React.useState(null)
+
+      // 数据体检
+      const [health, setHealth] = React.useState(null)
+      const [healthBusy, setHealthBusy] = React.useState(false)
+      const [healthError, setHealthError] = React.useState(null)
+
+      // 排序：正在移动的那一条
+      const [moveBusy, setMoveBusy] = React.useState(null)
+
+      // 知识库文档：查看分块 + 编辑正文
+      const [kbView, setKbView] = React.useState(null)
+      const [kbViewBusy, setKbViewBusy] = React.useState(false)
+      const [kbViewError, setKbViewError] = React.useState(null)
+      const [kbEditDraft, setKbEditDraft] = React.useState(null)
+      const [kbViewNotice, setKbViewNotice] = React.useState(null)
+
+      // 注入预览：这一轮真正会拼进系统提示词的内容
+      const [inject, setInject] = React.useState(null)
+      const [injectBusy, setInjectBusy] = React.useState(false)
+      const [injectError, setInjectError] = React.useState(null)
+
+      // 自动记忆的两个可调参数
+      const [timingDraft, setTimingDraft] = React.useState(null)
+      const [timingNotice, setTimingNotice] = React.useState(null)
+
       // 自动记忆：开关 + 状态
       const [autoMemory, setAutoMemory] = React.useState(null)
       const [autoBusy, setAutoBusy] = React.useState(false)
@@ -10647,6 +10125,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           setAutoMemory(body)
           // 用服务端的配置初始化草稿
           const d = body && body.distill ? body.distill : {}
+          // 静默阈值与每段轮数：服务端已 clamp 过，这里直接展示。
+          setTimingDraft((prev) => prev || {
+            idleMinutes: Number(body.idleMinutes) || 30,
+            maxTurns: Number(body.maxTurns) || 40,
+          })
           setDistillDraft((prev) => prev || {
             provider: d.provider || '',
             model: d.model || '',
@@ -10760,7 +10243,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         void loadTemplates()
         void loadAutoMemory()
         void loadDistillModels()
-        // 模型列表是现探来的，第一次可能还没探完（网关请求在飞）。空的话
+        // 模型列表是现探来的，第一次可能还没探完。空的话
         // 过两秒再读一次，给探测留时间 —— 比让用户看到空下拉好。
         const retry = setTimeout(() => {
           setDistillModels((current) => {
@@ -10775,8 +10258,15 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const openDraft = (kind, item) => {
         setItemNotice(null)
         setDraft(item
-          ? { kind, id: item.id, name: item.name || '', text: item.text || '', enabled: item.enabled !== false }
-          : { kind, id: null, name: '', text: '', enabled: true })
+          ? {
+              kind,
+              id: item.id,
+              name: item.name || '',
+              text: item.text || '',
+              enabled: item.enabled !== false,
+              scope: item.scope === 'manual' ? 'manual' : 'always',
+            }
+          : { kind, id: null, name: '', text: '', enabled: true, scope: 'always' })
       }
 
       const saveDraft = async () => {
@@ -10790,7 +10280,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         setItemBusy('save')
         setItemNotice(null)
         try {
-          const payload = { kind, name, text: String(draft.text || ''), enabled: draft.enabled === true }
+          const payload = {
+            kind,
+            name,
+            text: String(draft.text || ''),
+            enabled: draft.enabled === true,
+            scope: draft.scope === 'manual' ? 'manual' : 'always',
+          }
           if (draft.id) payload.id = draft.id
           await promptsApi('/save', payload)
           setDraft(null)
@@ -10834,6 +10330,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         setConfirmError(null)
         const target = confirm
         try {
+          if (target.kind === 'index') {
+            await clearIndex()
+            setConfirm(null)
+            return
+          }
           if (target.kind === 'kb') {
             await promptsApi('/kb/delete', { id: target.id })
             await loadKb()
@@ -10949,6 +10450,270 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         }
       }
 
+
+      // ── 导出 / 导入 ──────────────────────────────────────────────
+      //
+      // 宿主早就有 /prompts/export 和 /prompts/import，界面一直没接。导出走
+      // 「把 JSON 摆进 textarea」而不是直接下载：渲染进程里点 a[download] 在
+      // 某些宿主里会被静默拦掉，用户看到的是「按了没反应」。textarea 里的东西
+      // 至少能选中、能复制，退不回也不会丢。
+
+      const openExport = async (kind) => {
+        setXfer({ mode: 'export', kind, text: '' })
+        setXferNotice(null)
+        setXferBusy(true)
+        try {
+          const body = await promptsApi('/export?kind=' + kind)
+          const list = Array.isArray(body.items) ? body.items : []
+          setXfer({ mode: 'export', kind, text: JSON.stringify(list, null, 2) })
+          if (!list.length) setXferNotice({ kind: 'err', text: t('promptsXferEmpty') })
+        } catch (error) {
+          setXfer({ mode: 'export', kind, text: '' })
+          setXferNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setXferBusy(false)
+        }
+      }
+
+      const copyXferText = async () => {
+        const text = String((xfer && xfer.text) || '')
+        if (!text) return
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+            throw new Error('no clipboard api')
+          }
+          await navigator.clipboard.writeText(text)
+          setXferNotice({ kind: 'ok', text: t('promptsXferCopied') })
+        } catch {
+          setXferNotice({ kind: 'err', text: t('promptsXferCopyFail') })
+        }
+      }
+
+      const runImport = async () => {
+        if (!xfer || xferBusy) return
+        const kind = xfer.kind
+        let parsed
+        try {
+          parsed = JSON.parse(String(xfer.text || ''))
+        } catch {
+          setXferNotice({ kind: 'err', text: t('promptsXferBad') })
+          return
+        }
+        const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : null)
+        if (!list || !list.length) {
+          setXferNotice({ kind: 'err', text: t('promptsXferBad') })
+          return
+        }
+        setXferBusy(true)
+        setXferNotice(null)
+        try {
+          const body = await promptsApi('/import', { kind, items: list })
+          setXferNotice({
+            kind: 'ok',
+            text: t('promptsXferImportDone', {
+              added: Number(body.added) || 0,
+              replaced: Number(body.replaced) || 0,
+              total: Number(body.total) || 0,
+            }),
+          })
+          await loadItems()
+        } catch (error) {
+          setXferNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setXferBusy(false)
+        }
+      }
+
+      // ── 排序 ────────────────────────────────────────────────────
+      //
+      // 整份顺序一起提交：主机侧会重排数组并把 order 重写成新下标，列表顺序和
+      // 每轮注入顺序是一致的。只提交「谁和谁换」会让中间插入的条目落单。
+
+      const moveItem = async (kind, index, delta) => {
+        const list = items[kind] || []
+        const target = index + delta
+        if (target < 0 || target >= list.length) return
+        const ids = list.map((row) => String(row.id))
+        const moved = ids.splice(index, 1)[0]
+        ids.splice(target, 0, moved)
+        setMoveBusy(String(moved))
+        setItemNotice(null)
+        try {
+          await promptsApi('/reorder', { kind, ids })
+          await loadItems()
+        } catch (error) {
+          setItemNotice({ kind: 'err', text: promptsErrorText(error), scope: kind })
+        } finally {
+          setMoveBusy(null)
+        }
+      }
+
+      // ── 数据体检 ────────────────────────────────────────────────
+
+      const loadHealth = React.useCallback(async () => {
+        setHealthBusy(true)
+        setHealthError(null)
+        try {
+          const body = await promptsApi('/health')
+          setHealth({
+            dataDir: typeof body.dataDir === 'string' ? body.dataDir : '',
+            lastOkAt: body.lastOkAt || '',
+            issues: Array.isArray(body.issues) ? body.issues : [],
+            files: body.files && typeof body.files === 'object' ? body.files : {},
+            legacy: body.legacy && typeof body.legacy === 'object' ? body.legacy : {},
+          })
+        } catch (error) {
+          setHealthError(promptsErrorText(error))
+        } finally {
+          setHealthBusy(false)
+        }
+      }, [])
+
+      // ── 知识库文档：分块 + 编辑 ──────────────────────────────────
+
+      const openKbView = async (doc) => {
+        const id = String((doc && doc.id) || '')
+        if (!id) return
+        setKbView({ id, item: null })
+        setKbEditDraft(null)
+        setKbViewNotice(null)
+        setKbViewError(null)
+        setKbViewBusy(true)
+        try {
+          const body = await promptsApi('/kb/get?id=' + encodeURIComponent(id))
+          const item = body.item && typeof body.item === 'object' ? body.item : null
+          setKbView({ id, item })
+          setKbEditDraft({
+            title: item && typeof item.title === 'string' ? item.title : '',
+            text: item && typeof item.text === 'string' ? item.text : '',
+          })
+        } catch (error) {
+          setKbViewError(promptsErrorText(error))
+        } finally {
+          setKbViewBusy(false)
+        }
+      }
+
+      const saveKbEdit = async () => {
+        if (!kbView || !kbEditDraft || kbViewBusy) return
+        const title = String(kbEditDraft.title || '').trim()
+        const text = String(kbEditDraft.text || '')
+        if (!title || !text.trim()) {
+          setKbViewNotice({ kind: 'err', text: t('kbNeedInput') })
+          return
+        }
+        setKbViewBusy(true)
+        setKbViewNotice(null)
+        try {
+          const body = await promptsApi('/kb/save', { id: kbView.id, title, text })
+          const chunks = Number(body && body.item && body.item.chunks) || 0
+          setKbViewNotice({ kind: 'ok', text: t('kbSavedReindex', { n: chunks }) })
+          await loadKb()
+          await loadIndex()
+          // 保存后重新拉一遍：分块和字数都变了，界面上要立刻反映出来。
+          const fresh = await promptsApi('/kb/get?id=' + encodeURIComponent(String(kbView.id)))
+          const item = fresh.item && typeof fresh.item === 'object' ? fresh.item : null
+          setKbView({ id: String(kbView.id), item })
+          setKbEditDraft({
+            title: item && typeof item.title === 'string' ? item.title : '',
+            text: item && typeof item.text === 'string' ? item.text : '',
+          })
+        } catch (error) {
+          setKbViewNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setKbViewBusy(false)
+        }
+      }
+
+      // ── 索引清空 ────────────────────────────────────────────────
+
+      const clearIndex = async () => {
+        if (indexBusy) return
+        setIndexBusy(true)
+        setIndexNotice(null)
+        try {
+          const body = await promptsApi('/index/clear', {})
+          setIndexNotice({ kind: 'ok', text: t('idxCleared', { n: Number(body && body.removed) || 0 }) })
+          await loadIndex()
+          await loadKb()
+        } catch (error) {
+          setIndexNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setIndexBusy(false)
+        }
+      }
+
+      // ── 自动记忆：参数 + 立即整理 ────────────────────────────────
+
+      const saveTiming = async () => {
+        if (!timingDraft || autoBusy) return
+        setAutoBusy(true)
+        setTimingNotice(null)
+        try {
+          await promptsApi('/auto-memory/save', {
+            idleMinutes: Number(timingDraft.idleMinutes),
+            maxTurns: Number(timingDraft.maxTurns),
+          })
+          setTimingNotice({ kind: 'ok', text: t('autoMemorySaved') })
+          await loadAutoMemory()
+        } catch (error) {
+          setTimingNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setAutoBusy(false)
+        }
+      }
+
+      const runAutoNow = async () => {
+        if (autoBusy) return
+        setAutoBusy(true)
+        setTimingNotice(null)
+        try {
+          const body = await promptsApi('/auto-memory/run', {})
+          const ran = Number(body && body.ran) || 0
+          if (!ran) {
+            const note = body && typeof body.note === 'string' ? body.note : ''
+            setTimingNotice({ kind: 'err', text: note || t('autoMemoryNever') })
+          } else {
+            setTimingNotice({ kind: 'ok', text: t('autoMemoryRan', { n: ran }) })
+          }
+          await loadAutoMemory()
+          await loadKb()
+        } catch (error) {
+          setTimingNotice({ kind: 'err', text: promptsErrorText(error) })
+        } finally {
+          setAutoBusy(false)
+        }
+      }
+
+      // ── 注入预览 ────────────────────────────────────────────────
+
+      const loadInject = React.useCallback(async () => {
+        setInjectBusy(true)
+        setInjectError(null)
+        try {
+          const body = await promptsApi('/inject-preview')
+          setInject({
+            chars: Number(body.chars) || 0,
+            budget: Number(body.budget) || 0,
+            kbMaxChars: Number(body.kbMaxChars) || 0,
+            prompts: body.prompts && typeof body.prompts === 'object' ? body.prompts : { count: 0, chars: 0 },
+            memory: body.memory && typeof body.memory === 'object' ? body.memory : { count: 0, chars: 0 },
+            text: typeof body.text === 'string' ? body.text : '',
+          })
+        } catch (error) {
+          setInjectError(promptsErrorText(error))
+        } finally {
+          setInjectBusy(false)
+        }
+      }, [])
+
+      // 体检与注入预览各拉一次：这两块都是「看一眼就知道状态」的信息，不该
+      // 等用户点开才算。失败了卡片自己显示错误，不影响其它块。
+      React.useEffect(() => {
+        void loadHealth()
+        void loadInject()
+      }, [loadHealth, loadInject])
+
       const noticeNode = (notice, key) => (notice
         ? h('div', {
             key,
@@ -10982,6 +10747,21 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             },
           }),
         ),
+        h('label', { className: 'uc-field' },
+          h('span', { className: 'uc-field-label' }, t('promptsScope')),
+          h('select', {
+            value: state.scope === 'manual' ? 'manual' : 'always',
+            onChange: (event) => {
+              const value = event.target.value === 'manual' ? 'manual' : 'always'
+              setDraft((prev) => (prev ? { ...prev, scope: value } : prev))
+            },
+          },
+            h('option', { value: 'always' }, t('promptsScopeAlways')),
+            h('option', { value: 'manual' }, t('promptsScopeManual')),
+          ),
+          h('span', { className: 'uc-note' }, t('promptsScopeHint')),
+        ),
+        h('p', { className: 'uc-note' }, t('promptsVarsHint')),
         h('div', { className: 'uc-prompt-editor-foot' },
           h('label', { className: 'uc-switch' },
             h('input', {
@@ -11013,16 +10793,38 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         ),
       )
 
-      const renderItemRow = (kind, item) => {
+      const renderItemRow = (kind, item, index, total) => {
         const labelId = 'uc-pp-' + kind + '-' + String(item.id)
         const busy = itemBusy !== null
         return h('div', { key: item.id, className: 'uc-row' },
           h('div', { className: 'uc-row-main' },
-            h('div', { className: 'uc-row-name', id: labelId }, item.name || t('promptsUntitled')),
+            h('div', { className: 'uc-row-name', id: labelId },
+              item.name || t('promptsUntitled'),
+              item.scope === 'manual'
+                ? h('span', { className: 'uc-chip uc-chip-soft' }, t('promptsScopeManual'))
+                : null,
+            ),
             item.text ? h('div', { className: 'uc-row-pkg' }, promptsPreview(item.text)) : null,
             item.updatedAt ? h('div', { className: 'uc-row-note' }, stamp(item.updatedAt)) : null,
           ),
           h('div', { className: 'uc-row-act' },
+            // 上下移：整份顺序一起提交，列表顺序和每轮注入顺序保持一致。
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              title: t('promptsMoveUp'),
+              'aria-label': t('promptsMoveUp'),
+              disabled: busy || moveBusy !== null || index === 0,
+              onClick: () => moveItem(kind, index, -1),
+            }, '↑'),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              title: t('promptsMoveDown'),
+              'aria-label': t('promptsMoveDown'),
+              disabled: busy || moveBusy !== null || index === total - 1,
+              onClick: () => moveItem(kind, index, 1),
+            }, '↓'),
             switchControl(item.enabled !== false, () => toggleItem(kind, item))({ labelId }),
             h('button', {
               type: 'button',
@@ -11060,7 +10862,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                 ? h('div', { className: 'uc-empty' },
                     h('div', null, t('promptsEmpty')),
                     h('div', { className: 'uc-muted' }, t('promptsEmptyHint')))
-                : h('div', { className: 'uc-rows' }, list.map((item) => renderItemRow(kind, item))),
+                : h('div', { className: 'uc-rows' }, list.map((item, index) => renderItemRow(kind, item, index, list.length))),
           editing ? renderEditor(editing) : null,
           noticeNode(notice, 'item-notice'),
           h('div', { className: 'uc-prompt-foot' },
@@ -11070,6 +10872,21 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               disabled: editing !== null || itemBusy !== null,
               onClick: () => openDraft(kind, null),
             }, t('promptsNew')),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: itemsLoading,
+              onClick: () => openExport(kind),
+            }, t('promptsExport')),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              onClick: () => {
+                // 导入复用同一张模态：kind 决定写进提示词还是记忆文件。
+                setXferNotice(null)
+                setXfer({ mode: 'import', kind, text: '' })
+              },
+            }, t('promptsImport')),
           ),
         )
       }
@@ -11130,7 +10947,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         // 模型下拉：只显示模型名。
         //
-        // 名字本身已经带渠道了（magpie 的 label 形如「DeepSeek V4.1 Flash · codeflow」），
+        // 名字本身已经带渠道了（provider 的 label 形如「DeepSeek V4.1 Flash · codeflow」），
         // 再拼一段「中转 · Magpie · Anthropic」就是同一件事说两遍，还把下拉撑得
         // 老长。和聊天框的选择器保持一致。
         const modelOptions = models.map((m) => h('option', {
@@ -11207,6 +11024,58 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               onClick: saveDistill,
             }, autoBusy ? t('autoMemorySaving') : t('autoMemorySave')),
           ),
+          // ── 静默阈值与每段轮数 ──
+          //
+          // 这两个数原来是写在代码里的常量，用户只能接受 30 分钟 / 40 轮。现在
+          // 存配置：改完下一次会话动静就生效，不用重启。
+          timingDraft
+            ? h('div', { className: 'uc-field' },
+                h('label', { className: 'uc-field-label' }, t('autoMemoryTimingTitle')),
+                h('div', { className: 'uc-search' },
+                  h('input', {
+                    type: 'number',
+                    min: 1,
+                    max: 1440,
+                    value: timingDraft.idleMinutes,
+                    'aria-label': t('autoMemoryIdleLabel'),
+                    onChange: (ev) => {
+                      const value = ev.target.value
+                      setTimingDraft((prev) => (prev ? { ...prev, idleMinutes: value } : prev))
+                    },
+                  }),
+                  h('input', {
+                    type: 'number',
+                    min: 1,
+                    max: 200,
+                    value: timingDraft.maxTurns,
+                    'aria-label': t('autoMemoryTurnsLabel'),
+                    onChange: (ev) => {
+                      const value = ev.target.value
+                      setTimingDraft((prev) => (prev ? { ...prev, maxTurns: value } : prev))
+                    },
+                  }),
+                ),
+                h('p', { className: 'uc-note uc-muted' }, t('autoMemoryTimingHint')),
+              )
+            : null,
+
+          h('div', { className: 'uc-prompt-foot' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: autoBusy || !timingDraft,
+              onClick: saveTiming,
+            }, autoBusy ? t('autoMemorySaving') : t('autoMemorySave')),
+            // 不用等静默到期：手动跑一次「归档 → 蒸馏 → 入库」。
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: autoBusy || !enabled,
+              onClick: runAutoNow,
+            }, autoBusy ? t('autoMemoryRunning') : t('autoMemoryRunNow')),
+          ),
+          noticeNode(timingNotice, 'timing-notice'),
+
           distillNotice
             ? h('div', {
                 className: 'uc-notice uc-notice-inline ' + (distillNotice.ok ? '' : 'uc-notice-err'),
@@ -11270,6 +11139,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                     }, doc.indexed ? t('kbIndexed') : t('kbNotIndexed')),
                     h('button', {
                       type: 'button',
+                      className: 'uc-btn',
+                      disabled: kbViewBusy,
+                      onClick: () => openKbView(doc),
+                    }, t('kbView')),
+                    h('button', {
+                      type: 'button',
                       className: 'uc-btn uc-btn-danger',
                       disabled: kbBusy !== null,
                       onClick: () => askDelete('kb', doc),
@@ -11301,7 +11176,38 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                     setKbDraft((prev) => ({ ...prev, text: value }))
                   },
                 }),
+              ),              h('label', { className: 'uc-field' },
+                h('span', { className: 'uc-field-label' }, t('kbFromFile')),
+                // 宿主里能不能拿到 File 不确定，所以不靠它上传：读成功了就填进
+                // 正文，读不了就说清楚让人复制粘贴，别让「选了文件没反应」。
+                h('input', {
+                  type: 'file',
+                  accept: '.txt,.md,.markdown,.json,.csv,.log,.yaml,.yml,text/plain',
+                  onChange: (event) => {
+                    const input = event.target
+                    const file = input && input.files && input.files[0]
+                    if (!file) return
+                    if (typeof file.text !== 'function') {
+                      setKbNotice({ kind: 'err', text: t('kbFileUnsupported') })
+                      return
+                    }
+                    file.text().then((text) => {
+                      const name = String(file.name || '').replace(/\.[^.]+$/, '')
+                      setKbDraft((prev) => ({
+                        title: prev && String(prev.title || '').trim() ? prev.title : name,
+                        text: String(text || ''),
+                      }))
+                      setKbNotice({ kind: 'ok', text: t('kbFileRead', { n: String(file.name || '') }) })
+                    }).catch((error) => {
+                      setKbNotice({ kind: 'err', text: promptsErrorText(error) })
+                    })
+                    // 允许重复选同一个文件
+                    input.value = ''
+                  },
+                }),
+                h('p', { className: 'uc-note uc-muted' }, t('kbFileHint')),
               ),
+
               h('div', { className: 'uc-prompt-editor-actions' },
                 h('button', {
                   type: 'button',
@@ -11319,6 +11225,81 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                   onClick: uploadKb,
                 }, kbBusy === 'upload' ? t('kbUploading') : t('kbUpload')),
               ),
+            )
+          : null,
+        kbView
+          ? h('div', { className: 'uc-prompt-editor', key: 'kb-view' },
+              kbViewBusy && !kbView.item
+                ? h('div', { className: 'uc-empty' }, t('loading'))
+                : kbViewError
+                  ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' }, h('span', null, kbViewError))
+                  : h('div', null,
+                      h('div', { className: 'uc-card-head' },
+                        h('div', { className: 'uc-card-title' }, (kbView.item && kbView.item.title) || t('promptsUntitled')),
+                        h('span', { className: 'uc-chip' }, t('kbChunkCount', {
+                          n: kbView.item && kbView.item.chunks ? kbView.item.chunks.length : 0,
+                        })),
+                      ),
+                      h('p', { className: 'uc-note' }, t('kbChunksHint')),
+                      h('div', { className: 'uc-rows' }, ((kbView.item && kbView.item.chunks) || []).map((chunk) => h('div', {
+                        key: 'chunk-' + String(chunk.seq),
+                        className: 'uc-row',
+                      },
+                        h('div', { className: 'uc-row-main' },
+                          h('div', { className: 'uc-row-name' }, t('kbChunkNo', { n: Number(chunk.seq) + 1 })),
+                          h('div', { className: 'uc-row-preview' }, chunk.text),
+                        ),
+                        h('div', { className: 'uc-row-act' },
+                          h('span', { className: 'uc-tag' }, t('kbChunkChars', { n: Number(chunk.chars) || 0 })),
+                        ),
+                      ))),
+                      kbEditDraft
+                        ? h('div', null,
+                            h('label', { className: 'uc-field' },
+                              h('span', { className: 'uc-field-label' }, t('kbDocTitle')),
+                              h('input', {
+                                type: 'text',
+                                value: kbEditDraft.title,
+                                onChange: (event) => {
+                                  const value = event.target.value
+                                  setKbEditDraft((prev) => (prev ? { ...prev, title: value } : prev))
+                                },
+                              }),
+                            ),
+                            h('label', { className: 'uc-field' },
+                              h('span', { className: 'uc-field-label' }, t('kbDocText')),
+                              h('textarea', {
+                                value: kbEditDraft.text,
+                                rows: 10,
+                                onChange: (event) => {
+                                  const value = event.target.value
+                                  setKbEditDraft((prev) => (prev ? { ...prev, text: value } : prev))
+                                },
+                              }),
+                            ),
+                          )
+                        : null,
+                      noticeNode(kbViewNotice, 'kb-view-notice'),
+                      h('div', { className: 'uc-prompt-editor-actions' },
+                        h('button', {
+                          type: 'button',
+                          className: 'uc-btn',
+                          disabled: kbViewBusy,
+                          onClick: () => {
+                            setKbView(null)
+                            setKbEditDraft(null)
+                            setKbViewNotice(null)
+                            setKbViewError(null)
+                          },
+                        }, t('cancel')),
+                        h('button', {
+                          type: 'button',
+                          className: 'uc-btn uc-btn-accent',
+                          disabled: kbViewBusy || !kbEditDraft,
+                          onClick: saveKbEdit,
+                        }, kbViewBusy ? t('kbSaving') : t('kbSave')),
+                      ),
+                    ),
             )
           : null,
         noticeNode(kbNotice, 'kb-notice'),
@@ -11422,6 +11403,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                 disabled: indexBusy,
                 onClick: buildIndex,
               }, indexBusy ? t('idxBuilding') : t('idxBuild')),
+              h('button', {
+                type: 'button',
+                className: 'uc-btn uc-btn-danger',
+                disabled: indexBusy,
+                onClick: () => setConfirm({ kind: 'index', id: '', name: '' }),
+              }, t('idxClear')),
             ),
             noticeNode(indexNotice, 'index-notice'),
           ),
@@ -11471,6 +11458,187 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         )
       }
 
+      // ── 注入预览 ────────────────────────────────────────────────
+      //
+      // 提示词和记忆是「每轮注入」的，但用户看不到拼出来有多长、占了多少预算。
+      // 这里把真正会拼进系统提示词的文本端出来，超支也能一眼看见。
+
+      const renderInjectCard = () => {
+        const pct = inject && inject.budget > 0
+          ? Math.min(100, Math.round((inject.chars / inject.budget) * 100))
+          : 0
+        return h('section', { className: 'uc-card', key: 'inject' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('injectTitle')),
+            inject && inject.budget > 0
+              ? h('span', { className: pct >= 90 ? 'uc-chip uc-chip-err' : 'uc-chip' }, t('injectRatio', { pct }))
+              : null,
+          ),
+          h('p', { className: 'uc-note' }, t('injectHint')),
+          injectError
+            ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' }, h('span', null, injectError))
+            : null,
+          inject
+            ? h('div', { className: 'uc-perf' },
+                settingRow(t('injectChars'), null,
+                  h('span', { className: 'uc-row-value' }, t('injectCharsValue', { n: inject.chars, budget: inject.budget }))),
+                settingRow(t('injectPrompts'), null,
+                  h('span', { className: 'uc-row-value' }, t('injectGroupValue', { n: Number(inject.prompts.count) || 0, chars: Number(inject.prompts.chars) || 0 }))),
+                settingRow(t('injectMemory'), null,
+                  h('span', { className: 'uc-row-value' }, t('injectGroupValue', { n: Number(inject.memory.count) || 0, chars: Number(inject.memory.chars) || 0 }))),
+                settingRow(t('injectKbMax'), null,
+                  h('span', { className: 'uc-row-value' }, String(inject.kbMaxChars))),
+              )
+            : null,
+          inject && inject.text
+            ? h('details', { className: 'uc-group' },
+                h('summary', { className: 'uc-group-head' }, h('h3', null, t('injectPreviewShow'))),
+                h('pre', {
+                  style: { whiteSpace: 'pre-wrap', maxHeight: '320px', overflow: 'auto', margin: '0' },
+                }, inject.text))
+            : (inject ? h('p', { className: 'uc-note uc-muted' }, t('injectEmpty')) : null),
+          h('div', { className: 'uc-prompt-foot' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: injectBusy,
+              onClick: () => { void loadInject() },
+            }, injectBusy ? t('loading') : t('promptsRetry')),
+          ),
+        )
+      }
+
+      // ── 数据体检 ────────────────────────────────────────────────
+      //
+      // 后台动作（自动记忆、知识库、索引）失败时 DSH 里看不到任何东西。健康接口
+      // 早就写好了，界面一直没接 —— 于是「它到底有没有在工作」只能靠翻磁盘。
+
+      const renderHealthCard = () => {
+        const files = health && health.files ? health.files : {}
+        const names = Object.keys(files)
+        return h('section', { className: 'uc-card', key: 'health' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('healthTitle')),
+            healthBusy ? h('span', { className: 'uc-chip' }, t('loading')) : null,
+          ),
+          h('p', { className: 'uc-note' }, t('healthHint')),
+          healthError
+            ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' }, h('span', null, healthError))
+            : null,
+          health
+            ? h('div', null,
+                h('div', { className: 'uc-perf' },
+                  settingRow(t('healthDir'), null,
+                    h('span', { className: 'uc-row-value' }, health.dataDir || '—')),
+                  settingRow(t('healthLast'), null,
+                    h('span', { className: 'uc-row-value' }, health.lastOkAt ? stamp(health.lastOkAt) : t('idxNever'))),
+                ),
+                names.length
+                  ? h('div', { className: 'uc-rows' }, names.map((name) => {
+                      const row = files[name] || {}
+                      const missing = row.exists === false
+                      const broken = !missing && row.ok !== true
+                      return h('div', { className: 'uc-row', key: 'file-' + name },
+                        h('div', { className: 'uc-row-main' },
+                          h('div', { className: 'uc-row-name' }, name),
+                          h('div', { className: 'uc-row-pkg' },
+                            missing
+                              ? t('healthFileMissing')
+                              : broken
+                                ? String(row.error || t('healthFileBroken'))
+                                : t('healthFileOk', { n: Number(row.bytes) || 0 })),
+                        ),
+                        h('div', { className: 'uc-row-act' },
+                          h('span', {
+                            className: missing ? 'uc-tag' : (broken ? 'uc-tag' : 'uc-tag uc-tag-ok'),
+                          }, missing ? t('healthFileMissingShort') : (broken ? t('healthFileBroken') : t('healthFileOkShort'))),
+                        ),
+                      )
+                    }))
+                  : null,
+                Array.isArray(health.issues) && health.issues.length
+                  ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
+                      t('healthIssues'),
+                      h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
+                        health.issues.slice(0, 8).map((issue, idx) => h('li', { key: idx },
+                          `${issue && issue.at ? String(issue.at).replace('T', ' ').slice(0, 16) + ' ' : ''}${(issue && issue.what) || ''}${issue && issue.detail ? '：' + issue.detail : ''}`))))
+                  : h('p', { className: 'uc-note uc-muted' }, t('healthClean')),
+                health.legacy && health.legacy.autoIngest
+                  ? h('p', { className: 'uc-note uc-muted' }, health.legacy.autoIngest)
+                  : null,
+              )
+            : null,
+          h('div', { className: 'uc-prompt-foot' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: healthBusy,
+              onClick: () => { void loadHealth() },
+            }, healthBusy ? t('loading') : t('promptsRetry')),
+          ),
+        )
+      }
+
+      // ── 导出 / 导入模态 ─────────────────────────────────────────
+
+      const xferModal = xfer
+        ? h('div', {
+            className: 'uc-modal-mask',
+            onClick: (event) => {
+              if (event.target === event.currentTarget && !xferBusy) setXfer(null)
+            },
+          },
+            h('div', {
+              className: 'uc-modal',
+              role: 'dialog',
+              'aria-modal': 'true',
+              onKeyDown: (event) => {
+                if (event.key === 'Escape' && !xferBusy) setXfer(null)
+              },
+            },
+              h('div', { className: 'uc-modal-title' },
+                xfer.mode === 'export' ? t('promptsExportTitle') : t('promptsImportTitle')),
+              h('div', { className: 'uc-modal-body' },
+                h('p', { className: 'uc-note' }, t('promptsXferHint')),
+                h('textarea', {
+                  className: 'uc-input',
+                  rows: 12,
+                  value: xfer.text,
+                  spellCheck: false,
+                  placeholder: xfer.mode === 'export' ? '' : t('promptsXferPlaceholder'),
+                  onChange: (event) => {
+                    const value = event.target.value
+                    setXfer((prev) => (prev ? { ...prev, text: value } : prev))
+                  },
+                }),
+              ),
+              noticeNode(xferNotice, 'xfer-notice'),
+              h('div', { className: 'uc-modal-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'uc-btn',
+                  disabled: xferBusy,
+                  onClick: () => setXfer(null),
+                }, t('cancel')),
+                h('button', {
+                  type: 'button',
+                  className: 'uc-btn',
+                  disabled: xferBusy || !xfer.text,
+                  onClick: copyXferText,
+                }, t('promptsXferCopy')),
+                xfer.mode === 'import'
+                  ? h('button', {
+                      type: 'button',
+                      className: 'uc-btn uc-btn-accent',
+                      disabled: xferBusy || !xfer.text,
+                      onClick: runImport,
+                    }, xferBusy ? t('loading') : t('promptsXferRun'))
+                  : null,
+              ),
+            ),
+          )
+        : null
+
       const confirmModal = confirm
         ? h('div', {
             className: 'uc-modal-mask',
@@ -11487,9 +11655,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                 if (event.key === 'Escape' && !confirmBusy) setConfirm(null)
               },
             },
-              h('div', { className: 'uc-modal-title', id: 'uc-pp-delete-title' }, t('promptsDeleteTitle')),
+              h('div', { className: 'uc-modal-title', id: 'uc-pp-delete-title' },
+                confirm.kind === 'index' ? t('idxClearTitle') : t('promptsDeleteTitle')),
               h('div', { className: 'uc-modal-body' },
-                t('promptsDeleteBody', { name: confirm.name || t('promptsUntitled') })),
+                confirm.kind === 'index'
+                  ? t('idxClearBody')
+                  : t('promptsDeleteBody', { name: confirm.name || t('promptsUntitled') })),
               confirmError
                 ? h('div', { className: 'uc-notice uc-notice-err' }, h('span', null, confirmError))
                 : null,
@@ -11506,7 +11677,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                   className: 'uc-btn uc-btn-danger-solid',
                   disabled: confirmBusy,
                   onClick: runConfirm,
-                }, confirmBusy ? t('promptsDeleting') : t('promptsDelete')),
+                }, confirm.kind === 'index'
+                  ? (confirmBusy ? t('idxClearing') : t('idxClear'))
+                  : (confirmBusy ? t('promptsDeleting') : t('promptsDelete'))),
               ),
             ),
           )
@@ -11516,10 +11689,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         renderTemplateCard(),
         renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
+        renderInjectCard(),
         renderAutoMemoryCard(),
         renderKbCard(),
         renderIndexCard(),
+        renderHealthCard(),
         confirmModal,
+        xferModal,
       )
     }
 
@@ -16604,11 +16780,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       apply(ctx) {
 
         const slots = ctx.slots || (typeof ctx.get === 'function' ? ctx.get('slots') : null)
-        // 挂上「路由」标签页。它自己判断时机，不阻塞这里。
-        try { mountRoutingTab() } catch (error) {
-          console.warn('[dsh-concierge] 路由标签挂载失败：' + (error && error.message ? error.message : error))
-        }
-
         // Access `locale` through get(): a service not named in `inject` throws on property access.
 
         const loc = typeof ctx.get === 'function' ? ctx.get('locale') : undefined

@@ -31,7 +31,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -201,6 +201,7 @@ async function handleAutoMemoryStatus(request, response) {
   if (!allowMethod(request, response, 'GET')) return
   try {
     const store = await readAutoMemory()
+    syncAutoMemoryTiming(store)
     const config = await readDistillConfig()
     let archiveFiles = []
     try {
@@ -209,7 +210,9 @@ async function handleAutoMemoryStatus(request, response) {
     sendNodeJson(response, {
       ok: true,
       enabled: store.enabled !== false,
-      idleMinutes: Math.round(AUTO_MEMORY_IDLE_MS / 60000),
+      idleMinutes: readIdleMinutes(store),
+      maxTurns: readMaxTurns(store),
+      defaults: { idleMinutes: AUTO_MEMORY_IDLE_MINUTES, maxTurns: AUTO_MEMORY_MAX_TURNS },
       lastRunAt: store.lastRunAt || '',
       lastResult: store.lastResult || '',
       pendingSessions: autoMemoryTimers.size,
@@ -307,23 +310,6 @@ async function handleDistillModels(request, response, ctx) {
       }
     }
 
-    // 兜底二：直接问路由插件。
-    //
-    // claude-code 这个 provider 的 listModels 是现探网关的，探测在飞或者失败
-    // 时会返回空 —— 而用户明明在路由里看到三个模型。路由插件自己有个
-    // /gateways 接口，那个是它的权威答案，直接问它最可靠。
-    // 兜底二：直接问本机网关。这是最可靠的一条 —— 路由的测试框就是这么拿的，
-    // 不经过 llm 服务的异步探测。
-    if (out.length === 0) {
-      step('listModels 全空，开始网关兜底')
-      const fromGateway = await readModelsFromGateway()
-      step('网关兜底拿到 ' + fromGateway.length + ' 个')
-      for (const item of fromGateway) {
-        if (!out.some((x) => x.provider === item.provider && x.model === item.model)) out.push(item)
-      }
-      if (fromGateway.length > 0) diag.errors.push('listModels 没给结果，改成直接问本机网关')
-    }
-
     // 兜底三：从 profile 配置里读。
     if (out.length === 0) {
       const fromConfig = await readModelsFromProfileConfig()
@@ -342,147 +328,41 @@ async function handleDistillModels(request, response, ctx) {
 
 /* 把同一个模型的多条记录合成一条。
  *
- * 现实情况：一个网关会被好几条 provider 路由同时认领 —— deepseek-account、
- * magpie-anthropic、claude-code 背后可能是同一个服务，于是同一个模型在
- * 下拉里出现三四次，名字还略有不同（空格、大小写、连字符）。
+ * 同一个服务常被好几条 provider 同时认领（直连、中转、协议分支），于是同一个
+ * 模型在下拉里出现三四次，名字还略有不同（空格、大小写、连字符）。
  *
- * 这里按「归一化后的模型名」去重，并挑一个最可能跑得通的 provider：
- *   · Claude 系 → claude-code。别的路直连网关对 Claude 会 403，只有
- *     Claude Code 命令通道能通。
- *   · 其他（DeepSeek 等）→ 直连优先。直连少一层进程启动，快两秒左右。
+ * 这里按「归一化后的模型名」去重，并挑一条最可能跑得通的：官方直连优先 ——
+ * 少一层转发。第三方挂进来的仍然保留，能不能用取决于用户自己的配置，不该由
+ * 这一层替他判断。
  *
  * 归一化只用于比较，展示时保留原本的名字。 */
 function dedupeModels(items) {
   const normalize = (name) => String(name || '').toLowerCase().replace(/[\s_.-]+/g, '')
-  const isClaude = (name) => /claude/i.test(String(name || ''))
 
-  // 这条路由是官方的还是中转。
-  //
-  // 判断依据是 provider id 的命名：DSH 自带的 DeepSeek 适配器注册的是
-  // deepseek-official / deepseek-account；中转服务都是第三方适配器挂进来的
-  // （magpie-anthropic 走 pi-ai，claude-code 是我们自己注册的）。
-  const isRelay = (item) => {
-    const id = String(item.provider || '')
-    if (id === 'claude-code') return true
-    if (/magpie|relay|proxy|router|ccr/i.test(id)) return true
-    if (/magpie|relay|中转/i.test(String(item.providerName || ''))) return true
-    return !/^deepseek-(official|account)$/.test(id)
-  }
-
-  // provider 优先级：数字越小越优先
-  const rank = (item) => {
-    const claudeModel = isClaude(item.model)
-    if (claudeModel) {
-      // Claude 模型：只有 claude-code 能跑
-      return item.provider === 'claude-code' ? 0 : 9
-    }
-    // 非 Claude：官方直连优先，其次中转，claude-code 垫底（要起进程，慢）
-    if (item.provider === 'claude-code') return 5
-    if (isRelay(item)) return 2
-    return 0
-  }
+  // 这条是官方直连还是第三方挂进来的。只按 provider id 的命名判断：
+  // DSH 自带的 DeepSeek 适配器注册的是 deepseek-official / deepseek-account。
+  const isRelay = (item) => !/^deepseek-(official|account)$/.test(String(item.provider || ''))
 
   const best = new Map()
   for (const item of items) {
     const key = normalize(item.model)
     const current = best.get(key)
-    if (!current || rank(item) < rank(current)) best.set(key, item)
+    // 官方直连优先，其余保持先到的那个。
+    if (!current || (isRelay(current) && !isRelay(item))) best.set(key, item)
   }
 
-  // Claude 模型如果只有非 claude-code 的选项，就干脆不列 —— 那种组合选了
-  // 也是失败，摆出来只会让用户白试一次。
   const result = []
   for (const item of best.values()) {
-    if (isClaude(item.model) && item.provider !== 'claude-code') continue
+    const relay = isRelay(item)
     result.push({
       ...item,
-      // 给界面用：一条简短说明，标出这条是官方还是中转、走哪条路。
-      route: isRelay(item) ? 'relay' : 'official',
-      routeLabel: isRelay(item) ? `中转 · ${item.providerName || item.provider}` : '官方',
+      // 给界面用：一条简短说明，标出这条是官方还是第三方。
+      route: relay ? 'relay' : 'official',
+      routeLabel: relay ? `中转 · ${item.providerName || item.provider}` : '官方',
     })
   }
-  // 官方排前面，同组内保持原顺序。
   result.sort((a, b) => (a.route === b.route ? 0 : a.route === 'official' ? -1 : 1))
   return result
-}
-
-/* 直接问本机网关要模型列表。
- *
- * 这是最可靠的一条路：路由插件的测试框就是这么拿的 —— 直接打
- * http://127.0.0.1:3425/v1/models，不经过 DSH 的 llm 服务。
- *
- * 为什么绕开 llm 服务：claude-code 那个 provider 的 listModels 依赖一个
- * 现探的闭包，探测没完成或者失败就返回空；而直接打网关端口永远能拿到
- * 网关当前真实拥有的模型 —— 也就是用户在路由面板里看到的那几个。
- *
- * 端口从路由插件的设置文件里读（它记着哪些网关开着），读不到就用 magpie
- * 的默认端口。 */
-async function readModelsFromGateway() {
-  const found = []
-  const gateways = []
-  try {
-    const settings = JSON.parse(await readFile(path.join(DSH_HOME, 'dsh-concierge-routing.json'), 'utf8'))
-    for (const gw of Array.isArray(settings && settings.gateways) ? settings.gateways : []) {
-      if (gw && gw.enabled !== false && gw.base) gateways.push(String(gw.base))
-    }
-  } catch { /* 路由插件没装或没配置 */ }
-  // 兜底：magpie 的默认端口。用户在用 Claude，说明它开着。
-  if (gateways.length === 0) gateways.push('http://127.0.0.1:3425')
-
-  for (const base of gateways) {
-    try {
-      const response = await fetchWithTimeout(`${base.replace(/\/+$/, '')}/v1/models`, { method: 'GET' }, 4000)
-      if (!response.ok) continue
-      const body = await response.json()
-      const list = Array.isArray(body && body.data) ? body.data : (Array.isArray(body) ? body : [])
-      for (const model of list) {
-        if (!model || !model.id) continue
-        found.push({
-          // 这些模型都从 claude-code 这个 provider 走 —— 路由插件是这么注册的。
-          provider: 'claude-code',
-          model: String(model.id),
-          name: String(model.name || model.id),
-        })
-      }
-      if (found.length > 0) break
-    } catch { /* 这个网关没开，试下一个 */ }
-  }
-  return found
-}
-
-/* 从 profile 的 cordis.patch.yml 里捡模型名。
- *
- * 只认 `provider: xxx` 紧跟 `model: yyy` 这种成对出现的写法 —— 那是 DSH
- * 配置里声明「这一路用哪个模型」的标准形状，出现在 agent 默认模型、
- * 子代理允许列表、pi-ai 路由等处。
- *
- * 这是兜底，不是主路径：能通过 listModels 拿到的时候不会走到这里。 */
-async function readModelsFromProfileConfig() {
-  const found = []
-  const seen = new Set()
-  try {
-    const file = path.join(DSH_HOME, 'profiles', 'desktop', 'cordis.patch.yml')
-    const text = await readFile(file, 'utf8')
-    const lines = text.split(/\r?\n/)
-    for (let i = 0; i < lines.length; i += 1) {
-      const providerMatch = lines[i].match(/^\s*-?\s*provider:\s*['"]?([\w.-]+)['"]?\s*$/)
-      if (!providerMatch) continue
-      const provider = providerMatch[1]
-      // 往下找最近的 model 行
-      for (let j = i + 1; j < Math.min(i + 4, lines.length); j += 1) {
-        const modelMatch = lines[j].match(/^\s*-?\s*model:\s*['"]?([\w./:-]+)['"]?\s*$/)
-        if (!modelMatch) continue
-        const model = modelMatch[1]
-        const key = `${provider}::${model}`
-        if (!seen.has(key)) {
-          seen.add(key)
-          found.push({ provider, model, name: model })
-        }
-        break
-      }
-    }
-  } catch { /* 读不到就返回空 */ }
-  return found
 }
 
 async function handleAutoMemorySave(request, response) {
@@ -492,6 +372,11 @@ async function handleAutoMemorySave(request, response) {
     const store = await readAutoMemory()
     const next = { ...store }
     if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
+
+    // 静默阈值与每段轮数。范围由 clampNumber 兜住，页面上填离谱的值也不会
+    // 让定时器变成一个小时后才响或者 0 秒就响。
+    if (body && body.idleMinutes !== undefined) next.idleMinutes = clampNumber(body.idleMinutes, 1, 1440, readIdleMinutes(store))
+    if (body && body.maxTurns !== undefined) next.maxTurns = clampNumber(body.maxTurns, AUTO_MEMORY_MAX_TURNS_MIN, AUTO_MEMORY_MAX_TURNS_MAX, readMaxTurns(store))
 
     // 蒸馏模型：只存 provider + model，两者都来自 DSH 已经连上的模型。
     if (body && body.distill && typeof body.distill === 'object') {
@@ -504,7 +389,14 @@ async function handleAutoMemorySave(request, response) {
     }
 
     await writeAutoMemory(next)
-    sendNodeJson(response, { ok: true, enabled: next.enabled !== false }, 200)
+    // 定时缓存跟着改，下一次会话动静就用新阈值。
+    syncAutoMemoryTiming(next)
+    sendNodeJson(response, {
+      ok: true,
+      enabled: next.enabled !== false,
+      idleMinutes: readIdleMinutes(next),
+      maxTurns: readMaxTurns(next),
+    }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }
@@ -1335,6 +1227,14 @@ export function apply(ctx) {
     }),
     'dsh-concierge: prompts health route',
   )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/inject-preview`,
+      handler: withGuard(ctx, (request, response) => handleInjectPreview(request, response)),
+    }),
+    'dsh-concierge: inject preview route',
+  )
 
   // 内置模板：只读，点「添加」才复制成用户自己的条目。
   ctx.effect(
@@ -1386,6 +1286,14 @@ export function apply(ctx) {
     }),
     'dsh-concierge: auto-memory models route',
   )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/auto-memory/run`,
+      handler: withGuard(ctx, (request, response) => handleAutoMemoryRun(request, response, ctx)),
+    }),
+    'dsh-concierge: auto-memory run route',
+  )
 
   ctx.effect(
     () => ctx.webServer.register({
@@ -1412,6 +1320,30 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handleKbDelete(request, response)),
     }),
     'dsh-concierge: kb delete route',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/kb/get`,
+      handler: withGuard(ctx, (request, response) => handleKbGet(request, response)),
+    }),
+    'dsh-concierge: kb get route',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/kb/chunks`,
+      handler: withGuard(ctx, (request, response) => handleKbChunks(request, response)),
+    }),
+    'dsh-concierge: kb chunks route',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/kb/save`,
+      handler: withGuard(ctx, (request, response) => handleKbSave(request, response)),
+    }),
+    'dsh-concierge: kb save route',
   )
 
   // embedding 的地址/模型/密钥：GET 只回 hasKey，密钥本身永远不出宿主进程。
@@ -1449,6 +1381,14 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handleIndexStatus(request, response)),
     }),
     'dsh-concierge: index status route',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/index/clear`,
+      handler: withGuard(ctx, (request, response) => handleIndexClear(request, response)),
+    }),
+    'dsh-concierge: index clear route',
   )
 
   ctx.effect(
@@ -4977,245 +4917,6 @@ function connectionRejection(ctx, request) {
   }
 }
 
-// 让 magpie 把 Claude Code 切到某个模型：调官方 CLI `magpie claude <model>`，
-// 由 magpie 自己写进 settings.json 和 applied.json，插件不去改它的文件。
-function runMagpieCli(args, timeoutMs = 60000) {
-  return new Promise((resolve) => {
-    const exe = path.join(homedir(), 'AppData', 'Local', 'Programs', 'magpie', 'magpie.com')
-    if (!existsSync(exe)) return resolve({ ok: false, error: '没找到 magpie（magpie.com）' })
-    let child
-    try {
-      child = spawn(exe, args, { windowsHide: true })
-    } catch (error) {
-      return resolve({ ok: false, error: messageOf(error) })
-    }
-    let stdout = ''
-    let stderr = ''
-    const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        /* already gone */
-      }
-      resolve({ ok: false, error: 'magpie 命令超时' })
-    }, timeoutMs)
-    child.stdout.on('data', (chunk) => {
-      stdout += String(chunk)
-    })
-    child.stderr.on('data', (chunk) => {
-      stderr += String(chunk)
-    })
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      resolve({ ok: false, error: messageOf(error) })
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      resolve({ ok: code === 0, output: (stdout + stderr).trim(), code })
-    })
-  })
-}
-
-// 探测网关上哪些模型真的能用。结果缓存 10 分钟，避免每轮都测。
-// 找到 profile 里那份被 magpie 写过的 cordis.patch.yml
-// 借鉴 dsh-x-magpie 的做法：把 magpie 注入的多条「按协议拆开」的路由，
-// 合成一个 llm-pi-ai provider。模型原样搬运（字段一个不改），只换
-// api / baseURL / apiKeyEnv 这三样。
-const MAGPIE_GW = 'http://127.0.0.1:3425'
-
-async function readMagpieRoute() {
-  const file = await findProfileConfig()
-  if (!file) return { ok: false, error: '没找到 profile 配置' }
-  const yaml = loadYamlFromProfile()
-  if (!yaml) return { ok: false, error: '读不到 js-yaml' }
-  const text = await readFile(file, 'utf8')
-  const doc = yaml.load(text)
-  const list = Array.isArray(doc) ? doc : (doc && doc.entries) || []
-  const entry = list.find((item) => item && item.id === 'llm-pi-ai')
-  if (!entry || !entry.config || !entry.config.providers) {
-    return { ok: true, file, found: false, providers: [], models: [], protocol: '' }
-  }
-  const providers = entry.config.providers
-  const names = Object.keys(providers)
-  const first = names.length ? providers[names[0]] : null
-  const seen = new Map()
-  for (const name of names) {
-    const models = providers[name] && Array.isArray(providers[name].models) ? providers[name].models : []
-    for (const model of models) {
-      if (!model || !model.id || seen.has(model.id)) continue
-      seen.set(model.id, { id: model.id, name: model.name || model.id })
-    }
-  }
-  return {
-    ok: true,
-    file,
-    found: true,
-    providers: names,
-    protocol: first ? first.api : '',
-    models: Array.from(seen.values()),
-  }
-}
-
-async function mergeMagpieRoute(protocol) {
-  const allowed = ['openai-completions', 'openai-responses', 'anthropic-messages']
-  if (!allowed.includes(protocol)) return { ok: false, error: '协议不合法' }
-  const file = await findProfileConfig()
-  if (!file) return { ok: false, error: '没找到 profile 配置' }
-  const yaml = loadYamlFromProfile()
-  if (!yaml) return { ok: false, error: '读不到 js-yaml' }
-
-  const text = await readFile(file, 'utf8')
-  const doc = yaml.load(text)
-  const list = Array.isArray(doc) ? doc : (doc && doc.entries) || []
-  const entry = list.find((item) => item && item.id === 'llm-pi-ai')
-  if (!entry || !entry.config || !entry.config.providers) {
-    return { ok: false, error: '配置里没有 magpie 的路由，先在 magpie 里接入 DSH' }
-  }
-
-  const providers = entry.config.providers
-  const names = Object.keys(providers)
-  const base = Object.assign({}, providers[names[0]] || {})
-  const merged = []
-  const seen = new Set()
-  for (const name of names) {
-    const models = providers[name] && Array.isArray(providers[name].models) ? providers[name].models : []
-    for (const model of models) {
-      if (!model || !model.id || seen.has(model.id)) continue
-      seen.add(model.id)
-      merged.push(model)
-    }
-  }
-  if (!merged.length) return { ok: false, error: '没读到任何模型' }
-
-  base.displayName = 'Magpie'
-  base.apiKeyEnv = 'MAGPIE_DS_KEY'
-  base.api = protocol
-  base.baseURL = protocol === 'anthropic-messages' ? MAGPIE_GW : `${MAGPIE_GW}/v1`
-  base.models = merged
-  delete base.compat
-  entry.config.providers = { magpie: base }
-
-  const next = yaml.dump(doc, { lineWidth: -1, noRefs: true })
-  try {
-    yaml.load(next)
-  } catch (error) {
-    return { ok: false, error: `改完解析失败，已放弃：${messageOf(error)}` }
-  }
-
-  const backup = `${file}.bak-merge2-${Date.now()}`
-  await writeFile(backup, text, 'utf8')
-  await writeFile(file, next, 'utf8')
-  return { ok: true, file, backup, count: merged.length, protocol, dropped: names.length - 1 }
-}
-
-async function findProfileConfig() {
-  const base = path.join(homedir(), '.dsh', 'profiles')
-  try {
-    for (const name of await readdir(base)) {
-      const file = path.join(base, name, 'cordis.patch.yml')
-      if (!existsSync(file)) continue
-      const text = await readFile(file, 'utf8')
-      if (text.includes('llm-pi-ai') || text.includes('magpie')) return file
-    }
-  } catch {
-    /* 没有 profiles 目录 */
-  }
-  return null
-}
-
-// 用 profile 自带的 js-yaml 校验（插件自己的依赖里没有它）
-function loadYamlFromProfile() {
-  try {
-    const requireFromProfile = createRequire(path.join(homedir(), '.dsh', 'profiles', 'desktop', 'package.json'))
-    return requireFromProfile('js-yaml')
-  } catch {
-    return null
-  }
-}
-
-// 把 providers 下的 models 列表裁到只剩给定 id。按行改，不重排整个文件，
-// 否则注释和格式全丢。改完用 js-yaml 解析校验，解析不过就回滚。
-async function trimRouteModels(keepIds) {
-  const file = await findProfileConfig()
-  if (!file) return { ok: false, error: '没找到 profile 配置（cordis.patch.yml）' }
-  const text = await readFile(file, 'utf8')
-  const lines = text.split(/\r?\n/)
-  const keep = new Set((keepIds || []).map((id) => String(id).replace(/\[[^\]]*\]$/, '')))
-  if (!keep.size) return { ok: false, error: '没有要保留的模型' }
-
-  const out = []
-  let removed = 0
-  let kept = 0
-  let lists = 0
-
-  // 一个 models: 列表内收集模型块；结束时如果没有任何块命中，
-  // 就保留第一个块——否则那个 provider 会一条模型都不剩。
-  let blocks = []
-  let inModels = false
-
-  const finishList = () => {
-    if (!blocks.length) return
-    lists += 1
-    const hit = blocks.filter((entry) => keep.has(entry.id.replace(/\[[^\]]*\]$/, '')))
-    const chosen = hit.length ? hit : [blocks[0]]
-    for (const entry of chosen) {
-      out.push(...entry.lines)
-      kept += 1
-    }
-    removed += blocks.length - chosen.length
-    blocks = []
-  }
-
-  for (const line of lines) {
-    if (/^\s+models:\s*$/.test(line)) {
-      finishList()
-      inModels = true
-      out.push(line)
-      continue
-    }
-    if (inModels) {
-      const modelStart = /^(\s+)- id:\s*(.+?)\s*$/.exec(line)
-      if (modelStart) {
-        blocks.push({ id: modelStart[2], lines: [line] })
-        continue
-      }
-      if (blocks.length) {
-        const last = blocks[blocks.length - 1]
-        // 属于当前模型块：缩进比 "- id:" 更深
-        if (/^\s{11,}\S/.test(line) || (line.trim() === '' && false)) {
-          last.lines.push(line)
-          continue
-        }
-        finishList()
-        inModels = false
-        out.push(line)
-        continue
-      }
-      inModels = false
-      out.push(line)
-      continue
-    }
-    out.push(line)
-  }
-  finishList()
-
-  const next = out.join('\n')
-  const yaml = loadYamlFromProfile()
-  if (yaml) {
-    try {
-      yaml.load(next)
-    } catch (error) {
-      return { ok: false, error: `改完解析失败，已放弃：${messageOf(error)}` }
-    }
-  }
-
-  const backup = `${file}.bak-${Date.now()}`
-  await writeFile(backup, text, 'utf8')
-  await writeFile(file, next, 'utf8')
-  return { ok: true, file, backup, kept, removed, lists }
-}
-
-
 function withGuard(ctx, handler) {
   return (request, response) => {
     const rejected = connectionRejection(ctx, request)
@@ -6466,12 +6167,29 @@ async function handlePromptsReorder(request, response) {
     const total = await withStoreLock(file, async () => {
       const store = await readStore(file, { items: [] })
       const items = Array.isArray(store && store.items) ? store.items.slice() : []
+      // 数组顺序与 order 字段一起动。
+      //
+      // 列表接口按数组顺序返回，注入按 order 排序。原来只写 order 不重排数组：
+      // 用户点「上移」页面纹丝不动，而每轮注入的顺序其实变了 —— 最难查的一种
+      // 不一致。
+      const byId = new Map(items.map((item) => [String(item && item.id), item]))
+      const ordered = []
       ids.forEach((id, index) => {
-        const row = items.find((item) => item && item.id === id)
-        if (row) row.order = index
+        const row = byId.get(id)
+        if (!row) return
+        byId.delete(id)
+        row.order = index
+        ordered.push(row)
       })
-      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items })
-      return items.length
+      // 没在 ids 里的条目保持原相对顺序排到后面，别丢。
+      for (const row of items) {
+        if (row && byId.has(String(row.id))) {
+          row.order = ordered.length
+          ordered.push(row)
+        }
+      }
+      await writeStore(file, { ...(store && typeof store === 'object' ? store : {}), items: ordered })
+      return ordered.length
     })
     sendNodeJson(response, { ok: true, total }, 200)
   } catch (error) {
@@ -6631,6 +6349,188 @@ async function handleKbDelete(request, response) {
     })
 
     sendNodeJson(response, { ok: true, removed }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+
+// ── 知识库文档：查看 / 分块 / 编辑 ──────────────────────────────────────────
+
+async function handleKbGet(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const url = new URL(request.url, 'http://127.0.0.1')
+    const id = safeKbId(url.searchParams.get('id'))
+    const doc = await readKbDoc(id)
+    if (!doc) throw new Error('没有这份文档（可能已经删了）')
+    const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
+    sendNodeJson(response, {
+      ok: true,
+      item: {
+        id: doc.id,
+        title: doc.title,
+        text: doc.text,
+        updatedAt: doc.updatedAt,
+        bytes: Buffer.byteLength(doc.text, 'utf8'),
+        chunks: chunks.map((text, seq) => ({ seq, text, chars: text.length })),
+      },
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handleKbChunks(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const url = new URL(request.url, 'http://127.0.0.1')
+    const id = safeKbId(url.searchParams.get('id'))
+    const doc = await readKbDoc(id)
+    if (!doc) throw new Error('没有这份文档（可能已经删了）')
+    const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
+    sendNodeJson(response, {
+      ok: true,
+      id: doc.id,
+      title: doc.title,
+      items: chunks.map((text, seq) => ({ seq, text, chars: text.length })),
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handleKbSave(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request, KB_TEXT_MAX)
+    const id = safeKbId(body && body.id)
+    const file = kbFile(id)
+    const previous = await readKbDoc(id)
+    if (!previous) throw new Error('没有这份文档（可能已经删了）')
+
+    const title = body && body.title !== undefined ? String(body.title || '').trim() : previous.title
+    if (!title) throw new Error('title 不能为空')
+    if (title.length > 300) throw new Error('title 太长（最多 300 字）')
+    const text = body && typeof body.text === 'string' ? body.text : previous.text
+    if (!text.trim()) throw new Error('text 不能为空')
+    const chunks = chunkText(text)
+    if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
+
+    // 保留 id / source / sessionId / keywords：编辑正文不该丢掉「这条是模型自己
+    // 记的」这类来源信息。
+    const doc = { ...previous, title, text, chunks, updatedAt: new Date().toISOString() }
+    await writeStore(file, doc)
+
+    // 内容变了，旧向量不能再用：块数、块边界都可能变，留着会让检索命中一段
+    // 已经不存在的文本。和删除一样，在锁里把这份文档的向量摘掉。
+    await withStoreLock(KB_INDEX_FILE, async () => {
+      const index = await readIndex()
+      if (index.vectors[id]) {
+        const vectors = { ...index.vectors }
+        delete vectors[id]
+        await writeStore(KB_INDEX_FILE, { ...index, vectors })
+      }
+    })
+
+    // 文档缓存要失效，否则下一轮注入还拿旧正文。
+    kbDocsCache = { stamp: null, docs: [] }
+    sendNodeJson(response, {
+      ok: true,
+      needsReindex: true,
+      item: {
+        id: doc.id,
+        title: doc.title,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        chunks: chunks.length,
+        indexed: 0,
+        updatedAt: doc.updatedAt,
+      },
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+async function handleIndexClear(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const removed = await withStoreLock(KB_INDEX_FILE, async () => {
+      const index = await readIndex()
+      const count = Object.values(index.vectors).reduce((sum, rows) => sum + (Array.isArray(rows) ? rows.length : 0), 0)
+      await writeStore(KB_INDEX_FILE, { model: '', dim: 0, updatedAt: new Date().toISOString(), vectors: {} })
+      return count
+    })
+    kbIndexCache = { stamp: null, index: null }
+    sendNodeJson(response, { ok: true, removed }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// 立即整理一次：不等静默到期，手动跑一遍「归档 → 蒸馏 → 入库」。
+async function handleAutoMemoryRun(request, response, ctx) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const store = await readAutoMemory()
+    syncAutoMemoryTiming(store)
+    if (store.enabled === false) throw new Error('自动记忆是关的，先在页面上打开')
+    const targets = []
+    for (const [sessionId, entry] of autoMemoryTimers.entries()) {
+      if (entry && entry.session) targets.push({ sessionId, session: entry.session })
+    }
+    if (!targets.length) {
+      sendNodeJson(response, { ok: true, ran: 0, note: '当前没有正在计时的会话，聊几句之后再来。' }, 200)
+      return
+    }
+    const results = []
+    for (const target of targets.slice(0, 5)) {
+      let events = []
+      try {
+        events = typeof target.session.snapshotEvents === 'function' ? target.session.snapshotEvents() : []
+      } catch (error) {
+        results.push({ sessionId: target.sessionId, ok: false, error: messageOf(error) })
+        continue
+      }
+      try {
+        const result = await digestSession(target.sessionId, events, ctx)
+        results.push({ sessionId: target.sessionId, ...result })
+      } catch (error) {
+        results.push({ sessionId: target.sessionId, ok: false, error: messageOf(error) })
+      }
+    }
+    sendNodeJson(response, { ok: true, ran: results.length, results }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// 注入预览：把这一轮真正会拼进系统提示词的内容端出来，让用户看见自己占了多少
+// 预算，而不是靠猜。
+async function handleInjectPreview(request, response) {
+  if (!allowMethod(request, response, 'GET')) return
+  try {
+    const [text, prompts, memories] = await Promise.all([
+      buildUserContextText(),
+      readEnabledEntries(PROMPTS_FILE),
+      readEnabledEntries(MEMORY_FILE),
+    ])
+    const measured = String(text || '')
+    sendNodeJson(response, {
+      ok: true,
+      chars: measured.length,
+      budget: USER_CONTEXT_MAX_CHARS,
+      kbMaxChars: KB_INJECT_MAX_CHARS,
+      prompts: {
+        count: prompts.length,
+        chars: prompts.reduce((n, item) => n + String(item.text || '').length, 0),
+      },
+      memory: {
+        count: memories.length,
+        chars: memories.reduce((n, item) => n + String(item.text || '').length, 0),
+      },
+      text: measured,
+    }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }
@@ -7518,6 +7418,39 @@ const AUTO_MEMORY_IDLE_MS = (() => {
 // 每段最多蒸多少轮。太长的段先蒸前面一部分，剩下的留给下一轮静默。
 const AUTO_MEMORY_MAX_TURNS = 40
 
+// 界面可调的两个参数：静默阈值与每段轮数。存 auto-memory.json，读不到就用上面的
+// 常量。定时器与蒸馏都从这里取，改完立刻生效，不用重启。
+const AUTO_MEMORY_IDLE_MINUTES = Math.round(AUTO_MEMORY_IDLE_MS / 60000)
+const AUTO_MEMORY_MAX_TURNS_MIN = 1
+const AUTO_MEMORY_MAX_TURNS_MAX = 200
+
+function clampNumber(value, min, max, fallback) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n)))
+}
+
+function readIdleMinutes(store) {
+  const own = store && typeof store === 'object' ? store : {}
+  return clampNumber(own.idleMinutes, 1, 1440, AUTO_MEMORY_IDLE_MINUTES)
+}
+
+function readMaxTurns(store) {
+  const own = store && typeof store === 'object' ? store : {}
+  return clampNumber(own.maxTurns, AUTO_MEMORY_MAX_TURNS_MIN, AUTO_MEMORY_MAX_TURNS_MAX, AUTO_MEMORY_MAX_TURNS)
+}
+
+// 定时器同步注册，来不及读盘 —— 用一份内存缓存，读盘/保存时同步进来。
+let autoMemoryTiming = { idleMs: AUTO_MEMORY_IDLE_MS, maxTurns: AUTO_MEMORY_MAX_TURNS }
+
+function syncAutoMemoryTiming(store) {
+  autoMemoryTiming = {
+    idleMs: readIdleMinutes(store) * 60 * 1000,
+    maxTurns: readMaxTurns(store),
+  }
+  return autoMemoryTiming
+}
+
 // 单次蒸馏的输入上限（字符）。超了就截断，宁可少记也别把请求撑爆。
 const AUTO_MEMORY_MAX_CHARS = 24_000
 
@@ -7766,7 +7699,7 @@ async function digestSession(sessionId, events, ctx) {
   const turns = turnsFromEvents(events)
   if (!turns.length) return { ok: true, skipped: 'no-turns' }
 
-  const slice = turns.slice(-AUTO_MEMORY_MAX_TURNS)
+  const slice = turns.slice(-autoMemoryTiming.maxTurns)
   const transcript = renderTurns(slice)
   if (!transcript.trim()) return { ok: true, skipped: 'empty' }
 
@@ -7847,10 +7780,11 @@ function touchAutoMemory(ctx, session, events) {
     } catch (error) {
       noteHealthIssue('自动记忆读取会话失败', messageOf(error))
     }
-  }, AUTO_MEMORY_IDLE_MS)
+  }, autoMemoryTiming.idleMs)
   timer.unref?.()
 
-  autoMemoryTimers.set(sessionId, { timer, lastActivity: now })
+  // session 也存下来：手动「立即整理」要能拿到当前事件快照。
+  autoMemoryTimers.set(sessionId, { timer, lastActivity: now, session })
 }
 // 往 sections 里插一段就等于把内容追加进系统提示词；其余字段靠 ...assembly 原样保留。
 // interpolate: false —— 用户写的正文不能被当成模板再插值一遍。

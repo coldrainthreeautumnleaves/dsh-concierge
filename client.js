@@ -8722,7 +8722,15 @@ window.addEventListener('resize', () => {
 
   --uc-dur-slow: 320ms;
 
-  --uc-surface-1: var(--dsw-alias-bg-layer-1);
+  /* 一级面 = 卡片自身的填充色，不是 bg-layer-1。
+
+     bg-layer-1 在玻璃皮肤下是 0.6 的**半透明**白：它当卡片底时（卡片另用
+     settings-card-fill，所以卡片本身没事）没问题，但按钮、下拉、输入框用它
+     当底，就是「半透明的控件压在卡片上」，边界和卡片糊成一片。
+     settings-card-fill 在玻璃下是不透明实色，正好和卡片同源 —— 控件落在卡片
+     上时读作「卡片上的一块」，而不是「另一层玻璃」。 */
+
+  --uc-surface-1: var(--dsw-alias-settings-card-fill);
 
   /* 二级面必须比一级面暗一档。之前两者是同一个 RGB、只差 alpha，
 
@@ -8730,9 +8738,29 @@ window.addEventListener('resize', () => {
 
      混一点正文色进来，造出真实的亮度台阶。 */
 
-  --uc-surface-2: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 88%, var(--dsw-alias-label-primary));
+  --uc-surface-2: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 88%, var(--dsw-alias-label-primary));
 
   --uc-press: color-mix(in srgb, var(--uc-surface-2) 92%, var(--dsw-alias-label-primary));
+
+  /* 悬停底色。之前 --uc-hover 从没定义过，所有引用它的地方都落到 initial 值，
+     等于没有悬停反馈。用它的是 ghost 按钮、菜单项、版本行、日志头、来源行。 */
+
+  --uc-hover: color-mix(in srgb, var(--uc-surface-1) 84%, var(--dsw-alias-label-primary));
+
+  /* 卡片顶部那道 1px 高光。以前从没定义，inset 0 1px 0 拿到无效值整条 box-shadow
+     被丢弃 —— 卡片只剩描边，没有「玻璃被光擦过」的那一下。 */
+
+  --uc-highlight: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+
+  /* 控件描边。border-l4 在玻璃下是 32% 的灰，压在实底卡片上刚好勾出边界；
+     玻璃没有自己的边框时（面板整块半透明）这一圈就是唯一的形。 */
+
+  --uc-stroke: var(--dsw-alias-border-l4);
+
+  /* 危险色。状态红直接当字色时对比度不够（实测 #d33 只有 3.67），
+     按主题极性混一档正文色，两种主题都能过 4.5:1。 */
+
+  --uc-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary));
 
   --uc-sep: var(--dsw-alias-border-l2);
 
@@ -8834,7 +8862,10 @@ window.addEventListener('resize', () => {
 
 }
 
-.uc-hero { position: relative; overflow: hidden; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 20px; border-radius: var(--uc-r-card); background: var(--dsw-alias-settings-card-fill); box-shadow: var(--uc-shadow-1); }
+/* 顶部那张大卡。加一道极淡的顶部渐变：左上角亮一点，让「版本号 + 状态」
+   读作一块有光源的玻璃，而不是一块纯色板。渐变只铺 120px 高，不压到下面的按钮行。 */
+
+.uc-hero { position: relative; overflow: hidden; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 20px; border-radius: var(--uc-r-card); background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-settings-card-fill)) 0%, var(--dsw-alias-settings-card-fill) 120px); box-shadow: var(--uc-shadow-1), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-glow { display: none; }
 
@@ -8848,7 +8879,9 @@ window.addEventListener('resize', () => {
 
 .uc-hero-arrow { color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-body); }
 
-.uc-hero-next { font-size: var(--uc-fs-title); font-weight: 600; letter-spacing: -.02em; color: var(--dsw-alias-state-success-primary); font-variant-numeric: tabular-nums; }
+/* 「有新版本」那个目标版本号：用品牌色而不是状态绿。
+   绿色在深色主题下偏灰，而这一行是全页最该被看到的一个数字。 */
+.uc-hero-next { font-size: var(--uc-fs-title); font-weight: 600; letter-spacing: -.02em; color: var(--uc-accent); font-variant-numeric: tabular-nums; }
 
 .uc-hero-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 
@@ -8864,11 +8897,14 @@ window.addEventListener('resize', () => {
 
 .uc-chip-err { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary)); }
 
-.uc-btn { appearance: none; height: 32px; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); border-radius: var(--uc-r-control); padding: 0 12px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+.uc-btn { appearance: none; height: 32px; border: var(--uc-hairline) solid var(--uc-stroke); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); border-radius: var(--uc-r-control); padding: 0 12px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
 
-.uc-btn { transition: background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-btn { transition: background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std); }
 
-.uc-btn:hover:not(:disabled) { background: var(--uc-press); }
+/* 悬停：底色升一档 + 描边提一档。只换色，不位移不缩放 —— 一行里按钮并排时，
+   位移会让相邻按钮看起来在抖。 */
+
+.uc-btn:hover:not(:disabled) { background: var(--uc-press); border-color: color-mix(in srgb, var(--uc-stroke) 55%, var(--dsw-alias-label-primary)); }
 
 .uc-btn:disabled { opacity: .55; cursor: default; }
 
@@ -8885,7 +8921,7 @@ window.addEventListener('resize', () => {
    surface-1 + label-primary —— 浅色主题下是浅底深字，配上品牌色底之后
    变成「深底深字」，禁用态再叠一层 55% 透明，字直接看不见了。
    底色和文字一起定义，才不会随主题撞色。 */
-.uc-btn-accent { background: color-mix(in srgb, var(--uc-accent) 78%, #000); color: #fff; border-color: transparent; }
+.uc-btn-accent { background: color-mix(in srgb, var(--uc-accent) 78%, #000); color: #fff; border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
 
 /* 禁用态不用整体 opacity：那会连文字一起变淡。底色保持够深、只把文字
    压到半透明 —— 「不能点」要看得出来，但不该变成看不清。 */
@@ -8899,13 +8935,13 @@ window.addEventListener('resize', () => {
 
 .uc-btn-ghost:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--uc-hover); }
 
-.uc-btn-danger { color: var(--dsw-alias-state-error-primary) !important; background: transparent !important; border-color: transparent !important; }
+.uc-btn-danger { color: var(--uc-danger) !important; background: transparent !important; border-color: transparent !important; }
 
 .uc-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent) !important; }
 
 .uc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 
-.uc-stat { border-radius: var(--uc-r-card); background: var(--dsw-alias-settings-card-fill); padding: 16px; box-shadow: var(--uc-shadow-1); }
+.uc-stat { border-radius: var(--uc-r-card); background: var(--dsw-alias-settings-card-fill); padding: 16px; box-shadow: var(--uc-shadow-1), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-stat-value { font-size: var(--uc-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -8922,6 +8958,13 @@ window.addEventListener('resize', () => {
 .uc-stats-card .uc-stat { background: transparent; border: 0; box-shadow: none; border-radius: 0; }
 
 .uc-stats-card .uc-stat + .uc-stat { border-left: var(--uc-hairline) solid var(--uc-sep); }
+
+/* 数值统一等宽数字 + 负字距：版本号、百分比、条数放在一起时数字宽度一致，
+   右对齐的那几列才不会跳。 */
+
+.uc-stat-value, .uc-perf-value, .uc-row-value, .uc-vers { font-variant-numeric: tabular-nums; }
+
+.uc-stat-value, .uc-perf-value { letter-spacing: -.01em; }
 
 /* 光标跟随高光的位置变量。
 
@@ -9053,17 +9096,27 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 }
 
-.uc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: var(--uc-hairline) solid var(--uc-sep); flex-wrap: wrap; }
+.uc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: var(--uc-hairline) solid var(--uc-sep); flex-wrap: wrap; background: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, transparent); }
 
 .uc-card-actions { display: flex; align-items: center; gap: 8px; }
 
-.uc-card-title { font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); }
+/* 卡片标题：14/500 保持官方的克制，靠左侧一道 2px 品牌色短竖条建立层级 ——
+   比加粗或加大字号更稳，也不会和「设置页标题」那一级打架。 */
 
-.uc-segment { display: inline-flex; padding: 4px; gap: 4px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); }
+.uc-card-title { position: relative; padding-left: 10px; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); }
 
-.uc-segment button { appearance: none; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); padding: 4px 8px; border-radius: var(--uc-r-control); cursor: pointer; }
+.uc-card-title::before { content: ''; position: absolute; left: 0; top: 50%; width: 2px; height: 13px; margin-top: -6.5px; border-radius: 2px; background: color-mix(in srgb, var(--uc-accent) 70%, transparent); }
 
-.uc-segment button.on { background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); box-shadow: var(--uc-shadow); }
+.uc-segment { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); }
+
+.uc-segment button { appearance: none; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); padding: 3px 10px; border-radius: calc(var(--uc-r-control) - 2px); cursor: pointer; white-space: nowrap; transition: background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std); }
+
+.uc-segment button:hover { color: var(--dsw-alias-label-primary); }
+
+/* 选中态：抬到一级面 + 一道极淡的投影，读作「从轨道里浮起来的那一格」。
+   原来只有一道 elevation-panel，在深色主题下几乎看不出来，两格分不清谁被选中。 */
+
+.uc-segment button.on { background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: 0 1px 2px rgba(16, 24, 40, .12), inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent); }
 
 .uc-rows { display: flex; flex-direction: column; }
 
@@ -9085,13 +9138,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    再铺一条整宽的灰带会变成第二层「块」，看着脏。 */
 
-.uc-group-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: var(--uc-hairline) solid var(--uc-sep); }
+.uc-group-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: var(--uc-hairline) solid var(--uc-sep); background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent); }
 
-.uc-group-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); font-weight: 500; color: var(--dsw-alias-label-tertiary); }
+.uc-group-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); font-weight: 600; color: var(--dsw-alias-label-secondary); letter-spacing: .01em; }
 
-.uc-group-count { font-size: var(--uc-fs-small); padding: 0 8px; border-radius: 999px; background: var(--uc-surface-1); color: var(--dsw-alias-label-secondary); }
+/* 计数胶囊：等宽数字，居中；有更新时换成暖色底，扫一眼就知道哪一组有货。 */
 
-.uc-group-count-hot { color: var(--dsw-alias-state-warn-primary); }
+.uc-group-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 18px; padding: 0 7px; border-radius: 999px; font-size: var(--uc-fs-meta); line-height: var(--uc-lh-meta); font-weight: 600; font-variant-numeric: tabular-nums; background: var(--uc-surface-2); color: var(--dsw-alias-label-secondary); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); }
+
+.uc-group-count-hot { color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 80%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent); box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-state-warn-primary) 30%, transparent); }
 
 .uc-versions { background: var(--uc-surface-2); padding: 8px 16px 12px; }
 
@@ -9107,17 +9162,17 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-versions-list, .uc-changelog { scrollbar-width: thin; }
 
-.uc-version { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--uc-r-control); font-size: var(--uc-fs-small); }
+.uc-version { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--uc-r-control); font-size: var(--uc-fs-small); }
 
 .uc-version { transition: background-color .12s ease; }
 
 .uc-version:hover { background: var(--uc-hover); }
 
-.uc-version-num { font-size: var(--uc-fs-small); min-width: 88px; }
+.uc-version-num { font-size: var(--uc-fs-small); min-width: 88px; font-variant-numeric: tabular-nums; }
 
 .uc-version-spacer { flex: 1; }
 
-.uc-row { display: flex; align-items: center; gap: 12px; padding: 16px; }
+.uc-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 
 .uc-row + .uc-row { border-top: var(--uc-hairline) solid var(--uc-sep); }
 
@@ -9131,23 +9186,26 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
   content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
 
-  background: var(--uc-accent); opacity: 0;
+  background: color-mix(in srgb, var(--uc-accent) 80%, transparent); opacity: 0;
 
   transition: opacity var(--uc-dur-fast) var(--uc-ease-std);
 
 }
 
-.uc-row:hover { background: color-mix(in srgb, var(--uc-surface-1) 86%, var(--uc-accent)); }
+/* 悬停底色必须和卡片底同源、只混一点点正文色。原来混的是 surface-1（玻璃下是
+   半透明白），在实底卡片上合成出来几乎等于没变 —— 悬停只有左边那根条在动。 */
+
+.uc-row:hover { background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 94%, var(--dsw-alias-label-primary)); }
 
 .uc-row:hover::before, .uc-row:focus-within::before { opacity: 1; }
 
-.uc-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
+.uc-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-idle-primary) 16%, transparent); }
 
-.uc-dot-warn { background: var(--dsw-alias-state-warn-primary); }
+.uc-dot-warn { background: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent); }
 
-.uc-dot-err { background: var(--dsw-alias-state-error-primary); }
+.uc-dot-err { background: var(--dsw-alias-state-error-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent); }
 
-.uc-dot-ok { background: var(--dsw-alias-state-success-primary); }
+.uc-dot-ok { background: var(--dsw-alias-state-success-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent); }
 
 .uc-row-main { flex: 1; min-width: 0; }
 
@@ -9159,7 +9217,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    不要再叠圆点 + 文字 + 标签三重编码。 */
 
-.uc-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); font-weight: 500; background: var(--uc-surface-2); color: var(--dsw-alias-label-tertiary); }
+.uc-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--uc-fs-meta); line-height: var(--uc-lh-meta); font-weight: 500; background: var(--uc-surface-2); color: var(--dsw-alias-label-tertiary); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); }
 
 .uc-tag-hot { color: var(--dsw-alias-brand-primary); }
 
@@ -9171,9 +9229,13 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    颜色只占一小块，不抢地址那行的注意力 */
 
-.uc-tag-ok { color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 76%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent); }
+/* 「连上了」用绿色，不是业务蓝。原来这里用的是 state-business-primary，
+   它和品牌色同源 —— 在玻璃皮肤下品牌色是中性黑，于是「已连接」变成一颗黑胶囊，
+   和「已断开」的红放在一起完全读不出极性。 */
 
-.uc-tag-bad { color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); }
+.uc-tag-ok { color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 72%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent); box-shadow: none; }
+
+.uc-tag-bad { color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); box-shadow: none; }
 
 
 /* 预览文本改成最多两行。原来是 nowrap + ellipsis，但少了 overflow: hidden，
@@ -9191,7 +9253,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-row-note { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 
-.uc-row-err { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--dsw-alias-state-error-primary); }
+.uc-row-err { margin-top: 4px; font-size: var(--uc-fs-small); color: var(--uc-danger); }
 
 .uc-row-link { color: var(--dsw-alias-brand-primary); text-decoration: none; font-size: var(--uc-fs-small); margin-left: 4px; }
 
@@ -9229,9 +9291,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-spark-cap { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
 
-.uc-select { height: 36px; border: var(--uc-hairline) solid var(--dsw-alias-border-l4); border-radius: var(--uc-r-control); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); padding: 0 14px; }
+.uc-select { appearance: none; height: 34px; border: var(--uc-hairline) solid var(--uc-stroke); border-radius: var(--uc-r-control); background-color: var(--uc-surface-1); background-image: linear-gradient(45deg, transparent 50%, var(--dsw-alias-label-tertiary) 50%), linear-gradient(135deg, var(--dsw-alias-label-tertiary) 50%, transparent 50%); background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; color: var(--dsw-alias-label-primary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); padding: 0 30px 0 12px; cursor: pointer; transition: border-color var(--uc-dur-fast) var(--uc-ease-std); }
 
-.uc-row-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: var(--uc-hairline) solid var(--uc-sep); }
+.uc-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--uc-stroke) 55%, var(--dsw-alias-label-primary)); }
+
+.uc-select:disabled { opacity: .55; cursor: default; }
+
+.uc-select:focus { border-color: color-mix(in srgb, var(--uc-accent) 60%, var(--uc-stroke)); }
+
+.uc-row-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: var(--uc-hairline) solid var(--uc-sep); }
 
 .uc-row-setting:last-of-type { border-bottom: none; }
 
@@ -9251,9 +9319,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-row-value { font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
-.uc-progress { position: relative; height: 2px; border-radius: 999px; overflow: hidden; background: var(--uc-surface-2); margin: 0 0 8px; }
+.uc-progress { position: relative; height: 2px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--uc-accent) 14%, transparent); margin: 0 0 8px; }
 
-.uc-progress::after { content: ''; position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 999px; background: var(--uc-accent); animation: uc-progress-slide 1.1s ease-in-out infinite; }
+.uc-progress::after { content: ''; position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 999px; background: linear-gradient(90deg, transparent, var(--uc-accent) 45%, var(--uc-accent) 55%, transparent); animation: uc-progress-slide 1.1s ease-in-out infinite; }
 
 @keyframes uc-progress-slide { 0% { left: -35%; } 100% { left: 100%; } }
 

@@ -9267,7 +9267,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    高频扫视的列表行不做位移（行间距只有一条发丝线，位移必然误触相邻行）。 */
 
-.uc-row-act { flex: none; display: flex; align-items: center; gap: 8px; opacity: 1; }
+.uc-row-act { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; opacity: 1; }
 
 .uc-muted { font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 
@@ -9664,6 +9664,18 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
    字段横排、输入框溢出、卡片被顶出视口。现在放回主样式表。 */
 
 .uc-prompt-editor-flat { margin-top: 4px; }
+
+/* ── 提示词卡片：头部整条可点，收起 / 展开 ── */
+.uc-pp-head { appearance: none; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 14px 16px; border: 0; border-radius: var(--uc-r-card); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-pp-head:hover { background: var(--uc-hover); }
+.uc-pp-head:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
+.uc-pp-chev { flex: none; width: 14px; text-align: center; font-size: 13px; line-height: 1; color: var(--dsw-alias-label-tertiary); transition: transform var(--uc-dur-base) var(--uc-ease-std); }
+.uc-pp-card[data-open="0"] .uc-pp-chev { transform: rotate(-90deg); }
+.uc-pp-title { flex: 1; min-width: 0; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uc-pp-meta { flex: none; display: inline-flex; }
+.uc-pp-body { border-top: var(--uc-hairline) solid var(--uc-sep); }
+.uc-pp-body[hidden] { display: none; }
+.uc-pp-card[data-open="0"] .uc-pp-head:hover { background: var(--uc-hover); }
 
 .uc-prompt-foot { display: flex; gap: 8px; padding: 12px 16px 16px; }
 
@@ -10141,6 +10153,70 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [distillDiag, setDistillDiag] = React.useState(null)
       const [distillDraft, setDistillDraft] = React.useState(null)
       const [distillNotice, setDistillNotice] = React.useState(null)
+
+      // ── 卡片折叠 ──
+      // 每张卡的头部整条可点，收起/展开。收起只是给正文加 hidden，不卸载，
+      // 所以正在编辑的草稿收起再展开还在。展开状态存进 localStorage，下次打开保持原样。
+      // 默认展开的是两条注入列表（每轮真正用得到的）；配置类卡片默认收起，页面更短。
+      const CARD_DEFAULT_OPEN = {
+        prompt: true,
+        memory: true,
+        templates: false,
+        inject: false,
+        'auto-memory': false,
+        kb: false,
+        index: false,
+        health: false,
+      }
+      const CARD_STATE_KEY = 'dsh-concierge:prompts-cards'
+      const readCardState = () => {
+        try {
+          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CARD_STATE_KEY) : null
+          const parsed = raw ? JSON.parse(raw) : null
+          return parsed && typeof parsed === 'object' ? parsed : {}
+        } catch {
+          return {}
+        }
+      }
+      const [cardOpen, setCardOpen] = React.useState(readCardState)
+      const isCardOpen = (id) => (
+        Object.prototype.hasOwnProperty.call(cardOpen, id) ? cardOpen[id] === true : CARD_DEFAULT_OPEN[id] === true
+      )
+      const toggleCard = (id) => {
+        const next = { ...cardOpen, [id]: !isCardOpen(id) }
+        setCardOpen(next)
+        try {
+          if (typeof localStorage !== 'undefined') localStorage.setItem(CARD_STATE_KEY, JSON.stringify(next))
+        } catch {
+          /* storage unavailable: still collapses for this session */
+        }
+      }
+
+      // 统一的卡片外壳：头部（折叠箭头 + 标题 + 右侧状态）+ 可折叠的正文。
+      const pcard = (id, title, meta, ...children) => {
+        const open = isCardOpen(id)
+        return h('section', { className: 'uc-card uc-pp-card', key: id, 'data-open': open ? '1' : '0' },
+          h('button', {
+            type: 'button',
+            id: 'uc-pp-head-' + id,
+            className: 'uc-pp-head',
+            'aria-expanded': open ? 'true' : 'false',
+            'aria-controls': 'uc-pp-body-' + id,
+            onClick: () => toggleCard(id),
+          },
+            h('span', { className: 'uc-pp-chev', 'aria-hidden': 'true' }, '⌄'),
+            h('span', { className: 'uc-pp-title' }, title),
+            meta ? h('span', { className: 'uc-pp-meta' }, meta) : null,
+          ),
+          h('div', {
+            id: 'uc-pp-body-' + id,
+            className: 'uc-pp-body',
+            role: 'region',
+            'aria-labelledby': 'uc-pp-head-' + id,
+            hidden: !open,
+          }, ...children),
+        )
+      }
 
       const loadItems = React.useCallback(async () => {
         setItemsLoading(true)
@@ -10919,11 +10995,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         const list = items[kind] || []
         const editing = draft && draft.kind === kind ? draft : null
         const notice = itemNotice && itemNotice.scope === kind ? itemNotice : null
-        return h('section', { className: 'uc-card', key: kind },
-          h('div', { className: 'uc-card-head' },
-            h('div', { className: 'uc-card-title' }, title),
-            h('span', { className: 'uc-chip' }, t('promptsCount', { n: list.length })),
-          ),
+        return pcard(kind, title, h('span', { className: 'uc-chip' }, t('promptsCount', { n: list.length })),
           h('p', { className: 'uc-note' }, hint),
           itemsLoading && list.length === 0
             ? h('div', { className: 'uc-empty' }, t('loading'))
@@ -10969,11 +11041,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         const installed = new Set(
           (items.prompt || []).map((row) => row && row.templateId).filter(Boolean),
         )
-        return h('section', { className: 'uc-card', key: 'templates' },
-          h('div', { className: 'uc-card-head' },
-            h('div', { className: 'uc-card-title' }, t('promptsTemplatesTitle')),
-            h('span', { className: 'uc-chip' }, t('promptsCount', { n: list.length })),
-          ),
+        return pcard('templates', t('promptsTemplatesTitle'), h('span', { className: 'uc-chip' }, t('promptsCount', { n: list.length })),
           h('p', { className: 'uc-note' }, t('promptsTemplatesHint')),
           templates === null
             ? h('div', { className: 'uc-empty' }, t('loading'))
@@ -11029,11 +11097,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           selected: draft.provider === m.provider && draft.model === m.model,
         }, m.name))
 
-        return h('section', { className: 'uc-card', key: 'auto-memory' },
-          h('div', { className: 'uc-card-head' },
-            h('div', { className: 'uc-card-title' }, t('autoMemoryTitle')),
-            h('span', { className: 'uc-chip' }, enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
-          ),
+        return pcard('auto-memory', t('autoMemoryTitle'), h('span', { className: 'uc-chip' }, enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
           h('p', { className: 'uc-note' }, t('autoMemoryHint', { n: state.idleMinutes || 30 })),
 
           ready
@@ -11178,11 +11242,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         )
       }
 
-      const renderKbCard = () => h('section', { className: 'uc-card', key: 'kb' },
-        h('div', { className: 'uc-card-head' },
-          h('div', { className: 'uc-card-title' }, t('kbTitle')),
-          h('span', { className: 'uc-chip' }, t('kbCount', { n: kbItems.length })),
-        ),
+      const renderKbCard = () => pcard('kb', t('kbTitle'), h('span', { className: 'uc-chip' }, t('kbCount', { n: kbItems.length })),
         h('p', { className: 'uc-note' }, t('kbHint')),
         kbLoading && kbItems.length === 0
           ? h('div', { className: 'uc-empty' }, t('loading'))
@@ -11395,13 +11455,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         const embFieldBusy = embBusy !== null
         const statusRow = (label, value) => settingRow(label, null,
           h('span', { className: 'uc-row-value' }, value))
-        return h('section', { className: 'uc-card', key: 'index' },
-          h('div', { className: 'uc-card-head' },
-            h('div', { className: 'uc-card-title' }, t('idxTitle')),
-            cfg && cfg.hasKey
-              ? h('span', { className: 'uc-chip uc-chip-ok' }, t('idxKeySaved'))
-              : null,
-          ),
+        return pcard('index', t('idxTitle'), cfg && cfg.hasKey ? h('span', { className: 'uc-chip uc-chip-ok' }, t('idxKeySaved')) : null,
           h('p', { className: 'uc-note' }, t('idxHint')),
           h('div', { className: 'uc-prompt-editor uc-prompt-editor-flat' },
             h('label', { className: 'uc-field' },
@@ -11540,13 +11594,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         const pct = inject && inject.budget > 0
           ? Math.min(100, Math.round((inject.chars / inject.budget) * 100))
           : 0
-        return h('section', { className: 'uc-card', key: 'inject' },
-          h('div', { className: 'uc-card-head' },
-            h('div', { className: 'uc-card-title' }, t('injectTitle')),
-            inject && inject.budget > 0
-              ? h('span', { className: pct >= 90 ? 'uc-chip uc-chip-err' : 'uc-chip' }, t('injectRatio', { pct }))
-              : null,
-          ),
+        return pcard('inject', t('injectTitle'), inject && inject.budget > 0 ? h('span', { className: pct >= 90 ? 'uc-chip uc-chip-err' : 'uc-chip' }, t('injectRatio', { pct })) : null,
           h('p', { className: 'uc-note' }, t('injectHint')),
           injectError
             ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' }, h('span', null, injectError))
@@ -11589,11 +11637,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const renderHealthCard = () => {
         const files = health && health.files ? health.files : {}
         const names = Object.keys(files)
-        return h('section', { className: 'uc-card', key: 'health' },
-          h('div', { className: 'uc-card-head' },
-            h('div', { className: 'uc-card-title' }, t('healthTitle')),
-            healthBusy ? h('span', { className: 'uc-chip' }, t('loading')) : null,
-          ),
+        return pcard('health', t('healthTitle'), healthBusy ? h('span', { className: 'uc-chip' }, t('loading')) : null,
           h('p', { className: 'uc-note' }, t('healthHint')),
           healthError
             ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline' }, h('span', null, healthError))

@@ -185,6 +185,56 @@ window.__ModuleLoader__.load({
 
     const PERF_STORAGE_KEY = 'dsh-concierge:perf:v2'
 
+    // 只记录用户手动打开过的那几个降档开关。和上面那份总存档分开存，
+    // 是为了让「默认关闭」不被历史存档里的旧 true 劫持（见 readPerfPrefs）。
+    const PERF_TOGGLES_KEY = 'dsh-concierge:perf:toggles:v1'
+
+    const PERF_TOGGLE_NAMES = ['auto', 'longPref', 'offscreen']
+
+    function readPerfToggles() {
+
+      try {
+
+        const raw = localStorage.getItem(PERF_TOGGLES_KEY)
+
+        if (!raw) return
+
+        const parsed = JSON.parse(raw)
+
+        if (!parsed || typeof parsed !== 'object') return
+
+        for (const name of PERF_TOGGLE_NAMES) {
+
+          if (typeof parsed[name] === 'boolean') perf[name] = parsed[name]
+
+        }
+
+      } catch {
+
+        /* keep defaults */
+
+      }
+
+    }
+
+    function writePerfToggles() {
+
+      try {
+
+        const out = {}
+
+        for (const name of PERF_TOGGLE_NAMES) out[name] = Boolean(perf[name])
+
+        localStorage.setItem(PERF_TOGGLES_KEY, JSON.stringify(out))
+
+      } catch {
+
+        /* storage unavailable */
+
+      }
+
+    }
+
     // Only animation timing is touched: changing backdrop-filter or box-shadow
 
     // repaints the whole chat and reads as a flash, so those are left alone.
@@ -3708,13 +3758,14 @@ window.addEventListener('resize', () => {
 
         const parsed = JSON.parse(raw)
 
-        // `auto` / `long` / `offscreen` 三项不再从本地存储恢复。
+        // `auto` / `long` / `offscreen` 三项改成了「默认关闭」，为的是修滚动
+        // 抽搐。旧版本会把它们写进 dsh-concierge:perf:v2，而这份存档只要用户
+        // 动过任何一个性能设置就会整个保存一次，于是旧存档里的 true 会在每次
+        // 启动时把默认值覆盖回去——表现就是「改了默认也没用」。
         //
-        // 它们都改成了「默认关闭」，为的是修滚动抽搐：旧版本会把它们写进
-        // dsh-concierge:perf:v2，而这份存档只要用户动过任何一个性能设置就会
-        // 整个保存一次。于是旧存档里的 true 会在每次启动时把默认值覆盖回去，
-        // 表现就是「改了默认也没用」。这三个开关在性能页上仍然能手动打开，
-        // 但打开后的选择只对本次会话有效，不再跨版本继承。
+        // 所以这三项不再从这个总存档里恢复，改为只认用户**手动打开**时单独
+        // 记下的那份（PERF_TOGGLES_KEY）。这样默认值不会被历史存档劫持，
+        // 用户主动打开的选择又能跨启动保留。
 
         if (typeof parsed.forced === 'boolean') perf.forced = parsed.forced
 
@@ -3723,6 +3774,8 @@ window.addEventListener('resize', () => {
         if (typeof parsed.noAnim === 'boolean') perf.noAnim = parsed.noAnim
 
         if (typeof parsed.refresh === 'number' && Number.isFinite(parsed.refresh)) perf.refreshOverride = parsed.refresh
+
+        readPerfToggles()
 
       } catch {
 
@@ -11983,7 +12036,16 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         try {
 
-          for (const key of ['dsh-concierge:look', 'dsh-concierge:perf', 'dsh-concierge:typer', 'dsh-concierge:announced']) {
+          // 'dsh-concierge:perf' 是个从来没被写过的旧键，真正在用的是带 :v2 的那个；
+          // 只删旧键等于这个按钮一直没生效。两代键都删，外加只记手动开关的那份。
+          for (const key of [
+            'dsh-concierge:look',
+            'dsh-concierge:perf',
+            'dsh-concierge:perf:v2',
+            'dsh-concierge:perf:toggles:v1',
+            'dsh-concierge:typer',
+            'dsh-concierge:announced',
+          ]) {
 
             localStorage.removeItem(key)
 
@@ -15427,6 +15489,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
               savePerfPrefs()
 
+              writePerfToggles()
+
               applyPerfMode()
 
               perfUpdate({})
@@ -15438,6 +15502,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               perf.longPref = !perf.longPref
 
               savePerfPrefs()
+
+              writePerfToggles()
 
               perfUpdate({ longActive: perf.longPref && perf.rows > 60 })
 
@@ -15484,6 +15550,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               perf.offscreen = !perf.offscreen
 
               savePerfPrefs()
+
+              writePerfToggles()
 
               applyOffscreen()
 

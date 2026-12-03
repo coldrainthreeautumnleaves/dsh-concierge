@@ -6822,7 +6822,9 @@ window.addEventListener('resize', () => {
 
         const lowPerf = typeof document !== 'undefined' && document.documentElement.dataset.dshPerf === 'low'
 
-        const active = typer.enabled && running && index >= 0 && target.length > 0 && target.length <= TYPER_MAX_CHARS && !lowPerf
+        // 只有 status 明确是 running 才算在流式。暂停后官方会把 status 换成
+        // 别的值，这里必须跟着停，否则逐字显示会在暂停后继续「补字」。
+        const active = typer.enabled && running && data && data.status === 'running' && index >= 0 && target.length > 0 && target.length <= TYPER_MAX_CHARS && !lowPerf
 
         const shown = useTypewriter(target, active, typer.speed)
 
@@ -6876,9 +6878,20 @@ window.addEventListener('resize', () => {
 
         const state = gate.current
 
-        const throttling = running && typer.throttle && !lowPerf
+        // 状态变化（开始 / 暂停 / 结束）必须立刻渲染，不能进节流缓存。
+        //
+        // 之前只看 running：暂停时官方把 status 改成 stopped，但那次更新如果
+        // 落在节流窗口里，返回的是缓存里的旧 props（status 还是 running），
+        // 界面就一直显示「还在跑」，按暂停看起来没反应；而官方内部其实已经
+        // 停了，于是下一条消息进了排队，界面才冒出「插队发送全部排队消息」。
+        // 这里用 status 本身做判据：一旦不是 running，直接走下面的立即渲染分支。
+        const statusNow = data && typeof data.status === 'string' ? data.status : ''
+        const statusChanged = state.status !== statusNow
+        state.status = statusNow
 
-        if (active || throttling) {
+        const throttling = running && typer.throttle && !lowPerf && !statusChanged
+
+        if ((active || throttling) && !statusChanged) {
 
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
 

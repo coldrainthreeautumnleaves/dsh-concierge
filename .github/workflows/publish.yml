@@ -25,6 +25,10 @@ name: publish
 # The `id-token: write` permission below is what makes the OIDC
 # handshake possible. `contents: read` is all the checkout needs.
 #
+# Do not add a registry-url to setup-node and do not add a token secret:
+# either one makes npm skip OIDC and publish with a placeholder token,
+# which fails as a 404 that looks like a permissions problem.
+#
 # Keep this file ASCII: it is parsed as YAML before anything else runs.
 
 on:
@@ -44,17 +48,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # registry-url points npm at the real registry; the OIDC exchange
-      # replaces the NODE_AUTH_TOKEN that used to live in a secret.
-      # npm needs to be recent enough to speak OIDC (>= 11.5.1), so pin
-      # one we know works rather than whatever ships with the runner.
+      # **Do not pass registry-url here.**
+      #
+      # With registry-url, setup-node writes an .npmrc and exports a
+      # placeholder NODE_AUTH_TOKEN (the literal value XXXXX-XXXXX-XXXXX-XXXXX).
+      # npm sees a token, skips the OIDC exchange, and publishes with that
+      # fake token -- which fails with a 404 "not found or no permission".
+      # That error is extremely misleading, so the setting is gone.
+      #
+      # npm needs to be recent enough to speak OIDC (>= 11.5.1); the
+      # runner image usually ships something older, so upgrade first.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
 
       - name: Upgrade npm for OIDC support
         run: npm install -g npm@latest
+
+      - name: Point npm at the public registry
+        run: npm config set registry https://registry.npmjs.org/
 
       # Refuse to publish when the tag and package.json disagree, so a
       # wrong version number never reaches the registry.
@@ -93,6 +105,22 @@ jobs:
               echo "tag=" >> "$GITHUB_OUTPUT"
               ;;
           esac
+
+      # Defensive: if NODE_AUTH_TOKEN or NPM_TOKEN is still in the
+      # environment, npm prefers it over OIDC and the publish fails with
+      # a confusing 404. Surface it and drop it.
+      - name: Check no stray token
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::warning::NODE_AUTH_TOKEN is set; npm would use it instead of OIDC"
+            echo "NODE_AUTH_TOKEN=" >> "$GITHUB_ENV"
+          fi
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "::warning::NPM_TOKEN is set; clearing it"
+            echo "NPM_TOKEN=" >> "$GITHUB_ENV"
+          fi
+          echo "registry: $(npm config get registry)"
+          echo "npm version: $(npm --version)"
 
       - name: Publish to npm
         run: |

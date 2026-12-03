@@ -1,0 +1,85 @@
+name: publish
+
+# Two ways to release, either one works:
+#   A. Push a tag: git push origin v0.20.8
+#      No GitHub API involved - plain git, works over SSH, works when a proxy is down.
+#   B. Publish a Release on GitHub with tag v<version>.
+# Both verify the tag matches package.json before publishing to npm.
+#
+# Can also be run by hand: Actions -> publish -> Run workflow.
+# Needs a repo secret: NPM_TOKEN or NPM (an npm Automation or 2FA-bypassing Granular token).
+#
+# Keep this file ASCII: it is parsed as YAML before anything else runs.
+
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Refuse to publish when the tag and package.json disagree, so a wrong
+      # version number never reaches the registry.
+      - name: Verify the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "package.json = $pkg"
+          echo "tag          = $tag"
+          if [ "$pkg" != "$tag" ]; then
+            echo "::error::version mismatch: package.json is $pkg, tag is $tag"
+            exit 1
+          fi
+
+      # A pre-release must go to its own dist-tag.
+      #
+      # npm publish without --tag publishes to latest, so a single beta would
+      # push everyone on a stable install onto a test build. The channel comes
+      # from the version itself:
+      #   0.35.0-beta.1  -> --tag beta
+      #   0.35.0-rc.2    -> --tag rc
+      #   0.35.0         -> no flag, goes to latest
+      - name: Choose the dist-tag
+        id: dist
+        run: |
+          version=$(node -p "require('./package.json').version")
+          case "$version" in
+            *-*)
+              pre="${version#*-}"
+              channel="${pre%%.*}"
+              echo "pre-release $version -> dist-tag $channel"
+              echo "tag=$channel" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "stable $version -> dist-tag latest"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Publish to npm
+        run: |
+          channel="${{ steps.dist.outputs.tag }}"
+          if [ -n "$channel" ]; then
+            npm publish --access public --tag "$channel"
+          else
+            npm publish --access public
+          fi
+        env:
+          # The secret may be named either way; accept both rather than fail
+          # with ENEEDAUTH on a name mismatch.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM }}

@@ -64,8 +64,14 @@ jobs:
         with:
           node-version: 22
 
-      - name: Upgrade npm for OIDC support
-        run: npm install -g npm@latest
+      # **Pin npm to 11.x, do not use @latest.**
+      #
+      # npm 12 ships with install scripts off by default and has known
+      # problems with trusted publishing: the OIDC environment is present
+      # and a token can be fetched, yet publish still fails with ENEEDAUTH.
+      # 11.5.1 is the first version that speaks OIDC and it works.
+      - name: Install npm with OIDC support
+        run: npm install -g npm@11.5.1
 
       - name: Point npm at the public registry
         run: npm config set registry https://registry.npmjs.org/

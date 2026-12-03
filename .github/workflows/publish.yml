@@ -25,9 +25,11 @@ name: publish
 # The `id-token: write` permission below is what makes the OIDC
 # handshake possible. `contents: read` is all the checkout needs.
 #
-# Do not add a registry-url to setup-node and do not add a token secret:
-# either one makes npm skip OIDC and publish with a placeholder token,
-# which fails as a 404 that looks like a permissions problem.
+# Two things that look optional but are not:
+#   - no registry-url on setup-node, and no token secret anywhere
+#     (a leftover _authToken line in .npmrc is enough to break OIDC)
+#   - --provenance on npm publish (without it the OIDC exchange is
+#     skipped and publish fails with ENEEDAUTH)
 #
 # Keep this file ASCII: it is parsed as YAML before anything else runs.
 
@@ -106,29 +108,48 @@ jobs:
               ;;
           esac
 
-      # Defensive: if NODE_AUTH_TOKEN or NPM_TOKEN is still in the
-      # environment, npm prefers it over OIDC and the publish fails with
-      # a confusing 404. Surface it and drop it.
-      - name: Check no stray token
+      # OIDC only kicks in when npm finds **no** credential at all.
+      # A leftover token -- in the environment or in any .npmrc -- makes
+      # npm skip the OIDC exchange and fail with ENEEDAUTH or a 404 that
+      # looks like a permissions problem. Clear every source.
+      - name: Clear any stored credentials
         run: |
           if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::warning::NODE_AUTH_TOKEN is set; npm would use it instead of OIDC"
+            echo "::warning::NODE_AUTH_TOKEN was set; clearing it"
             echo "NODE_AUTH_TOKEN=" >> "$GITHUB_ENV"
           fi
           if [ -n "${NPM_TOKEN:-}" ]; then
-            echo "::warning::NPM_TOKEN is set; clearing it"
+            echo "::warning::NPM_TOKEN was set; clearing it"
             echo "NPM_TOKEN=" >> "$GITHUB_ENV"
           fi
+
+          # setup-node leaves a .npmrc behind even without registry-url.
+          # Strip any auth lines from every npmrc we can find.
+          for f in "$HOME/.npmrc" "${RUNNER_TEMP:-/tmp}/.npmrc" "$PWD/.npmrc"; do
+            if [ -f "$f" ]; then
+              echo "cleaning $f"
+              grep -v -E '^[[:space:]]*(_authToken|_auth|//registry[^:]*:_authToken)' "$f" > "$f.clean" || true
+              mv "$f.clean" "$f"
+              echo "  remaining lines:"
+              sed 's/^/    /' "$f" || true
+            fi
+          done
+
+          npm config set registry https://registry.npmjs.org/
           echo "registry: $(npm config get registry)"
           echo "npm version: $(npm --version)"
+          echo "npmrc path: $(npm config get userconfig)"
 
+      # --provenance is not just a nice-to-have here: without it the OIDC
+      # exchange does not happen at all and publish fails with ENEEDAUTH,
+      # even though the trusted publisher is configured correctly.
       - name: Publish to npm
         run: |
           channel="${{ steps.dist.outputs.tag }}"
           if [ -n "$channel" ]; then
-            npm publish --access public --tag "$channel"
+            npm publish --access public --provenance --tag "$channel"
           else
-            npm publish --access public
+            npm publish --access public --provenance
           fi
 
       # Provenance is generated automatically for public repos using

@@ -115,14 +115,16 @@ Wallpaper Engine 的 scene 型壁纸是 3D 场景：`scene.pkg` 里装着 LZ4 �
 在 DSH 里打开 **插件 → 安装插件**，填入：
 
 ```
-github:coldrainthreeautumnleaves/dsh-concierge
+dsh-concierge
 ```
 
 或者命令行：
 
 ```sh
-dsh plugin --profile <profile> add github:coldrainthreeautumnleaves/dsh-concierge
+dsh plugin --profile <profile> add dsh-concierge
 ```
+
+装的是 npm 上的稳定版；想跟 GitHub 主分支的最新提交，把上面的包名换成 `github:coldrainthreeautumnleaves/dsh-concierge`。
 
 安装后重启 DSH（Host 部分需要重启，客户端部分刷新页面即可）。
 

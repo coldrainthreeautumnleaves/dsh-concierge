@@ -4,7 +4,7 @@ url: https://github.com/coldrainthreeautumnleaves/dsh-concierge
 name: coldrainthreeautumnleaves/dsh-concierge
 category: dev
 description:
-  en: 'Update center for DSH: checks app and plugin versions, updates and rolls back plugins, watches GitHub sources, and keeps long chats smooth.'
-  zh: 'DSH 维护中心：检测应用与插件版本、更新与回退插件、监控 GitHub 来源，顺带优化长对话的流畅度。'
+  en: 'DSH maintenance center: app and plugin updates with rollback, plugin management, GitHub sources, prompt and memory injection with a knowledge base, chat performance tuning, and glass skin with video or live-rendered Wallpaper Engine backgrounds.'
+  zh: 'DSH 维护中心：检查应用与插件更新、一键更新与回退、管理已装插件；自定义提示词与全局记忆、知识库检索注入；聊天性能调优与打字机；玻璃皮肤配视频或实时渲染的 Wallpaper Engine 动态壁纸。'
 # 可选：GitHub 托管的方图图标（png/jpg/webp，96px 显示）
 # icon: https://raw.githubusercontent.com/coldrainthreeautumnleaves/dsh-concierge/main/icon.svg

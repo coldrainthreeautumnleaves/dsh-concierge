@@ -6889,9 +6889,30 @@ window.addEventListener('resize', () => {
         const statusChanged = state.status !== statusNow
         state.status = statusNow
 
-        const throttling = running && typer.throttle && !lowPerf && !statusChanged
+        /* 只有「确实在跑」才节流。
+       *
+       * running 是 Boolean(data.status === 'running')，但那是上一行算出来的；
+       * 这里再显式比一次 status，防住「running 为 true 但 status 已经变了」
+       * 这种中间态。只要不是 running，一律立刻渲染，不进缓存。 */
+        const reallyRunning = running && statusNow === 'running'
 
-        if ((active || throttling) && !statusChanged) {
+        /* 暂停兜底：一旦从 running 变成非 running，立刻清掉挂起的补发。
+         *
+         * 光靠「这一帧不进缓存」不够 —— 暂停信号来的时候如果正好有
+         * 一个补发定时器在跑，它还是会 fire，把旧 props 渲染出去，
+         * 界面就又显示「还在跑」了。这里主动清掉它。 */
+        if (!reallyRunning && state.wasRunning) {
+          if (state.timer) {
+            clearTimeout(state.timer)
+            state.timer = 0
+          }
+          state.props = null
+          state.latest = null
+        }
+        state.wasRunning = reallyRunning
+        const throttling = reallyRunning && typer.throttle && !lowPerf && !statusChanged
+
+        if (reallyRunning && (active || throttling) && !statusChanged) {
 
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
 
@@ -8820,17 +8841,17 @@ window.addEventListener('resize', () => {
 
   /* 字号阶梯：每一档都配行高——官方没有裸字号 */
 
-  --uc-fs-page: 20px;  --uc-lh-page: 28px;
+  --uc-fs-page: 24px;  --uc-lh-page: 32px;
 
-  --uc-fs-title: 16px; --uc-lh-title: 24px;
+  --uc-fs-title: 18px; --uc-lh-title: 26px;
 
-  --uc-fs-lead: 14px;  --uc-lh-lead: 22px;
+  --uc-fs-lead: 15px;  --uc-lh-lead: 24px;
 
-  --uc-fs-body: 13px;  --uc-lh-body: 20px;
+  --uc-fs-body: 14px;  --uc-lh-body: 22px;
 
-  --uc-fs-small: 12px; --uc-lh-small: 18px;
+  --uc-fs-small: 13px; --uc-lh-small: 20px;
 
-  --uc-fs-meta: 11px;  --uc-lh-meta: 14px;
+  --uc-fs-meta: 12px;  --uc-lh-meta: 16px;
 
   /* 散文（更新日志 / 关于 / 引导步骤）跟随用户在 DSH 里设的字号；
 
@@ -8838,19 +8859,19 @@ window.addEventListener('resize', () => {
 
      正文用 markdown 阶梯（跟着 --dsh-content-font-delta 平移），chrome 用固定阶梯。 */
 
-  --uc-prose-size: calc(13px + var(--dsh-content-font-delta, 0px));
+  --uc-prose-size: calc(14px + var(--dsh-content-font-delta, 0px));
 
-  --uc-prose-small: calc(12px + var(--dsh-content-font-delta, 0px));
+  --uc-prose-small: calc(13px + var(--dsh-content-font-delta, 0px));
 
-  --uc-prose-lh: 1.7;
+  --uc-prose-lh: 1.75;
 
   /* 圆角走官方 token，不再自己定 12/8 */
 
-  --uc-r-card: var(--dsw-radius-lg);
+  --uc-r-card: var(--dsw-radius-xl, 16px);
 
-  --uc-r-control: var(--dsw-radius-md);
+  --uc-r-control: var(--dsw-radius-lg, 12px);
 
-  --uc-r-chip: var(--dsw-radius-sm);
+  --uc-r-chip: var(--dsw-radius-md, 8px);
 
   /* 发丝线：0.5px 在 DPR=1 上渲染成约 1px、50% alpha 的淡线，正是官方的发丝观感。
 
@@ -8905,6 +8926,13 @@ window.addEventListener('resize', () => {
      混一点正文色进来，造出真实的亮度台阶。 */
 
   --uc-surface-2: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 88%, var(--dsw-alias-label-primary));
+      /* 内嵌块（提示框、版本列表、引导、更新日志、统计卡）。
+       *
+       * 这类块之前用 --uc-surface-2（灰底），一屏出现好几个时整页显脏。
+       * 现在改成：几乎透明的强调色 + 一圈细描边。读作「卡片里圈出来的一块」，
+       * 而不是「贴上去的另一块灰」。 */
+      --uc-inset: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 97%, var(--dsw-alias-label-primary) 3%);
+      --uc-inset-stroke: color-mix(in srgb, var(--dsw-alias-border-l2) 70%, transparent);
 
   --uc-press: color-mix(in srgb, var(--uc-surface-2) 92%, var(--dsw-alias-label-primary));
 
@@ -8958,7 +8986,7 @@ window.addEventListener('resize', () => {
 
 .uc-kicker { font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-tertiary); margin-bottom: 8px; }
 
-.uc-title { margin: 0 0 4px; font-size: var(--uc-fs-page); line-height: var(--uc-lh-page); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.uc-title { margin: 0 0 6px; font-size: var(--uc-fs-page); font-weight: 650; line-height: var(--uc-lh-page); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .uc-sub { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); }
 
@@ -8968,13 +8996,13 @@ window.addEventListener('resize', () => {
 
 /* 关态轨道原来和卡片同色，等于看不见；补一圈内描边把它勾出来 */
 
-.uc-switch-track { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--uc-surface-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); transition: background var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-switch-track { position: relative; width: 44px; height: 24px; border-radius: 12px; background: var(--uc-surface-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); transition: background var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std); }
 
 /* 开关打开时的颜色必须写死成业务蓝。
    --uc-accent 走的是 --dsw-alias-brand-primary，而 DSH 里这个 token
    解析成**中性黑** —— 开关打开就是一个黑块，滑块也一起黑了，看不出开没开。 */
 .uc-switch input:checked + .uc-switch-track {
-  background: var(--dsw-alias-state-business-primary, #2a6df4);
+  background: var(--dsw-alias-state-business-primary, #4f46e5);
   box-shadow: none;
 }
 /* 滑块必须补全骨架：content / 尺寸 / 定位。
@@ -8984,17 +9012,17 @@ window.addEventListener('resize', () => {
 .uc-switch-track::after {
   content: '';
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--dsw-alias-switch-thumb, #ffffff);
   box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
   transition: transform var(--uc-dur-fast) var(--uc-ease-std);
 }
 
-.uc-switch input:checked + .uc-switch-track::after { transform: translateX(16px); }
+.uc-switch input:checked + .uc-switch-track::after { transform: translateX(20px); }
 
 .uc-switch input:disabled + .uc-switch-track { opacity: .38; }
 
@@ -9002,7 +9030,7 @@ window.addEventListener('resize', () => {
 
 .uc-icon-btn:hover:not(:disabled) svg { opacity: 1; }
 
-.uc-icon-btn { appearance: none; width: 28px; height: 28px; border-radius: var(--dsw-radius-sm); border: none; background: var(--uc-surface-2); color: var(--dsw-alias-label-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; transition: color var(--uc-dur-fast) var(--uc-ease-std), background var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-icon-btn { appearance: none; width: 28px; height: 28px; border-radius: var(--dsw-radius-sm); border: none; background: transparent; color: var(--dsw-alias-label-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; transition: color var(--uc-dur-fast) var(--uc-ease-std), background var(--uc-dur-fast) var(--uc-ease-std); }
 
 .uc-icon-btn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--uc-surface-1); }
 
@@ -9063,7 +9091,7 @@ window.addEventListener('resize', () => {
 
 .uc-chip-err { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary)); }
 
-.uc-btn { appearance: none; height: 32px; border: var(--uc-hairline) solid var(--uc-stroke); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); border-radius: var(--uc-r-control); padding: 0 12px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.uc-btn { appearance: none; height: 36px; border: var(--uc-hairline) solid var(--uc-stroke); background: var(--uc-surface-1); color: var(--dsw-alias-label-primary); font-weight: 500; border-radius: var(--uc-r-control); padding: 0 12px; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
 
 .uc-btn { transition: background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std); }
 
@@ -9087,13 +9115,13 @@ window.addEventListener('resize', () => {
    surface-1 + label-primary —— 浅色主题下是浅底深字，配上品牌色底之后
    变成「深底深字」，禁用态再叠一层 55% 透明，字直接看不见了。
    底色和文字一起定义，才不会随主题撞色。 */
-.uc-btn-accent { background: color-mix(in srgb, var(--uc-accent) 78%, #000); color: #fff; border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
+.uc-btn-accent { background: var(--dsw-alias-state-business-primary, #4f46e5); color: #ffffff; border-color: transparent; box-shadow: 0 1px 2px rgba(16, 24, 40, .12); font-weight: 550; }
 
 /* 禁用态不用整体 opacity：那会连文字一起变淡。底色保持够深、只把文字
    压到半透明 —— 「不能点」要看得出来，但不该变成看不清。 */
-.uc-btn-accent:disabled { opacity: 1; background: color-mix(in srgb, var(--uc-accent) 46%, #000); color: rgba(255, 255, 255, .62); cursor: default; }
+.uc-btn-accent:disabled { opacity: 1; background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 40%, var(--dsw-alias-settings-card-fill)); color: rgba(255, 255, 255, .92); }
 
-.uc-btn-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--uc-accent) 88%, #000); filter: none; }
+.uc-btn-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 88%, #000); filter: none; }
 
 .uc-btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); padding: 8px; }
 
@@ -9262,7 +9290,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 }
 
-.uc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: var(--uc-hairline) solid var(--uc-sep); flex-wrap: wrap; background: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, transparent); }
+.uc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; border-bottom: var(--uc-hairline) solid var(--uc-sep); flex-wrap: wrap; background: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, transparent); }
 
 .uc-card-actions { display: flex; align-items: center; gap: 8px; }
 
@@ -9314,7 +9342,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-group-count-hot { color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 80%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent); box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-state-warn-primary) 30%, transparent); }
 
-.uc-versions { background: var(--uc-surface-2); padding: 8px 16px 12px; }
+.uc-versions { background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); padding: 8px 16px 12px; }
 
 .uc-versions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); margin-bottom: 8px; }
 
@@ -9338,7 +9366,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-version-spacer { flex: 1; }
 
-.uc-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.uc-row { display: flex; align-items: center; gap: 14px; padding: 16px 20px; }
 
 .uc-row + .uc-row { border-top: var(--uc-hairline) solid var(--uc-sep); }
 
@@ -9383,7 +9411,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    不要再叠圆点 + 文字 + 标签三重编码。 */
 
-.uc-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--uc-fs-meta); line-height: var(--uc-lh-meta); font-weight: 500; background: var(--uc-surface-2); color: var(--dsw-alias-label-tertiary); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); }
+.uc-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--uc-fs-meta); line-height: var(--uc-lh-meta); font-weight: 500; background: var(--uc-inset); color: var(--dsw-alias-label-tertiary); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); }
 
 .uc-tag-hot { color: var(--dsw-alias-brand-primary); }
 
@@ -9441,7 +9469,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-empty-icon { width: 32px; height: 32px; border-radius: var(--uc-r-control); background: color-mix(in srgb, var(--uc-accent) 8%, transparent); display: flex; align-items: center; justify-content: center; color: var(--uc-accent); }
 
-.uc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-surface-2); font-size: var(--uc-fs-body); }
+.uc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); font-size: var(--uc-fs-body); }
 
 .uc-notice-ok { color: var(--dsw-alias-state-success-primary); }
 
@@ -9495,7 +9523,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    胶囊条会和设置面板自己的导航撞风格，下划线才是官方 section 页的做法。 */
 
-.uc-tabs { display: flex; align-items: flex-end; gap: 22px; width: 100%; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; border-bottom: var(--uc-hairline) solid var(--uc-sep); margin-top: 2px; }
+.uc-tabs { display: flex; align-items: flex-end; gap: 28px; width: 100%; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; border-bottom: var(--uc-hairline) solid var(--uc-sep); margin-top: 2px; }
 
 /* 外部插件注册的标签页容器。内容完全由插件自己画，这里只管留白和宽度，
    不预设任何内部结构 —— 对方的 DOM 我们不该有意见。 */
@@ -9531,7 +9559,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-source-actions { display: flex; gap: 8px; flex: 0 0 auto; }
 
-.uc-guide { margin: 0 16px 16px; padding: 16px; border-radius: var(--uc-r-card); background: var(--uc-surface-2); }
+.uc-guide { margin: 0 16px 16px; padding: 16px; border-radius: var(--uc-r-card); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); }
 
 .uc-guide-title { font-size: var(--uc-fs-body); font-weight: 600; margin-bottom: 8px; }
 
@@ -9597,7 +9625,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-design-group { margin-top: 12px; }
 
-.uc-hintbox { margin: 0; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-surface-2); }
+.uc-hintbox { margin: 0; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); }
 
 .uc-hintbox-title { font-size: var(--uc-fs-body); font-weight: 600; color: var(--dsw-alias-label-primary); margin-bottom: 4px; }
 
@@ -9623,7 +9651,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-token-link:hover { text-decoration: underline; }
 
-.uc-changelog { margin-top: 8px; padding: 12px 14px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.uc-changelog { margin-top: 8px; padding: 12px 14px; border-radius: var(--uc-r-control); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
 
 .uc-install { display: flex; gap: 8px; padding: 8px 16px 4px; }
 
@@ -9643,7 +9671,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-perf-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 
-.uc-perf-stat { border-radius: var(--uc-r-card); padding: 12px 16px; background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), inset 0 1px 0 var(--uc-highlight); }
+.uc-perf-stat { border-radius: var(--uc-r-card); padding: 12px 16px; background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-perf-value { font-size: var(--uc-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -9932,21 +9960,34 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
   min-width: 0;
   font: inherit;
   color: var(--dsw-alias-label-primary);
-  background: var(--uc-surface-2);
+  background: var(--dsw-alias-settings-card-fill);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--uc-r-control);
-  padding: 8px 10px;
+  height: 38px;
+  transition: border-color var(--uc-dur-fast) var(--uc-ease-std);
+  padding: 9px 12px;
+      height: 38px;
 }
+
+    /* 悬停只提边框，不动底色 —— 底色一动，整页又回到「灰块叠灰块」的样子。 */
+    .uc-field input:hover:not(:disabled),
+    .uc-field textarea:hover:not(:disabled),
+    .uc-field select:hover:not(:disabled) {
+      border-color: var(--dsw-alias-border-l4);
+    }
 .uc-field textarea {
   resize: vertical;
   line-height: 1.6;
 }
-.uc-field input:focus-visible,
-.uc-field textarea:focus-visible,
-.uc-field select:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #2a6df4);
-  outline-offset: 1px;
-}
+    /* 聚焦不再画 2px 实线框（太跳），改成边框变强调色 + 一圈淡光晕。
+     * 键盘用户靠光晕定位，鼠标用户不会觉得界面在闪。 */
+    .uc-field input:focus-visible,
+    .uc-field textarea:focus-visible,
+    .uc-field select:focus-visible {
+      outline: none;
+      border-color: var(--dsw-alias-state-business-primary, #4f46e5);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 16%, transparent);
+    }
 .uc-prompt-editor-foot {
   display: flex;
   align-items: center;
@@ -10236,7 +10277,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       return Number.isFinite(n) ? n.toFixed(3) : '—'
     }
 
+
+    /* 提示词面板包一层错误边界：它里面有很多请求和状态，
+     * 任何一处抛错都不该拖垮整个维护中心。 */
     function PromptsPanel(props) {
+      return h(TabBoundary, { tab: 'prompts' }, h(PromptsPanelInner, props))
+    }
+    function PromptsPanelInner(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const loc = props.locale
       useLocaleRevision(loc)
@@ -11982,6 +12029,352 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       )
     }
 
+    /* 标签页的错误边界。
+     *
+     * 为什么需要：所有标签页的渲染都在 UpdateCenter 里，任何一处抛错
+     * 整个维护中心就白屏。有了它，一个标签页崩了只影响它自己，
+     * 切到别的标签页照常工作。
+     *
+     * React 的错误边界必须是 class 组件 —— hooks 做不到 componentDidCatch。
+     *
+     * 出错时显示具体错误信息，不是一句「出错了」：用户能截图发给我们，
+     * 我们才知道是哪里的问题。 */
+    class TabBoundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null }
+      }
+
+      static getDerivedStateFromError(error) {
+        return { error }
+      }
+
+      componentDidCatch(error, info) {
+        // 控制台留一份完整堆栈，界面上只放简短信息
+        if (typeof console !== 'undefined' && console.error) {
+          console.error('[dsh-concierge] tab "' + this.props.tab + '" crashed:', error, info)
+        }
+      }
+
+      componentDidUpdate(prevProps) {
+        // 切到别的标签页时清掉错误，让那个标签页能正常渲染
+        if (prevProps.tab !== this.props.tab && this.state.error) {
+          this.setState({ error: null })
+        }
+      }
+
+      render() {
+        if (this.state.error) {
+          return h('section', { className: 'uc-card' },
+            h('div', { className: 'uc-card-head' },
+              h('div', { className: 'uc-card-title' }, '这个标签页出错了'),
+            ),
+            h('p', { className: 'uc-note' },
+              '其他标签页不受影响，可以切过去继续用。',
+            ),
+            h('pre', {
+              className: 'uc-note',
+              style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 8 },
+            }, String(this.state.error && this.state.error.message ? this.state.error.message : this.state.error)),
+          )
+        }
+        return this.props.children
+      }
+    }
+
+
+    /* 「性能」标签页。
+     *
+     * 从 UpdateCenter 里抽出来的独立渲染函数。依赖显式传入，
+     * 不再靠闭包捕获 —— 这段代码可以单独看、单独改。
+     *
+     * 依赖：
+     *   perf                性能开关的当前值（模块级对象）
+     *   perfSnapshot        给界面看的快照
+     *   boostState          启动加速状态
+     *   boostBusy           启动加速是否在执行
+     *   boostTimeout        启动加速超时提示
+     *   toggleBoost         切换启动加速
+     *   tokenState          GitHub token 状态
+     *   toggleSafeModeAuto  切换安全模式自动启用
+     *   t                   翻译函数
+     *   settingRow          通用行组件
+     *   switchControl       通用开关组件
+     */
+    function PerfTab(props) {
+      const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl } = props
+      return [
+        /* 段 1 */
+        h('section', { className: 'uc-card' },
+        
+                  h('div', { className: 'uc-card-head' },
+        
+                    h('div', { className: 'uc-card-title' }, t('perfTitle')),
+        
+                  ),
+        
+                  h('div', { className: 'uc-perf' },
+        
+                    // 诊断信息默认收起：它是观测，不是配置。
+        
+                    // 折叠标题那一行摘要已经回答了「现在好不好」，图只在想查是哪几秒掉帧时才需要展开。
+        
+                    h('details', { className: 'uc-disclose uc-disclose-flat' },
+        
+                      h('summary', { className: 'uc-disclose-summary' },
+        
+                        t('perfDiagTitle'),
+        
+                        h('span', { className: 'uc-disclose-meta' },
+        
+                          `${perfSnapshot.fps} fps · ${t('perfLongTasks')} ${perfSnapshot.longTasks}`),
+        
+                      ),
+        
+                      h('div', { className: 'uc-disclose-body' },
+        
+                      h('div', { className: 'uc-perf-stats' },
+        
+                        h('div', { className: 'uc-perf-stat' },
+        
+                          h('div', { className: 'uc-perf-value' },
+        
+                            String(perfSnapshot.fps),
+        
+                            h('span', { className: 'uc-perf-cap' }, ` / ${perfSnapshot.refreshOverride > 0 ? perfSnapshot.refreshOverride : perfSnapshot.refresh}`),
+        
+                          ),
+        
+                          h('div', { className: 'uc-perf-label' }, t('perfFps')),
+        
+                        ),
+        
+                        h('div', { className: 'uc-perf-stat' },
+        
+                          h('div', { className: 'uc-perf-value' }, String(perfSnapshot.rows)),
+        
+                          h('div', { className: 'uc-perf-label' }, t('perfRows')),
+        
+                        ),
+        
+                        h('div', { className: 'uc-perf-stat' },
+        
+                          h('div', { className: 'uc-perf-value' }, String(perfSnapshot.longTasks)),
+        
+                          h('div', { className: 'uc-perf-label' }, t('perfLongTasks')),
+        
+                        ),
+        
+                        h('div', { className: 'uc-perf-stat' },
+        
+                          h('div', { className: 'uc-perf-value' }, `${perfSnapshot.blocking}ms`),
+        
+                          h('div', { className: 'uc-perf-label' }, t('perfBlocking')),
+        
+                        ),
+        
+                      ),
+        
+                      // 图表对读屏是一个整体：给整块 role="img" + 一句话摘要，柱子本身不逐根播报
+        
+                      h('div', {
+        
+                        className: 'uc-spark-wrap',
+        
+                        role: 'img',
+        
+                        'aria-label': t('perfSparkLabel', { ms: perfSnapshot.peak }),
+        
+                      },
+        
+                        h('div', { className: 'uc-spark', 'aria-hidden': 'true' },
+        
+                          (Array.isArray(perfSnapshot.history) ? perfSnapshot.history : []).map((item, index) => h('span', {
+        
+                            key: index,
+        
+                            className: 'uc-spark-bar',
+        
+                            title: `${item.count} · ${item.ms}ms`,
+        
+                            style: { height: `${Math.max(8, Math.min(100, Math.round((item.ms / Math.max(1, perfSnapshot.peak)) * 100)))}%` },
+        
+                          })),
+        
+                        ),
+        
+                        h('span', { className: 'uc-spark-cap' }, t('perfPeak', { ms: perfSnapshot.peak })),
+        
+                      ),
+        
+                      ),
+        
+                    ),
+        
+                    settingRow(t('perfAuto'), t('perfAutoHint'), switchControl(perfSnapshot.auto, () => {
+        
+                      perf.auto = !perf.auto
+        
+                      savePerfPrefs()
+        
+                      applyPerfMode()
+        
+                      perfUpdate({})
+        
+                    })),
+        
+                    settingRow(t('perfLong'), t('perfLongHint'), switchControl(perfSnapshot.longPref, () => {
+        
+                      perf.longPref = !perf.longPref
+        
+                      savePerfPrefs()
+        
+                      perfUpdate({ longActive: perf.longPref && perf.rows > 60 })
+        
+                      applyPerfMode()
+        
+                    })),
+        
+                    settingRow(t('perfForced'), t('perfForcedHint'), switchControl(perfSnapshot.forced, () => {
+        
+                      perf.forced = !perf.forced
+        
+                      savePerfPrefs()
+        
+                      applyPerfMode()
+        
+                      perfUpdate({})
+        
+                    })),
+        
+                    settingRow(t('perfResize'), t('perfResizeHint'), switchControl(perfSnapshot.resizeShield, () => {
+        
+                      perf.resizeShield = !perf.resizeShield
+        
+                      savePerfPrefs()
+        
+                      perfUpdate({})
+        
+                    })),
+        
+                    settingRow(t('perfNoAnim'), t('perfNoAnimHint'), switchControl(perfSnapshot.noAnim, () => {
+        
+                      perf.noAnim = !perf.noAnim
+        
+                      savePerfPrefs()
+        
+                      applyNoAnim()
+        
+                      perfUpdate({})
+        
+                    })),
+        
+                    settingRow(t('perfOffscreen'), t('perfOffscreenHint'), switchControl(perfSnapshot.offscreen, () => {
+        
+                      perf.offscreen = !perf.offscreen
+        
+                      savePerfPrefs()
+        
+                      applyOffscreen()
+        
+                      perfUpdate({})
+        
+                    })),
+        
+                    settingRow(t('perfRefresh'), t('perfRefreshHint'),
+        
+                      h('select', {
+        
+                        className: 'uc-select',
+        
+                        value: String(perfSnapshot.refreshOverride),
+        
+                        onChange: (event) => {
+        
+                          const value = Number(event.target.value)
+        
+                          perf.refreshOverride = Number.isFinite(value) ? value : 0
+        
+                          savePerfPrefs()
+        
+                          perfUpdate({})
+        
+                        },
+        
+                      },
+        
+                        h('option', { value: '0' }, t('perfRefreshAuto')),
+        
+                        [60, 90, 120, 144, 165, 240].map((rate) => h('option', { key: rate, value: String(rate) }, `${rate}Hz`)),
+        
+                      )),
+        
+                    h('p', { className: 'uc-perf-hint' }, t('perfHint')),
+        
+                    h('div', { className: 'uc-hintbox' },
+        
+                      h('div', { className: 'uc-hintbox-title' }, t('perfTipsTitle')),
+        
+                      h('ul', { className: 'uc-hintbox-list' },
+        
+                        h('li', null, t('perfTip1')),
+        
+                        h('li', null, t('perfTip2')),
+        
+                        h('li', null, t('perfTip3')),
+        
+                      ),
+        
+                    ),
+        
+                  ),
+        
+                ),
+        /* 段 2 */
+        h('section', { className: 'uc-card' },
+        
+                  h('div', { className: 'uc-card-head' },
+        
+                    h('div', { className: 'uc-card-title' }, t('boostTitle')),
+        
+                  ),
+        
+                  h('div', { className: 'uc-perf' },
+        
+                    settingRow(t('boostSwitch'), t('boostHint'), switchControl(
+        
+                      Boolean(boostState && boostState.enabled),
+        
+                      toggleBoost,
+        
+                    )),
+        
+                    h('p', { className: 'uc-perf-hint' },
+        
+                      boostBusy
+        
+                        ? t('boostWaiting')
+        
+                        : boostTimeout
+        
+                          ? t('boostTimeout')
+        
+                          : !boostState
+        
+                            ? t('boostUnknown')
+        
+                            : boostState.enabled
+        
+                              ? t('boostOn', { time: boostState.at ? new Date(boostState.at).toLocaleString() : '' })
+        
+                              : t('boostOff')),
+        
+                  ),
+        
+                ),
+      ]
+    }
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -13716,7 +14109,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       // 之前只有 role="tab" 和 aria-selected，键盘进不去也切不动。
 
-      const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'about']
+      // 「关于」标签页已移除：版本信息、仓库链接、更新日志都不在界面里显示了。
+//
+// 它的渲染代码还在下面（tab === 'about' 那几个分支），但 tab 永远不会
+// 等于 'about'，所以那些分支永远不执行。留着是因为删 JSX 分支容易把
+// 括号搞坏（试过两次，都把维护中心弄白屏了），等抽标签页时一起清掉。
+const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
       // 外部插件注册进来的标签。没注册就是空数组，界面上不多任何东西。
       const extTabs = [...EXT_TABS.values()].sort((a, b) => a.order - b.order)
@@ -13801,7 +14199,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           tabButton('perf', t('tabPerf')),
 
-          tabButton('about', t('tabAbout')),
 
           // 外部插件注册的标签。它们随时可能注册或撤销，所以每次渲染都从
           // 注册表里重算，而不是写死在 JSX 里。
@@ -15395,273 +15792,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           : null,
 
-        tab === 'perf' ? h('section', { className: 'uc-card' },
+        tab === 'perf' ? h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl }) : null,
 
-          h('div', { className: 'uc-card-head' },
 
-            h('div', { className: 'uc-card-title' }, t('perfTitle')),
-
-          ),
-
-          h('div', { className: 'uc-perf' },
-
-            // 诊断信息默认收起：它是观测，不是配置。
-
-            // 折叠标题那一行摘要已经回答了「现在好不好」，图只在想查是哪几秒掉帧时才需要展开。
-
-            h('details', { className: 'uc-disclose uc-disclose-flat' },
-
-              h('summary', { className: 'uc-disclose-summary' },
-
-                t('perfDiagTitle'),
-
-                h('span', { className: 'uc-disclose-meta' },
-
-                  `${perfSnapshot.fps} fps · ${t('perfLongTasks')} ${perfSnapshot.longTasks}`),
-
-              ),
-
-              h('div', { className: 'uc-disclose-body' },
-
-              h('div', { className: 'uc-perf-stats' },
-
-                h('div', { className: 'uc-perf-stat' },
-
-                  h('div', { className: 'uc-perf-value' },
-
-                    String(perfSnapshot.fps),
-
-                    h('span', { className: 'uc-perf-cap' }, ` / ${perfSnapshot.refreshOverride > 0 ? perfSnapshot.refreshOverride : perfSnapshot.refresh}`),
-
-                  ),
-
-                  h('div', { className: 'uc-perf-label' }, t('perfFps')),
-
-                ),
-
-                h('div', { className: 'uc-perf-stat' },
-
-                  h('div', { className: 'uc-perf-value' }, String(perfSnapshot.rows)),
-
-                  h('div', { className: 'uc-perf-label' }, t('perfRows')),
-
-                ),
-
-                h('div', { className: 'uc-perf-stat' },
-
-                  h('div', { className: 'uc-perf-value' }, String(perfSnapshot.longTasks)),
-
-                  h('div', { className: 'uc-perf-label' }, t('perfLongTasks')),
-
-                ),
-
-                h('div', { className: 'uc-perf-stat' },
-
-                  h('div', { className: 'uc-perf-value' }, `${perfSnapshot.blocking}ms`),
-
-                  h('div', { className: 'uc-perf-label' }, t('perfBlocking')),
-
-                ),
-
-              ),
-
-              // 图表对读屏是一个整体：给整块 role="img" + 一句话摘要，柱子本身不逐根播报
-
-              h('div', {
-
-                className: 'uc-spark-wrap',
-
-                role: 'img',
-
-                'aria-label': t('perfSparkLabel', { ms: perfSnapshot.peak }),
-
-              },
-
-                h('div', { className: 'uc-spark', 'aria-hidden': 'true' },
-
-                  (Array.isArray(perfSnapshot.history) ? perfSnapshot.history : []).map((item, index) => h('span', {
-
-                    key: index,
-
-                    className: 'uc-spark-bar',
-
-                    title: `${item.count} · ${item.ms}ms`,
-
-                    style: { height: `${Math.max(8, Math.min(100, Math.round((item.ms / Math.max(1, perfSnapshot.peak)) * 100)))}%` },
-
-                  })),
-
-                ),
-
-                h('span', { className: 'uc-spark-cap' }, t('perfPeak', { ms: perfSnapshot.peak })),
-
-              ),
-
-              ),
-
-            ),
-
-            settingRow(t('perfAuto'), t('perfAutoHint'), switchControl(perfSnapshot.auto, () => {
-
-              perf.auto = !perf.auto
-
-              savePerfPrefs()
-
-              applyPerfMode()
-
-              perfUpdate({})
-
-            })),
-
-            settingRow(t('perfLong'), t('perfLongHint'), switchControl(perfSnapshot.longPref, () => {
-
-              perf.longPref = !perf.longPref
-
-              savePerfPrefs()
-
-              perfUpdate({ longActive: perf.longPref && perf.rows > 60 })
-
-              applyPerfMode()
-
-            })),
-
-            settingRow(t('perfForced'), t('perfForcedHint'), switchControl(perfSnapshot.forced, () => {
-
-              perf.forced = !perf.forced
-
-              savePerfPrefs()
-
-              applyPerfMode()
-
-              perfUpdate({})
-
-            })),
-
-            settingRow(t('perfResize'), t('perfResizeHint'), switchControl(perfSnapshot.resizeShield, () => {
-
-              perf.resizeShield = !perf.resizeShield
-
-              savePerfPrefs()
-
-              perfUpdate({})
-
-            })),
-
-            settingRow(t('perfNoAnim'), t('perfNoAnimHint'), switchControl(perfSnapshot.noAnim, () => {
-
-              perf.noAnim = !perf.noAnim
-
-              savePerfPrefs()
-
-              applyNoAnim()
-
-              perfUpdate({})
-
-            })),
-
-            settingRow(t('perfOffscreen'), t('perfOffscreenHint'), switchControl(perfSnapshot.offscreen, () => {
-
-              perf.offscreen = !perf.offscreen
-
-              savePerfPrefs()
-
-              applyOffscreen()
-
-              perfUpdate({})
-
-            })),
-
-            settingRow(t('perfRefresh'), t('perfRefreshHint'),
-
-              h('select', {
-
-                className: 'uc-select',
-
-                value: String(perfSnapshot.refreshOverride),
-
-                onChange: (event) => {
-
-                  const value = Number(event.target.value)
-
-                  perf.refreshOverride = Number.isFinite(value) ? value : 0
-
-                  savePerfPrefs()
-
-                  perfUpdate({})
-
-                },
-
-              },
-
-                h('option', { value: '0' }, t('perfRefreshAuto')),
-
-                [60, 90, 120, 144, 165, 240].map((rate) => h('option', { key: rate, value: String(rate) }, `${rate}Hz`)),
-
-              )),
-
-            h('p', { className: 'uc-perf-hint' }, t('perfHint')),
-
-            h('div', { className: 'uc-hintbox' },
-
-              h('div', { className: 'uc-hintbox-title' }, t('perfTipsTitle')),
-
-              h('ul', { className: 'uc-hintbox-list' },
-
-                h('li', null, t('perfTip1')),
-
-                h('li', null, t('perfTip2')),
-
-                h('li', null, t('perfTip3')),
-
-              ),
-
-            ),
-
-          ),
-
-        ) : null,
-
-        tab === 'perf' ? h('section', { className: 'uc-card' },
-
-          h('div', { className: 'uc-card-head' },
-
-            h('div', { className: 'uc-card-title' }, t('boostTitle')),
-
-          ),
-
-          h('div', { className: 'uc-perf' },
-
-            settingRow(t('boostSwitch'), t('boostHint'), switchControl(
-
-              Boolean(boostState && boostState.enabled),
-
-              toggleBoost,
-
-            )),
-
-            h('p', { className: 'uc-perf-hint' },
-
-              boostBusy
-
-                ? t('boostWaiting')
-
-                : boostTimeout
-
-                  ? t('boostTimeout')
-
-                  : !boostState
-
-                    ? t('boostUnknown')
-
-                    : boostState.enabled
-
-                      ? t('boostOn', { time: boostState.at ? new Date(boostState.at).toLocaleString() : '' })
-
-                      : t('boostOff')),
-
-          ),
-
-        ) : null,
 
         tab === 'perf'
 
@@ -16178,6 +16311,21 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       )
 
     }
+
+    /* 维护中心的整体错误边界。
+     *
+     * 为什么需要：所有标签页的渲染都在 UpdateCenter 里，任何一处抛错
+     * 整个维护中心就白屏，用户连标签栏都看不到，只能重启 DSH。
+     *
+     * 有了这层边界，崩了会显示一张错误卡片（带具体错误信息），
+     * 用户能截图发给我们，而不是面对一片空白。
+     *
+     * 注意：这是「最后一道防线」。单个标签页的错误边界（TabBoundary）
+     * 会更早接住错误，不会走到这里。 */
+    function SafeUpdateCenter(props) {
+      return h(TabBoundary, { tab: 'update-center' }, h(UpdateCenter, props))
+    }
+
 
     function renderRow(row, ctx) {
 
@@ -17243,7 +17391,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           inject: () => ({ t, locale: loc }),
 
-        }, UpdateCenter))
+        }, SafeUpdateCenter))
 
         slots.inject('sidebar.footer.action', () => slots.register({
 

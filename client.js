@@ -3748,6 +3748,70 @@ window.addEventListener('resize', () => {
 
     }
 
+    /* 输入区补丁（composer patch）。
+
+       1) 停止按钮被顶掉。输入框底部那行是 .row{padding:2px 8px 6px} 加 34px 的
+          圆形主按钮，两个叠加，圆按钮的圆心比行框中心高 3px，于是按钮本身
+          translateY(-2px) 之后有 5px 挂在行框外面 —— 行框结束的地方正好是卡片
+          的下边缘，再被背景圆角一裁，蓝色圆下面就被切掉一块，看起来像没对齐。
+          这里给行框补一段底部内边距把这 5px 收进来，再用同等的下边距把卡片
+          高度还回去，卡片总高度不变；按钮自身的 transform 照旧生效，停止和
+          发送两个状态一起对齐。
+
+       2) 排队提示的占位文字太长。用「Cmd/Ctrl+Enter 插话发送全部排队消息」
+          当 placeholder 时，官方给的是 nowrap + 省略号，输入框窄一点就只剩
+          「Cmd/Ctrl+Enter 插话发送全部排…」，后半句没了。这里让它换行，并
+          用 max-height 钉住两行的高度：占位层是绝对定位，钉住之后编辑器本身
+          的高度完全由正文决定，底部那行不会因为提示折行而跳。
+
+       两条都只碰自己的东西，不写死官方的哈希类名：第一条用官方的稳定钩子
+       data-composer-card，第二条用 data-composer-placeholder，官方改类名也
+       不会误伤别的元素；认不出来时最多退化成「不生效」。 */
+
+    const COMPOSER_CSS = `
+
+/* 底部那行：把主按钮挂出去的 5px 收进行框，再用负边距把卡片高度还回去。 */
+
+[data-composer-card] [class*="_row"] {
+
+  padding-bottom: 11px;
+
+  margin-bottom: -5px;
+
+}
+
+/* 排队提示的占位文字允许换行，最多两行（见上面第 2 条）。
+
+   官方占位层是 div[data-composer-placeholder]，样式是 nowrap + 省略号；
+   只在「排队提示」这一句上放开：中英文两版都认（两句都以 Cmd 开头）。
+   普通占位（发消息或创建任务…）保持原样，不会因为这条规则突然折成两行。 */
+
+[data-composer-card] [data-composer-placeholder^="Cmd"] {
+
+  white-space: normal;
+
+  max-height: calc(40px + var(--dsh-content-font-delta-secondary, 0px) * 2);
+
+}
+
+`
+
+    function installComposerCss() {
+
+      if (typeof document === 'undefined') return
+
+      if (document.getElementById('dsh-concierge-composer-css')) return
+
+      const style = document.createElement('style')
+
+      style.id = 'dsh-concierge-composer-css'
+
+      style.textContent = COMPOSER_CSS
+
+      document.head.appendChild(style)
+
+    }
+
     function readPerfPrefs() {
 
       try {
@@ -17231,6 +17295,8 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
         readLookPrefs()
 
         installPerfCss()
+
+        installComposerCss()
 
         installLookCss()
 

@@ -1,3 +1,11 @@
+# GitHub Release 说明的分类规则。
+#
+# 前提：从 1.0.0 起这个仓库只走 tag 发版，不走 PR（见 CHANGELOG.md、CONTRIBUTING.md）。
+# GitHub 的自动生成说明只会收「已合并的 PR」和「点过 change-type 标签的提交」，
+# 而这里既没有 PR 也没有标签，所以它会生成一段空列表——不要用 --generate-notes。
+# 发版时把 CHANGELOG.md 对应那一节贴成 Release 说明。
+#
+# 这份文件保留下来只是防一手：哪天真的有人提了 PR，标签能落到正确的分类里。
 changelog:
   exclude:
     labels:

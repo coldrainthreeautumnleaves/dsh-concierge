@@ -50,5 +50,17 @@
 
 1. 改 `package.json` 的版本号；
 2. 在 `CHANGELOG.md` 顶部加一节；
-3. 提交并推送；
-4. 打 tag、在 GitHub 上发 Release（分类由 `.github/release.yml` 按 PR 标签自动生成）。
+3. 一个 `chore: release x.y.z` 提交，只带这两个文件；
+4. 打 tag `vx.y.z` 并推送，`publish.yml` 核对 tag 与版本号后发到 npm；
+5. 在 GitHub 上发 Release，说明直接贴 CHANGELOG 那一节。
+
+**不要用「自动生成说明」**：自动生成只收已合并的 PR 和带 change-type 标签的提交，而这里两者都没有，生成出来是空列表。`.github/release.yml` 留着只是给将来可能出现的 PR 用。
+
+## 历史与备份
+
+本仓库 1.0.0 之前的提交历史在 2026-12-04 被重写过一次（旧历史和新历史的内容一致，但提交哈希不同），本地保留了两个只存在于本机的引用，不推 GitHub：
+
+- 分支 `backup-old-history`：重写前的 1.0.0 历史；
+- 分支 `backup/pre-rebase-20261122`：更早一次变基前的分支。
+
+它们不需要的时候直接 `git branch -D` 删掉即可，主线上没有任何东西依赖它们。

@@ -208,12 +208,18 @@ off()
 
 ## 发布流程
 
-每次发版都做这四件事，缺一不可：
+每次发版都做这几件事，缺一不可：
 
-1. `package.json` 版本最后一位 +1；
+1. `package.json` 版本号按改动量升（见下）；
 2. `CHANGELOG.md` 顶部加一节；
 3. **本 README 的简介与功能清单同步更新**；
-4. 提交并推送。
+4. 一个 `chore: release x.y.z` 提交，只改 `package.json` 和 `CHANGELOG.md`；
+5. 打 tag `vx.y.z` 并推送，tag 会触发 `publish.yml` 发到 npm（用 OIDC，不需要密钥）；
+6. 在 GitHub 上用 CHANGELOG 那一节发 Release。**别点「自动生成说明」**：这个仓库不走 PR，自动生成的列表是空的。
+
+`publish.yml` 会先核对 tag 和 `package.json` 的版本号，对不上就不发。
+
+版本号每一段只到 `x.y.9` 再进位（0.38.9 → 0.39.0）：纯修 bug 攒一批升最后一位，有用户能感知的新功能升次版本，不为一个颜色、一句文案升版本。
 
 ## 要求
 

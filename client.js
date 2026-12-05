@@ -13453,9 +13453,27 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           } else {
 
+            // 先把这一行改掉：宿主要重新读一遍 profile 才能确认，而那个扫描
+
+            // 有缓存、也可能要重启才反映出来。开关停在原处会让人以为没点中。
+
+            setData((prev) => (prev && Array.isArray(prev.plugins)
+
+              ? {
+
+                  ...prev,
+
+                  plugins: prev.plugins.map((item) => (item.name === row.name ? { ...item, enabled: nextEnabled } : item)),
+
+                }
+
+              : prev))
+
             setNotice({
 
               kind: 'ok',
+
+              restart: body.application === 'restart-required',
 
               text: nextEnabled ? t('enabledNotice', { name: row.name }) : t('disabledNotice', { name: row.name }),
 
@@ -13464,6 +13482,10 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           }
 
           await load(true)
+
+        } catch (error) {
+
+          setNotice({ kind: 'err', text: error && error.message ? error.message : String(error) })
 
         } finally {
 

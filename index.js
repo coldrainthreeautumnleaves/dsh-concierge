@@ -1453,37 +1453,76 @@ async function handleToggle(ctx, request, response) {
   }
 }
 
+/* 插件启停。
+ *
+ * 列表上那个开关管的是「这个插件包有没有被选中」，也就是 profile 的 bundle
+ * 列表。对应的官方方法是 setBundleEnabled(包名, enabled) —— 官方插件管理器
+ * 自己的启停用的就是它。
+ *
+ * 以前这里调的是 setPluginEnabled(入口 id, enabled)：它只改
+ * cordis.patch.yml 里的某一条条目，和 bundle 选择是两码事。于是请求成功、
+ * 提示「重启后生效」，重启后那一行照旧 —— 开关像没反应。
+ *
+ * 所以顺序是：先 setBundleEnabled；宿主不提供（老版本）时才退回
+ * setPluginEnabled。两条路都不通时把真实原因原样返回，界面上要看得到。
+ *
+ * 返回的 outcome 有两种：
+ *   - 'applied'            改完了，刷新这一行就够；
+ *   - 'restart-required'   要重启才生效。
+ * 官方没有给明确取值时，按「改过了但可能要重启」处理，宁可让用户重启一次，
+ * 也不要显示成失败。 */
 async function togglePlugin(ctx, body) {
   const name = body && typeof body.name === 'string' ? body.name : ''
   const enabled = Boolean(body && body.enabled)
   if (!name) return { ok: false, error: '缺少插件名' }
   const pm = ctx.get('pluginManager')
-  if (!pm || typeof pm.setPluginEnabled !== 'function') return { ok: false, error: 'pluginManager 不支持启停' }
+  if (!pm) return { ok: false, error: 'pluginManager 不可用' }
 
-  let entryId = null
-  try {
-    const plugins = await pm.listPlugins()
-    const row = plugins.find((item) => item && (item.moduleName === name || item.packageName === name))
-    entryId = row && row.entryId ? row.entryId : null
-  } catch {
-    entryId = null
+  const outcomeOf = (result) => {
+    const application = result && result.application ? result.application : null
+    if (application === 'failed' || application === 'cancelled') {
+      const detail = result && result.error ? (result.error.diagnostic || result.error.code || '') : ''
+      return { ok: false, error: detail ? `启停失败：${detail}` : '启停失败' }
+    }
+    return { ok: true, enabled, application: application || 'restart-required', result }
   }
-  if (!entryId) {
+
+  const tryBundle = async () => {
+    if (typeof pm.setBundleEnabled !== 'function') return null
+    const result = await pm.setBundleEnabled(name, enabled)
+    return outcomeOf(result)
+  }
+
+  const tryPluginEntry = async () => {
+    if (typeof pm.setPluginEnabled !== 'function') return null
+    let entryId = null
     try {
-      const bundles = await pm.listBundles()
-      const bundle = bundles.find((item) => item && item.name === name)
-      entryId = bundle && bundle.entryId ? bundle.entryId : null
+      const plugins = await pm.listPlugins()
+      const row = plugins.find((item) => item && (item.moduleName === name || item.packageName === name))
+      entryId = row && row.entryId ? row.entryId : null
     } catch {
       entryId = null
     }
-  }
-  if (!entryId) return { ok: false, error: `找不到 ${name} 的入口` }
-
-  try {
+    if (!entryId) return null
     const result = await pm.setPluginEnabled(entryId, enabled)
-    return { ok: true, enabled, result }
-  } catch (error) {
-    return { ok: false, error: messageOf(error) }
+    return outcomeOf(result)
+  }
+
+  const failures = []
+  for (const attempt of [tryBundle, tryPluginEntry]) {
+    try {
+      const answer = await attempt()
+      if (answer === null) continue
+      if (answer.ok) return answer
+      failures.push(answer.error)
+    } catch (error) {
+      failures.push(messageOf(error))
+    }
+  }
+
+  return {
+    ok: false,
+    error: failures.length > 0 ? failures.join('；') : `找不到 ${name} 的启停入口`,
   }
 }
 

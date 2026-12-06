@@ -3969,6 +3969,12 @@ window.addEventListener('resize', () => {
       applyOffscreen()
       applyPerfMode()
 
+      // 开关变了之后要让页面重渲染：外观页的 disabled 条件读 lookSnapshot.enabled，
+      // 性能页读的是 perfSnapshot，两边的快照都靠这两个通知刷新。不通知的话页面
+      // 会停在上一次渲染 —— 总开关关了，下面那些控件还是亮的。
+      lookUpdate()
+      perfUpdate({})
+
       /* ---- 提示词 / 知识库 / 自动记忆 ----
          宿主那边已经按同一个开关门控了；客户端这边只需要把界面上的相关面板
          重新渲染一遍，让用户看到「总开关关着，下面这些都不生效」。 */

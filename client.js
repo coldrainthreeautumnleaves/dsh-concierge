@@ -5552,7 +5552,8 @@ window.addEventListener('resize', () => {
 
     // 返回函数是为了拿到 settingRow 分配的 id；单独使用时可以直接传无参调用。
 
-    function switchControl(checked, onChange) {
+    // disabled 是可选参数：总开关关着时把它传 true，开关就变灰点不动。
+    function switchControl(checked, onChange, disabled) {
 
       return (ids) => h('label', { className: 'uc-switch' },
 
@@ -5565,6 +5566,8 @@ window.addEventListener('resize', () => {
           checked,
 
           onChange,
+
+          disabled: disabled === true ? true : undefined,
 
           'aria-labelledby': ids && ids.labelId ? ids.labelId : undefined,
 
@@ -8022,6 +8025,8 @@ window.addEventListener('resize', () => {
       autoMemoryTitle: '自动记忆',
       autoMemoryHint: '对话静默 {n} 分钟后，把其中值得长期保留的内容整理进知识库。原文另外存一份，随时能追。',
       autoMemoryOn: '已开启',
+
+      autoMemoryBlocked: '总开关关着',
       autoMemoryOff: '已关闭',
       autoMemoryToggle: '自动整理对话内容',
       autoMemoryNoModel: '还没选蒸馏用的模型。在上面选一个已经连上的，或者切到「自己填一个接口」。',
@@ -8839,6 +8844,8 @@ window.addEventListener('resize', () => {
       autoMemoryTitle: 'Automatic memory',
       autoMemoryHint: 'After {n} minutes of quiet, whatever a conversation settled is filed into the knowledge base. The full transcript is kept separately.',
       autoMemoryOn: 'On',
+
+      autoMemoryBlocked: 'Master off',
       autoMemoryOff: 'Off',
       autoMemoryToggle: 'File conversations automatically',
       autoMemoryNoModel: 'No model is selected for distilling yet. Pick one above, or switch to your own endpoint.',
@@ -11629,8 +11636,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           selected: draft.provider === m.provider && draft.model === m.model,
         }, m.name))
 
-        return pcard('auto-memory', t('autoMemoryTitle'), h('span', { className: 'uc-chip' }, enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
+        return pcard('auto-memory', t('autoMemoryTitle'), h('span', { className: 'uc-chip' }, featureOff ? t('autoMemoryBlocked') : enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
           h('p', { className: 'uc-note' }, t('autoMemoryHint', { n: state.idleMinutes || 30 })),
+
+          // 总开关关着时，这张卡片里的开关就算显示「开」也不会执行 —— 说清楚。
+          featureOff
+            ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, t('featuresOffBanner'))
+            : null,
 
           ready
             ? null
@@ -12557,6 +12569,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                     settingRow(t('perfAuto'), t('perfAutoHint'), switchControl(perfSnapshot.auto, () => {
         
+                      if (!featureOn('perf')) return
+        
                       perf.auto = !perf.auto
         
                       savePerfPrefs()
@@ -12565,9 +12579,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                       perfUpdate({})
         
-                    })),
+                    }, !featureOn('perf'))),
         
                     settingRow(t('perfLong'), t('perfLongHint'), switchControl(perfSnapshot.longPref, () => {
+        
+                      if (!featureOn('perf')) return
         
                       perf.longPref = !perf.longPref
         
@@ -12577,9 +12593,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                       applyPerfMode()
         
-                    })),
+                    }, !featureOn('perf'))),
         
                     settingRow(t('perfForced'), t('perfForcedHint'), switchControl(perfSnapshot.forced, () => {
+        
+                      if (!featureOn('perf')) return
         
                       perf.forced = !perf.forced
         
@@ -12589,9 +12607,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                       perfUpdate({})
         
-                    })),
+                    }, !featureOn('perf'))),
         
                     settingRow(t('perfResize'), t('perfResizeHint'), switchControl(perfSnapshot.resizeShield, () => {
+        
+                      if (!featureOn('perf')) return
         
                       perf.resizeShield = !perf.resizeShield
         
@@ -12599,9 +12619,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                       perfUpdate({})
         
-                    })),
+                    }, !featureOn('perf'))),
         
                     settingRow(t('perfNoAnim'), t('perfNoAnimHint'), switchControl(perfSnapshot.noAnim, () => {
+        
+                      if (!featureOn('perf')) return
         
                       perf.noAnim = !perf.noAnim
         
@@ -12611,9 +12633,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                       perfUpdate({})
         
-                    })),
+                    }, !featureOn('perf'))),
         
                     settingRow(t('perfOffscreen'), t('perfOffscreenHint'), switchControl(perfSnapshot.offscreen, () => {
+        
+                      if (!featureOn('perf')) return
         
                       perf.offscreen = !perf.offscreen
         
@@ -12623,7 +12647,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         
                       perfUpdate({})
         
-                    })),
+                    }, !featureOn('perf'))),
         
                     settingRow(t('perfRefresh'), t('perfRefreshHint'),
         
@@ -15348,6 +15372,10 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                   ? settingRow(t('lookSquareWindow'), t('lookSquareWindowHint'), switchControl(lookSnapshot.squareWindow, () => {
 
+                      // 总开关关着时这一行是灰的，但点下去仍然会走到这里 —— 直接不动。
+
+                      if (!look.enabled) return
+
                       look.squareWindow = !look.squareWindow
 
                       saveLookPrefs()
@@ -15356,13 +15384,15 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                       lookUpdate()
 
-                    }))
+                    }, !lookSnapshot.enabled))
 
                   : null,
 
                 lookSnapshot.skin === 'glass'
 
                   ? settingRow(t('lookEdgeGlass'), t('lookEdgeGlassHint'), switchControl(lookSnapshot.edgeGlass, () => {
+
+                      if (!look.enabled) return
 
                       look.edgeGlass = !look.edgeGlass
 
@@ -15372,7 +15402,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                       lookUpdate()
 
-                    }))
+                    }, !lookSnapshot.enabled))
 
                   : null,
 

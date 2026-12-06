@@ -8231,7 +8231,7 @@ window.addEventListener('resize', () => {
       featureMasterOffHint: '总开关关着：下面这些设置现在都不生效，改了也不会起作用。打开上面的开关才会真正启用。',
 
 
-      featuresOffBanner: '「提示词与记忆」总开关关着：下面这些内容不会拼进对话，也不会检索知识库。要生效请到「功能开关」页打开。',
+      featuresOffBanner: '「提示词与记忆」总开关关着：下面这些内容不会拼进对话，也不会检索知识库。要生效请打开上面的开关。',
 
       tabAbout: '关于',
 
@@ -9058,7 +9058,7 @@ window.addEventListener('resize', () => {
       featureMasterOffHint: 'Master switch is off: nothing below takes effect right now. Turn the switch on to actually enable this feature.',
 
 
-      featuresOffBanner: 'The Prompts and memory master switch is off: nothing here reaches the conversation and the knowledge base is not searched. Turn it on in Features.',
+      featuresOffBanner: 'The Prompts and memory master switch is off: nothing here reaches the conversation and the knowledge base is not searched. Turn the switch above on.',
 
       tabAbout: 'About',
 
@@ -12567,8 +12567,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         return () => featureListeners.delete(listener)
       }, [featureKey])
 
+      // 不要写 ...children：只传一个元素时 children 是那个元素本身（不是数组），
+      // 展开就会抛「Spread syntax requires ...iterable[Symbol.iterator] to be a function」。
+      // 用数组包一层再摊平，单元素、数组、多个子节点都能接。
+      const kids = Array.isArray(children) ? children : [children]
       return h('div', { className: 'uc-stack uc-feature-page', hidden: !on, 'data-feature-off': on ? undefined : '' },
-        ...children,
+        ...kids.flat(),
       )
     }
     function PerfTab(props) {

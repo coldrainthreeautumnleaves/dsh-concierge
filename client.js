@@ -7534,15 +7534,9 @@ window.addEventListener('resize', () => {
 
       updateChannel: '更新通道',
 
-      updateChannelHint: '决定去哪个源检查应用本体更新，插件更新不受影响',
+      updateChannelHint: '正式版和开发版请在上面的官方「更新通道」里选。这里只补一个官方没给的：内部测试版',
 
-      updateChannelAuto: '跟随应用默认',
-
-      updateChannelStable: '正式版',
-
-      updateChannelNightly: '开发版（nightly）',
-
-      updateChannelDevelop: '内部测试版（develop）',
+      updateChannelDevelop: '内部测试版',
 
       updateChannelDevelopWarn: '内部测试版是官方没放出来的通道，可能随时消失，版本也可能和插件不兼容。只影响检查，装不装仍由你自己点。',
 
@@ -8367,15 +8361,9 @@ window.addEventListener('resize', () => {
 
       updateChannel: 'Update channel',
 
-      updateChannelHint: 'Which feed the app itself is checked against; plugin updates are unaffected',
+      updateChannelHint: 'Pick stable or nightly in the official channel setting above. This adds the one the official switch does not offer: internal builds',
 
-      updateChannelAuto: 'Follow the app default',
-
-      updateChannelStable: 'Stable',
-
-      updateChannelNightly: 'Nightly',
-
-      updateChannelDevelop: 'Internal build (develop)',
+      updateChannelDevelop: 'Internal builds',
 
       updateChannelDevelopWarn: 'develop is an unreleased channel: it can disappear and its builds may not work with your plugins. This only changes what gets checked; installing is still your call.',
 
@@ -15048,33 +15036,17 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                 settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate, toggleAutoUpdate)),
 
-                settingRow(t('updateChannel'), t('updateChannelHint'),
+                // 正式版 / 开发版官方设置里已经有了，这里只补它没有的那一个：
+                // 开 = 去内部测试版查，关 = 回到官方默认。同一件事不摆两个入口。
+                settingRow(t('updateChannel'), t('updateChannelHint'), switchControl(
 
-                  h('select', {
+                  channelState.value === 'develop',
 
-                    className: 'uc-select',
+                  () => changeChannel(channelState.value === 'develop' ? 'auto' : 'develop'),
 
-                    value: channelState.value,
+                  channelState.busy,
 
-                    disabled: channelState.busy,
-
-                    'aria-label': t('updateChannel'),
-
-                    onChange: (event) => changeChannel(event.target.value),
-
-                  },
-
-                    h('option', { value: 'auto' }, t('updateChannelAuto')),
-
-                    h('option', { value: 'stable' }, t('updateChannelStable')),
-
-                    h('option', { value: 'nightly' }, t('updateChannelNightly')),
-
-                    h('option', { value: 'develop' }, t('updateChannelDevelop')),
-
-                  ),
-
-                ),
+                )),
 
                 channelState.error
 

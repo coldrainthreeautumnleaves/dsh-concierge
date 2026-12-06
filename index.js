@@ -5368,6 +5368,13 @@ async function checkApp() {
     const text = await response.text()
     const feedData = parseSimpleYaml(text)
     app.latest = typeof feedData.version === 'string' ? feedData.version : null
+    /* 安装包地址：feed 里 path 那一行就是真正的 exe 下载地址。
+     *
+     * 之前拿的是应用 package.json 里的 dshMandatoryUpdatePolicy.origin，那是
+     * 应用内部的身份验证来源，不是下载页 —— 点「去下载」会跳到
+     * https://harness.deepseek.com 然后 404。这里改用 feed 给的 path。 */
+    const feedPath = typeof feedData.path === 'string' ? feedData.path.trim() : ''
+    if (feedPath && /^https?:\/\//i.test(feedPath)) app.packageUrl = feedPath
     app.updateAvailable = Boolean(
       app.current && app.latest && compareVersions(app.latest, app.current) > 0,
     )
@@ -5957,17 +5964,54 @@ async function mapLimit(items, limit, worker) {
   return results
 }
 
+/* 只认顶层的 key: value，外加 YAML 的多行标量。
+ *
+ * 更新源的 feed 里，path 写成这样：
+ *
+ *   path: >-
+ *     https://.../deepseek-harness-0.2.3-alpha.4-win-x64.exe
+ *
+ * 旧版只取冒号后面那一行，于是 path 的值变成了字面量「>-」。version 是单行
+ * 所以一直正常，只有 path 被解析坏 —— 这就是「去下载」拿不到真实地址的原因。
+ *
+ * 现在遇到 >- / > / |- / | 就往下读缩进行，按 YAML 规则用换行或空格拼起来。 */
 function parseSimpleYaml(text) {
+  const lines = String(text || '').split(/\r?\n/)
   const out = {}
-  for (const line of String(text || '').split(/\r?\n/)) {
-    const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line)
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(lines[i])
     if (!match) continue
+    const key = match[1]
     let value = match[2].trim()
+
+    // 多行标量：后面缩进的行都属于这个值。
+    if (/^[>|][+-]?$/.test(value)) {
+      const folded = value.startsWith('>')
+      const parts = []
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]
+        if (next.trim() === '') {
+          // 空行在多行标量里是段落分隔，收进来但别当成结束。
+          parts.push('')
+          i += 1
+          continue
+        }
+        if (!/^\s+/.test(next)) break
+        parts.push(next.trim())
+        i += 1
+      }
+      // 去掉尾部空行
+      while (parts.length && parts[parts.length - 1] === '') parts.pop()
+      value = folded ? parts.join(' ').replace(/\s+/g, ' ').trim() : parts.join('\n')
+      if (value) out[key] = value
+      continue
+    }
+
     if (!value) continue
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1)
     }
-    out[match[1]] = value
+    out[key] = value
   }
   return out
 }

@@ -14566,7 +14566,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
                   try {
 
-                    window.open(data.app.downloadUrl, '_blank', 'noreferrer')
+                    window.open(data.app.packageUrl || data.app.downloadUrl, '_blank', 'noreferrer')
 
                   } catch {
 
@@ -14966,7 +14966,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                   : null,
 
-                appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && app.downloadUrl)) && app.downloadUrl
+                appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && (app.packageUrl || app.downloadUrl))) && app.downloadUrl
 
                   ? h('a', {
 
@@ -14974,7 +14974,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                       className: 'uc-btn uc-btn-accent',
 
-                      href: app.downloadUrl,
+                      href: app.packageUrl || app.downloadUrl,
 
                       target: '_blank',
 

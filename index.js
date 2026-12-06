@@ -41,9 +41,11 @@ import { deflateSync, inflateSync } from 'node:zlib'
 
 // webServer：那组 /prompts/* 路由。
 // tools：注册 concierge_remember / concierge_add_knowledge，让模型自己往里写。
+// systemPrompt：提示词 / 记忆那段通过 systemPrompt.context() 注册，必须声明依赖，
+//   否则 ctx.systemPrompt 是 undefined，注入会静默失效。
 // llm / agents / sessions：与 @local/dsh-basic-memory-bridge 的宿主声明保持一致；
 //   本插件目前不直接用它们，但系统提示词与每轮上下文都在这些服务的生命周期里。
-export const inject = ['webServer', 'llm', 'tools', 'agents', 'sessions']
+export const inject = ['webServer', 'llm', 'tools', 'agents', 'sessions', 'systemPrompt']
 
 const ROUTE = '/dsh-concierge'
 
@@ -7564,6 +7566,12 @@ async function handlePromptsSearch(request, response) {
 // 一致；任何异常只记一行日志，绝不打断对话。切块 / embedding / 余弦检索全部复用上面的实现。
 
 const PROMPT_SECTION_NAME = 'concierge:user-context'
+// 系统提示词那一段的当前值。
+//
+// systemPrompt.context() 的 text 回调是同步的，而读 prompts.json / memory.json
+// 是异步的，所以两边分开：pre-step 里先算好放进这里，回调直接取。
+// 用可变对象而不是重新赋值，是因为回调闭包持有的是这个对象本身。
+const userContextCache = { text: '' }
 const KB_MESSAGE_SOURCE = 'concierge-knowledge'
 const KB_INJECT_K = 5
 const KB_INJECT_TIMEOUT_MS = 300
@@ -8601,36 +8609,92 @@ function registerConversationWiring(ctx) {
   // 总开关关着就不注册两个写入工具：模型连调都调不到，不只是「调了不生效」。
   if (featureOn('prompts')) installConciergeTools(ctx)
 
-  // ① 系统提示词：先让宿主把别人（人设、记忆框架）的内容组装完，再往 sections 里加自己那段。
+  // ① 系统提示词。
+  //
+  // 这里换过一次实现，原因记下来，免得以后又改回去：
+  //
+  // 以前挂在 `system-prompt/assemble` 这个 waterfall 上，把装配好的 assembly
+  // 展开、往 sections 里塞自己那段再交回去。2026-12-06 起，开关一开每一轮都报
+  //   session event "system/message" carries non-JSON-serializable data
+  // 关掉就好，开了就炸。后来试着先克隆成纯 JSON 值再交回去，照样炸 ——
+  // 说明不是插件自己塞的东西有问题，而是「经由 waterfall 改写宿主装配体」这条路
+  // 本身就不稳：宿主的 contexts / variables 里有什么，插件管不着，也不该管。
+  //
+  // 现在改用 ctx.systemPrompt.context()：这是一条独立的注册通道，宿主每步
+  // 通过 refreshContext() 自己把 text 求出来，插件只提供一个字符串（或返回
+  // 字符串的函数），完全不碰宿主的装配体对象。渲染顺序由 order 决定，
+  // 放在 PERSONA_PREFIX（10000 附近）之后、工具说明之前。
+  const USER_CONTEXT_NAME = PROMPT_SECTION_NAME
+  const USER_CONTEXT_ORDER = 10_150
+  let contextRegistered = false
+  const systemPrompt = ctx.systemPrompt
+  if (systemPrompt && typeof systemPrompt.context === 'function') {
+    try {
+      systemPrompt.context({
+        name: USER_CONTEXT_NAME,
+        order: USER_CONTEXT_ORDER,
+        // 每步现算：提示词/记忆改完立刻生效，不用重启。
+        text: () => {
+          if (!featureOn('prompts')) return ''
+          // 同步通道只能返回已经算好的字符串，所以这里用缓存值；
+          // 缓存由下面的预热逻辑维护，读失败就是空串（等于这轮不注入）。
+          return userContextCache.text
+        },
+        // 用户正文不能被当成模板再插值一遍。
+        interpolate: false,
+      })
+      contextRegistered = true
+      wiringWarn('系统提示词改用 systemPrompt.context() 注册')
+    } catch (error) {
+      wiringWarn(`systemPrompt.context() 注册失败，退回 waterfall：${messageOf(error)}`)
+    }
+  }
+
+  // 缓存预热：每轮进入 step 之前把提示词/记忆渲染好，context 回调直接取用。
   try {
-    ctx.on('system-prompt/assemble', async (assembly, context, next) => {
-      const result = await next()
-      // 总开关关着：一个字节都不拼，连读盘都省掉。
-      if (!featureOn('prompts')) return result
+    ctx.on('agent/pre-step', async (payload, next) => {
+      if (!featureOn('prompts')) return next()
       try {
         const text = await buildUserContextText()
+        userContextCache.text = typeof text === 'string' ? text : ''
         noteHealthOk()
-        if (!text) return result
-        // 克隆失败返回 null：这一轮就不注入，把宿主的原样还回去。
-        // 之前这里是直接返回展开体，宿主一序列化就整轮失败 —— 见 plainClone 上面的注释。
-        const merged = withUserContextSection(result, text)
-        if (!merged) {
-          noteHealthIssue('系统提示词注入失败', '装配体无法安全复制成纯 JSON 值，已跳过本轮注入')
-          wiringWarn('系统提示词注入跳过：装配体含无法复制成纯 JSON 的值')
-          return result
-        }
-        return merged
       } catch (error) {
-        // 读失败要留痕，不能只写一行没人看得见的日志。
-        // ctx.logger 在生产 profile 下没有出口，界面上也没有对应面板，
-        // 所以把最近一次失败记进一个状态对象，由 /prompts/health 读给页面看。
+        userContextCache.text = ''
         noteHealthIssue('系统提示词注入失败', messageOf(error))
-        wiringWarn(`系统提示词注入跳过：${messageOf(error)}`)
-        return result
+        wiringWarn(`系统提示词渲染失败：${messageOf(error)}`)
       }
+      return next()
     }, { prepend: true })
   } catch (error) {
-    wiringWarn(`system-prompt/assemble 挂钩失败：${messageOf(error)}`)
+    wiringWarn(`pre-step 预热挂钩失败：${messageOf(error)}`)
+  }
+
+  // 只有 context 通道注册不上时才退回旧的 waterfall 写法。
+  if (!contextRegistered) {
+    try {
+      ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+        const result = await next()
+        if (!featureOn('prompts')) return result
+        try {
+          const text = await buildUserContextText()
+          noteHealthOk()
+          if (!text) return result
+          const merged = withUserContextSection(result, text)
+          if (!merged) {
+            noteHealthIssue('系统提示词注入失败', '装配体无法安全复制成纯 JSON 值，已跳过本轮注入')
+            wiringWarn('系统提示词注入跳过：装配体含无法复制成纯 JSON 的值')
+            return result
+          }
+          return merged
+        } catch (error) {
+          noteHealthIssue('系统提示词注入失败', messageOf(error))
+          wiringWarn(`系统提示词注入跳过：${messageOf(error)}`)
+          return result
+        }
+      }, { prepend: true })
+    } catch (error) {
+      wiringWarn(`system-prompt/assemble 挂钩失败：${messageOf(error)}`)
+    }
   }
 
   // 自动记忆：会话里有动静就重置静默计时，静默到期再蒸。

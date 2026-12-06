@@ -14928,7 +14928,9 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
               h('div', { className: 'uc-hero-actions' },
 
-                appNew && !appDismissed && DESKTOP_UPDATES
+                // 官方更新入口只在「没选非默认通道」时才出：选了内部测试版，它装不了
+          // 那个包，下面另给一个「去下载」，两个都摆出来会让人不知道点哪个。
+          appNew && !appDismissed && DESKTOP_UPDATES && !app.channelOverride
 
                   ? [
 
@@ -14986,7 +14988,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                       rel: 'noreferrer',
 
-                    }, t('desktopUpdate'))
+                    }, t('desktopDownload'))
 
                   : null,
 

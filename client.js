@@ -3926,7 +3926,21 @@ window.addEventListener('resize', () => {
      * 判断开关 —— 零散的判断正是以前「关了还在跑」的来源。
      *
      * 每条规则都是幂等的：开着就装（已装则不动），关着就拆（没装则无事）。 */
+    /* 外观只有一份状态：宿主 features.json 里的 look。
+     *
+     * 以前 look.enabled 单独存在 localStorage 里，跟功能总开关是两套 —— 于是
+     * 界面上出现了两个都叫「外观」的开关，一个开一个关，用户分不清。
+     *
+     * 现在 look.enabled 只是 featureOn('look') 的影子：每次开关变化都同步一次，
+     * 所有老代码里的 look.enabled 判断照常工作，但只有一个真值。 */
+    function syncLookEnabled() {
+      look.enabled = featureOn('look')
+    }
     function applyFeatureState() {
+      // 先把 look.enabled 对齐到唯一真值再装 / 拆：下面 applyLook、applyWallpaper
+      // 读的都是 look.enabled，不对齐就会出现「总开关开着、外观却没生效」。
+      syncLookEnabled()
+
       if (typeof document === 'undefined') return
 
       /* ---- 外观 ---- */
@@ -6150,7 +6164,11 @@ window.addEventListener('resize', () => {
 
         const parsed = JSON.parse(raw)
 
-        if (typeof parsed.enabled === 'boolean') look.enabled = parsed.enabled
+        // 外观只有一个总开关，存在宿主的 features.json 里。localStorage 里那份 enabled
+
+        // 是旧版本留下的第二份状态，不再读 —— 读了就会出现「上面开着、下面关着」。
+
+        // look.enabled 现在完全跟着 featureOn('look') 走，见 syncLookEnabled()。
 
         if (typeof parsed.skin === 'string' && parsed.skin in LOOK_SKINS) look.skin = parsed.skin
 
@@ -6431,7 +6449,7 @@ window.addEventListener('resize', () => {
 
         localStorage.setItem(LOOK_STORAGE_KEY, JSON.stringify({
 
-          enabled: look.enabled,
+          // 不再存 enabled：开关状态只存在宿主的 features.json，这里留一份只会分叉。
 
           skin: look.skin,
 
@@ -13206,8 +13224,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         }
 
-        look.enabled = true
-
+        // 不再在这里偷偷把 look.enabled 打开：外观开不开只由总开关决定。
+        // 总开关关着时换背景，设置照样存下来，等打开总开关再生效。
         saveLookPrefs()
 
         applyLook()
@@ -15065,17 +15083,9 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
               h('div', { className: 'uc-perf' },
 
-                settingRow(t('lookEnabled'), t('lookEnabledHint'), switchControl(lookSnapshot.enabled, () => {
+                // 这一行原来还有一个「外观」开关，和页面顶部那个总开关是同一件事的
 
-                  look.enabled = !look.enabled
-
-                  saveLookPrefs()
-
-                  applyLook()
-
-                  lookUpdate()
-
-                })),
+                // 两个入口，状态还会分叉。现在只留顶部那一个，见 syncLookEnabled()。
 
                 settingRow(t('lookPreference'), null,
 

@@ -12418,8 +12418,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
               h('span', null, t('featuresOffBanner')))
           : null,
+        // 总开关关着时下面整块收起：只剩「打开上面的开关才会真正启用」。
+        h('div', { className: 'uc-stack', hidden: featureOff },
         renderTemplateCard(),
-        renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
         renderInjectCard(),
         renderAutoMemoryCard(),
@@ -12427,6 +12428,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         renderIndexCard(),
         renderHealthCard(),
         confirmModal,
+        ),
         xferModal,
       )
     }
@@ -12541,9 +12543,32 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         ),
         h('div', { className: 'uc-perf' },
           settingRow(title, hint, switchControl(on, toggle, busy)),
+          // 关掉时这里只说一句，下面整页的设置由 FeaturePage 收起来。
           on ? null : h('p', { className: 'uc-note uc-note-warn' }, t('featureMasterOffHint')),
           error ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, h('span', null, error)) : null,
         ),
+      )
+    }
+
+    /* 功能页的外壳：总开关关着时，把这一页下面的所有设置收起来。
+     *
+     * 关掉一个功能之后，底下还挂着一堆点不动的设置只会让人困惑 —— 要么以为
+     * 开关坏了，要么去调那些其实不生效的项。收起之后页面上只剩一句话：
+     * 「打开上面的开关才会真正启用」。
+     *
+     * 用 hidden 属性而不是卸载：重新打开时 DOM 还在，状态不丢，也省得重渲染。 */
+    function FeaturePage(props) {
+      const { t, featureKey, children } = props
+      const [on, setOn] = React.useState(featureOn(featureKey))
+
+      React.useEffect(() => {
+        const listener = () => setOn(featureOn(featureKey))
+        featureListeners.add(listener)
+        return () => featureListeners.delete(listener)
+      }, [featureKey])
+
+      return h('div', { className: 'uc-stack uc-feature-page', hidden: !on, 'data-feature-off': on ? undefined : '' },
+        ...children,
       )
     }
     function PerfTab(props) {
@@ -15111,7 +15136,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
         tab === 'look'
 
-          ? h('section', { className: 'uc-card' },
+          ? h(FeaturePage, { t, featureKey: 'look', key: 'look-page' }, h('section', { className: 'uc-card' },
 
               h('div', { className: 'uc-card-head' },
 
@@ -15719,7 +15744,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
               ),
 
-            )
+            ))
 
           : null,
 
@@ -16293,7 +16318,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           : null,
 
-        tab === 'perf' ? h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl }) : null,
+        tab === 'perf' ? h(FeaturePage, { t, featureKey: 'perf', key: 'perf-page' }, h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl })) : null,
 
 
 

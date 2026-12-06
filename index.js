@@ -7583,8 +7583,33 @@ const SYNTHETIC_USER_SOURCES = new Set([
 let wiringLogger = null
 
 // 日志只写诊断信息：提示词、记忆、知识库的正文一律不进日志。
+//
+// 以前只往 ctx.logger / console 写。生产 profile 下 ctx.logger 没有出口，
+// 桌面版的 console 也不落到任何文件 —— 等于「留了痕，但没人找得到」。
+// 2026-12-06 排查那次注入失败时就吃过这个亏：只能从会话日志反推，看不到插件自己说了什么。
+// 现在同时追加一份到 DATA_DIR/wiring.log，出问题直接翻这个文件。
+const WIRING_LOG_FILE = path.join(DATA_DIR, 'wiring.log')
+const WIRING_LOG_MAX_BYTES = 1_000_000
+
+function appendWiringLog(line) {
+  try {
+    // 超过 1MB 就从头来过，免得这个诊断文件无限长大。
+    if (existsSync(WIRING_LOG_FILE)) {
+      try {
+        if (statSync(WIRING_LOG_FILE).size > WIRING_LOG_MAX_BYTES) writeFileSync(WIRING_LOG_FILE, '')
+      } catch {
+        /* 大小读不到就照常追加 */
+      }
+    }
+    writeFileSync(WIRING_LOG_FILE, `${new Date().toISOString()} ${line}\n`, { flag: 'a' })
+  } catch {
+    /* 写不进日志不影响功能 */
+  }
+}
+
 function wiringWarn(message) {
   const line = `[dsh-concierge] ${message}`
+  appendWiringLog(line)
   try {
     if (wiringLogger && typeof wiringLogger.warn === 'function') {
       wiringLogger.warn(line)

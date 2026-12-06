@@ -7632,6 +7632,8 @@ window.addEventListener('resize', () => {
 
       desktopUpdate: '更新',
 
+      desktopDownload: '去下载',
+
       cancel: '取消',
 
       desktopPhase: '桌面端更新：{phase}{percent}',
@@ -8462,6 +8464,8 @@ window.addEventListener('resize', () => {
       recheck: 'Check again',
 
       desktopUpdate: 'Update',
+
+      desktopDownload: 'Download',
 
       cancel: 'Cancel',
 
@@ -14518,7 +14522,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         ))
 
-        const appNew = Boolean(data.app && bridgeUpdating)
+        // 插件自己查到的有更新也算：官方更新器只认它自己那条通道，选了内部测试版
+          // 之后它的状态永远是「没有更新」，光看 bridgeUpdating 横幅不会出现。
+          const appNew = Boolean(data.app && (bridgeUpdating || data.app.updateAvailable))
 
         const appVersion = appNew && desktopState && desktopState.version ? desktopState.version : (data.app ? data.app.latest : null)
 
@@ -14556,17 +14562,19 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           detail: parts.join(' · '),
 
-          action: appNew && DESKTOP_UPDATES
+          // 选了非官方通道（内部测试版）时，官方更新入口装不了那个包 —— 它只认
+          // 自己的通道。这种情况下按钮改成打开下载页，让用户自己下。
+          action: appNew && data.app && data.app.channelOverride && data.app.downloadUrl
 
             ? {
 
-                label: t('desktopUpdate'),
+                label: t('desktopDownload'),
 
                 run: () => {
 
                   try {
 
-                    DESKTOP_UPDATES.open()
+                    window.open(data.app.downloadUrl, '_blank', 'noreferrer')
 
                   } catch {
 
@@ -14636,7 +14644,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       ))
 
-      const appNew = Boolean(app && bridgeUpdate)
+      // 同上：插件自己查到有更新也算，否则顶部版本行永远不显示「→ 新版本」。
+      const appNew = Boolean(app && (bridgeUpdate || app.updateAvailable))
 
       const appNext = appNew && desktopState && desktopState.version ? desktopState.version : (app ? app.latest : null)
 
@@ -14963,7 +14972,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                   : null,
 
-                appNew && !appDismissed && !DESKTOP_UPDATES && app.downloadUrl
+                appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && app.downloadUrl)) && app.downloadUrl
 
                   ? h('a', {
 

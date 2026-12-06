@@ -9321,7 +9321,8 @@ window.addEventListener('resize', () => {
 
 .uc-kicker { font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-tertiary); margin-bottom: 8px; }
 
-.uc-title { margin: 0 0 6px; font-size: var(--uc-fs-page); font-weight: 650; line-height: var(--uc-lh-page); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 标题字重只写一次：以前写了 650 又写 500，后者把前者覆盖掉，实际一直是 500。 */
+.uc-title { margin: 0 0 6px; font-size: var(--uc-fs-page); font-weight: 600; line-height: var(--uc-lh-page); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .uc-sub { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); }
 
@@ -9634,7 +9635,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-card-title { position: relative; padding-left: 10px; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); }
 
-.uc-card-title::before { content: ''; position: absolute; left: 0; top: 50%; width: 2px; height: 13px; margin-top: -6.5px; border-radius: 2px; background: color-mix(in srgb, var(--uc-accent) 70%, transparent); }
+/* 卡片标题前那根小竖条。以前是 70% 品牌色，和总开关卡片左侧那条强调线撞样式，
+   两个都像「选中」。这里降到 38% 并缩短，普通卡片只当个安静的引子，
+   强调色留给总开关卡片。 */
+.uc-card-title::before { content: ''; position: absolute; left: 0; top: 50%; width: 2px; height: 11px; margin-top: -5.5px; border-radius: 2px; background: color-mix(in srgb, var(--uc-accent) 38%, transparent); }
+/* 总开关卡片的标题竖条更实一点，和左侧强调线呼应。 */
+.uc-feature-master .uc-card-title::before { height: 13px; margin-top: -6.5px; background: color-mix(in srgb, var(--uc-accent) 72%, transparent); }
 
 .uc-segment { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--uc-r-control); background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); }
 
@@ -9667,7 +9673,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    再铺一条整宽的灰带会变成第二层「块」，看着脏。 */
 
-.uc-group-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: var(--uc-hairline) solid var(--uc-sep); background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent); }
+.uc-group-head { display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-bottom: var(--uc-hairline) solid var(--uc-sep); background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent); }
 
 .uc-group-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); font-weight: 600; color: var(--dsw-alias-label-secondary); letter-spacing: .01em; }
 
@@ -9796,7 +9802,13 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    高频扫视的列表行不做位移（行间距只有一条发丝线，位移必然误触相邻行）。 */
 
-.uc-row-act { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; opacity: 1; }
+/* 右侧操作区：最挤的一行有「更新 + 开关 + 更多」三个控件，窄窗口下换行后
+   第二行会缩到右边参差不齐。给一个下限宽度并允许收窄，换行时也对得齐。 */
+.uc-row-act { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; opacity: 1; min-width: 0; }
+@media (max-width: 560px) {
+  .uc-row { flex-wrap: wrap; }
+  .uc-row-act { width: 100%; justify-content: flex-start; padding-top: 4px; }
+}
 
 .uc-muted { font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 
@@ -9822,7 +9834,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 }
 .uc-feature-master[data-on="0"]::before { background: var(--dsw-alias-label-tertiary); opacity: .28; }
 /* 竖线缩进去了，标题和正文也要跟着让开，否则文字压在线上。
-   这里必须带上 .uc-card 提高权重：通用的 .uc-perf { padding: 4px 16px 16px }
+   这里必须带上 .uc-card 提高权重：通用的 .uc-perf { padding: 4px 20px 18px }
    写在后面，同权重会把它整个覆盖掉。 */
 .uc-feature-master.uc-card .uc-card-head { padding-left: 30px; }
 .uc-feature-master.uc-card .uc-perf { padding-left: 30px; }
@@ -9882,7 +9894,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
    胶囊条会和设置面板自己的导航撞风格，下划线才是官方 section 页的做法。 */
 
-.uc-tabs { display: flex; align-items: flex-end; gap: 28px; width: 100%; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; border-bottom: var(--uc-hairline) solid var(--uc-sep); margin-top: 2px; }
+/* 页头、标签栏、内容之间原来全靠 root 的 12px gap，页头到标签栏太挤。
+   这里给标签栏单独加点上下留白，标题区才不贴着标签。 */
+.uc-tabs { display: flex; align-items: flex-end; gap: 28px; width: 100%; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; border-bottom: var(--uc-hairline) solid var(--uc-sep); margin-top: 6px; margin-bottom: 4px; }
 
 /* 外部插件注册的标签页容器。内容完全由插件自己画，这里只管留白和宽度，
    不预设任何内部结构 —— 对方的 DOM 我们不该有意见。 */
@@ -10010,7 +10024,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-token-link:hover { text-decoration: underline; }
 
-.uc-changelog { margin-top: 8px; padding: 12px 14px; border-radius: var(--uc-r-control); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.uc-changelog { margin-top: 8px; padding: 12px 14px; border-radius: var(--uc-r-control); background: var(--uc-inset); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); font-size: var(--uc-fs-small); line-height: 1.6; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; max-height: 160px; overflow: auto; }
 
 .uc-install { display: flex; gap: 8px; padding: 8px 16px 4px; }
 
@@ -10026,11 +10040,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-.uc-perf { padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 0; }
+.uc-perf { padding: 4px 20px 18px; display: flex; flex-direction: column; gap: 0; }
 
 .uc-perf-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 
-.uc-perf-stat { border-radius: var(--uc-r-card); padding: 12px 16px; background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), inset 0 1px 0 var(--uc-highlight); }
+/* 阴影只写一次：以前两行 box-shadow 叠着，后一行把前一行整个覆盖。 */
+.uc-perf-stat { border-radius: var(--uc-r-card); padding: 12px 16px; background: var(--uc-inset); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-perf-value { font-size: var(--uc-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -10230,7 +10245,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-pp-body[hidden] { display: none; }
 .uc-pp-card[data-open="0"] .uc-pp-head:hover { background: var(--uc-hover); }
 
-.uc-prompt-foot { display: flex; gap: 8px; padding: 12px 16px 16px; }
+.uc-prompt-foot { display: flex; gap: 8px; padding: 12px 20px 18px; }
 
 /* 提示词面板的编辑器布局。
    之前这些类没有任何样式，所以两个字段直接叠在一起、输入框宽度不受限，
@@ -10372,7 +10387,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
    没横幅时整段不在 DOM 里，所以它们一直没生效。放回主样式表。 */
 .uc-stack { display: flex; flex-direction: column; gap: 12px; }
 
-.uc-note { margin: 0; padding: 12px 16px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+.uc-note { margin: 0; padding: 12px 20px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
 
 .uc-notice-inline { margin: 0 16px 12px; }
 

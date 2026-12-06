@@ -8153,23 +8153,86 @@ function touchAutoMemory(ctx, session, events) {
   // session 也存下来：手动「立即整理」要能拿到当前事件快照。
   autoMemoryTimers.set(sessionId, { timer, lastActivity: now, session })
 }
-// 往 sections 里插一段就等于把内容追加进系统提示词；其余字段靠 ...assembly 原样保留。
+// 往 sections 里插一段就等于把内容追加进系统提示词。
 // interpolate: false —— 用户写的正文不能被当成模板再插值一遍。
+//
+// 交还给宿主的东西必须是**纯 JSON 值**。
+//
+// 起因：2026-12-06 会话从某一轮开始整轮冒红，报
+//   session event "system/message" carries non-JSON-serializable data
+// 定位下来就是这里。DSH 的 system/message 写入前要过一遍 snapshotJsonValue，
+// 它只认「原型是 Object.prototype / Array.prototype 的普通对象」，而且**不认循环引用**。
+// 以前这里是 `{ ...assembly, sections }`：数组是新的，但里面的 section 对象和
+// assembly 上的其它字段都是宿主自己塞进来的，可能是 Object.freeze 过的、
+// 带自定义原型的、甚至互相引用的。宿主自己的 assembly 能过，展开出来的这份
+// 就不一定 —— 于是某一天开始每一轮都在第一步写入时炸掉。
+//
+// 现在的做法：显式重建一个干净对象，把每个字段都过一遍 plainClone()。
+// 遇到拿不准的东西（函数、Map/Set、带原型的类实例、循环引用）就整段放弃注入，
+// 宁可不加这段提示词，也不能让对话整轮失败。降级是看得见的（日志一行），
+// 崩掉是看不见的。
+const PLAIN_CLONE_MAX_DEPTH = 24
+const PLAIN_CLONE_MAX_NODES = 200_000
+
+function plainClone(value, state, depth) {
+  if (value === null) return null
+  const kind = typeof value
+  if (kind === 'string' || kind === 'boolean') return value
+  if (kind === 'number') return Number.isFinite(value) && !Object.is(value, -0) ? value : undefined
+  if (kind !== 'object') return undefined
+  if (depth > PLAIN_CLONE_MAX_DEPTH) return undefined
+  if (state.seen.has(value)) return undefined
+  state.seen.add(value)
+  try {
+    if (++state.nodes > PLAIN_CLONE_MAX_NODES) return undefined
+    if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) return undefined
+      const out = []
+      for (const item of value) {
+        const copy = plainClone(item, state, depth + 1)
+        if (copy === undefined) return undefined
+        out.push(copy)
+      }
+      return out
+    }
+    if (Object.getPrototypeOf(value) !== Object.prototype) return undefined
+    const out = {}
+    for (const key of Object.keys(value)) {
+      const copy = plainClone(value[key], state, depth + 1)
+      if (copy === undefined) return undefined
+      // defineProperty 而不是赋值：万一键名是 __proto__，赋值会改掉原型。
+      Object.defineProperty(out, key, { value: copy, enumerable: true, configurable: true, writable: true })
+    }
+    return out
+  } finally {
+    state.seen.delete(value)
+  }
+}
+
+// 返回 null 表示「这份装配体没法安全克隆」，调用方据此放弃注入。
+function cloneAssembly(assembly) {
+  const state = { seen: new Set(), nodes: 0 }
+  const copy = plainClone(assembly, state, 0)
+  if (!copy || typeof copy !== 'object' || !Array.isArray(copy.sections)) return null
+  return copy
+}
+
 function withUserContextSection(assembly, text) {
-  if (!assembly || typeof assembly !== 'object') return assembly
-  if (!Array.isArray(assembly.sections)) return assembly
-  const sections = assembly.sections.slice()
+  if (!assembly || typeof assembly !== 'object') return null
+  const clean = cloneAssembly(assembly)
+  if (!clean) return null
+  const sections = clean.sections
   const existing = sections.findIndex((item) => item && item.name === PROMPT_SECTION_NAME)
   if (existing >= 0) {
-    sections[existing] = { ...sections[existing], text }
-    return { ...assembly, sections }
+    sections[existing] = { ...sections[existing], text, interpolate: false }
+    return clean
   }
   const section = { name: PROMPT_SECTION_NAME, text, interpolate: false }
   // 贴着人设前缀放，语义上属于「身份/设定」那一块，而不是散在末尾的工具说明里。
   const prefix = sections.findIndex((item) => item && item.name === 'deployment:persona-prefix')
   if (prefix >= 0) sections.splice(prefix + 1, 0, section)
   else sections.unshift(section)
-  return { ...assembly, sections }
+  return clean
 }
 
 // 知识库快照：目录、索引、embedding 配置三个文件的版本号合起来当签名。
@@ -8523,7 +8586,15 @@ function registerConversationWiring(ctx) {
         const text = await buildUserContextText()
         noteHealthOk()
         if (!text) return result
-        return withUserContextSection(result, text)
+        // 克隆失败返回 null：这一轮就不注入，把宿主的原样还回去。
+        // 之前这里是直接返回展开体，宿主一序列化就整轮失败 —— 见 plainClone 上面的注释。
+        const merged = withUserContextSection(result, text)
+        if (!merged) {
+          noteHealthIssue('系统提示词注入失败', '装配体无法安全复制成纯 JSON 值，已跳过本轮注入')
+          wiringWarn('系统提示词注入跳过：装配体含无法复制成纯 JSON 的值')
+          return result
+        }
+        return merged
       } catch (error) {
         // 读失败要留痕，不能只写一行没人看得见的日志。
         // ctx.logger 在生产 profile 下没有出口，界面上也没有对应面板，

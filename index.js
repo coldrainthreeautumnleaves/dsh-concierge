@@ -1110,6 +1110,15 @@ export function apply(ctx) {
     'dsh-concierge: settings route',
   )
 
+  // 更新通道：GET 读当前选择，POST { channel } 切换。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/update-channel`,
+      handler: withGuard(ctx, (request, response) => handleUpdateChannel(request, response)),
+    }),
+    'dsh-concierge: update channel route',
+  )
   // 功能总开关：GET 读当前值，POST { look?, prompts?, perf? } 改任意一个。
   ctx.effect(
     () => ctx.webServer.register({
@@ -1703,6 +1712,49 @@ function normalizeSourceRepo(input) {
   return null
 }
 
+async function handleUpdateChannel(request, response) {
+  try {
+    if (request.method === 'GET') {
+      const override = await readChannelOverride()
+      sendNodeJson(response, {
+        ok: true,
+        channel: override || 'auto',
+        override,
+        choices: UPDATE_CHANNELS,
+      }, 200)
+      return
+    }
+    if (request.method !== 'POST') {
+      response.statusCode = 405
+      response.setHeader('allow', 'GET, POST')
+      response.end()
+      return
+    }
+    const body = await readNodeJson(request)
+    const channel = body && typeof body.channel === 'string' ? body.channel : ''
+    // auto = 不覆盖，按应用自己 app-update.yml 里写的通道走。
+    if (channel !== 'auto' && !UPDATE_CHANNELS.includes(channel)) {
+      sendNodeJson(response, { ok: false, error: `不认识的通道：${channel}` }, 400)
+      return
+    }
+    if (channel === 'auto') {
+      await rm(CHANNEL_FILE, { force: true })
+    } else {
+      await writeChannelOverride(channel)
+    }
+    // 切完立刻按新通道查一次，把结果一并带回去。
+    const app = await checkApp()
+    sendNodeJson(response, {
+      ok: true,
+      channel,
+      override: channel === 'auto' ? null : channel,
+      choices: UPDATE_CHANNELS,
+      app,
+    }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+  }
+}
 async function handleFeatures(request, response) {
   try {
     if (request.method === 'GET') {
@@ -5296,7 +5348,11 @@ async function checkApp() {
   }
   const parsed = parseSimpleYaml(config)
   const base = parsed.url
-  app.channel = parsed.channel || 'latest'
+  // 用户选过的通道优先；没选就按应用自己 app-update.yml 里写的。
+  const override = await readChannelOverride()
+  app.channel = override || parsed.channel || 'latest'
+  app.channelDefault = parsed.channel || 'latest'
+  app.channelOverride = override
   const feed = feedUrl(base, app.channel)
   app.feedUrl = feed
   if (!feed) {
@@ -5341,6 +5397,31 @@ function findResourcesDir() {
   return null
 }
 
+/* 更新通道覆盖。
+ *
+ * 官方只给了「正式版 / 开发版」两个选项（nightly / stable），内部测试版走的
+ * develop 通道官方没开放。这里不去改安装目录里的 app-update.yml（那是应用
+ * 自己的文件，升级时会被覆盖），而是自己存一份选择，检查更新时按它去取对应
+ * 通道的 feed。装不装、什么时候装，仍由用户点官方更新入口决定。
+ *
+ * 只影响「检查」：能显示「内部测试版有 0.2.3-alpha.4」，不替用户下载安装。 */
+const CHANNEL_FILE = path.join(SAFE_DIR, 'update-channel.json')
+const UPDATE_CHANNELS = ['stable', 'nightly', 'develop']
+
+async function readChannelOverride() {
+  try {
+    const parsed = JSON.parse(await readFile(CHANNEL_FILE, 'utf8'))
+    const channel = typeof parsed.channel === 'string' ? parsed.channel : ''
+    return UPDATE_CHANNELS.includes(channel) ? channel : null
+  } catch {
+    return null
+  }
+}
+
+async function writeChannelOverride(channel) {
+  await mkdir(SAFE_DIR, { recursive: true })
+  await writeFile(CHANNEL_FILE, JSON.stringify({ channel }, null, 2) + '\n', 'utf8')
+}
 function feedUrl(base, channel) {
   if (!base) return null
   const name = process.platform === 'darwin'

@@ -7532,6 +7532,20 @@ window.addEventListener('resize', () => {
 
       autoHint: '发现新版本时自动安装',
 
+      updateChannel: '更新通道',
+
+      updateChannelHint: '决定去哪个源检查应用本体更新，插件更新不受影响',
+
+      updateChannelAuto: '跟随应用默认',
+
+      updateChannelStable: '正式版',
+
+      updateChannelNightly: '开发版（nightly）',
+
+      updateChannelDevelop: '内部测试版（develop）',
+
+      updateChannelDevelopWarn: '内部测试版是官方没放出来的通道，可能随时消失，版本也可能和插件不兼容。只影响检查，装不装仍由你自己点。',
+
       statPlugins: '已装插件',
 
       statUpdates: '可更新',
@@ -8348,6 +8362,20 @@ window.addEventListener('resize', () => {
       auto: 'Auto-update',
 
       autoHint: 'Install new versions after a check',
+
+      updateChannel: 'Update channel',
+
+      updateChannelHint: 'Which feed the app itself is checked against; plugin updates are unaffected',
+
+      updateChannelAuto: 'Follow the app default',
+
+      updateChannelStable: 'Stable',
+
+      updateChannelNightly: 'Nightly',
+
+      updateChannelDevelop: 'Internal build (develop)',
+
+      updateChannelDevelopWarn: 'develop is an unreleased channel: it can disappear and its builds may not work with your plugins. This only changes what gets checked; installing is still your call.',
 
       statPlugins: 'Plugins',
 
@@ -14376,6 +14404,44 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       }, [restarting, t])
 
+      // 更新通道：auto 表示不覆盖，按应用自己的 app-update.yml 走。
+      const [channelState, setChannelState] = React.useState({ value: 'auto', busy: false, error: '' })
+
+      React.useEffect(() => {
+        let alive = true
+        fetch(`${API}/update-channel`, { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((body) => {
+            if (!alive || !body || !body.ok) return
+            setChannelState((prev) => ({ ...prev, value: body.channel || 'auto' }))
+          })
+          .catch(() => {})
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      const changeChannel = async (value) => {
+        if (channelState.busy) return
+        const previous = channelState.value
+        setChannelState({ value, busy: true, error: '' })
+        try {
+          const response = await fetch(`${API}/update-channel`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ channel: value }),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body || body.ok === false) {
+            throw new Error(body && body.error ? body.error : `HTTP ${response.status}`)
+          }
+          setChannelState({ value: body.channel || value, busy: false, error: '' })
+          // 新通道查到的应用版本直接刷进状态，不用再手动点「检查」。
+          if (body.app) setData((prev) => (prev ? { ...prev, app: body.app } : prev))
+        } catch (error) {
+          setChannelState({ value: previous, busy: false, error: error && error.message ? error.message : String(error) })
+        }
+      }
       const toggleAutoUpdate = () => {
 
         const next = !autoUpdate
@@ -14966,6 +15032,46 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
               h('div', { className: 'uc-perf' },
 
                 settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate, toggleAutoUpdate)),
+
+                settingRow(t('updateChannel'), t('updateChannelHint'),
+
+                  h('select', {
+
+                    className: 'uc-select',
+
+                    value: channelState.value,
+
+                    disabled: channelState.busy,
+
+                    'aria-label': t('updateChannel'),
+
+                    onChange: (event) => changeChannel(event.target.value),
+
+                  },
+
+                    h('option', { value: 'auto' }, t('updateChannelAuto')),
+
+                    h('option', { value: 'stable' }, t('updateChannelStable')),
+
+                    h('option', { value: 'nightly' }, t('updateChannelNightly')),
+
+                    h('option', { value: 'develop' }, t('updateChannelDevelop')),
+
+                  ),
+
+                ),
+
+                channelState.error
+
+                  ? h('p', { className: 'uc-note uc-note-warn' }, channelState.error)
+
+                  : null,
+
+                channelState.value === 'develop'
+
+                  ? h('p', { className: 'uc-note uc-note-warn' }, t('updateChannelDevelopWarn'))
+
+                  : null,
 
               ),
 

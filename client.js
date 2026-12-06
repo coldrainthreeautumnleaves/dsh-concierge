@@ -9807,8 +9807,25 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 /* 功能总开关卡片：放在每个功能页最上面。开着时左侧一条强调色，关着时整张卡片
    降低饱和度，让「这个功能现在不生效」一眼能看出来。 */
 .uc-feature-master { position: relative; }
-.uc-feature-master::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--dsw-alias-state-business-primary, #4f46e5); opacity: .85; }
-.uc-feature-master[data-on="0"]::before { background: var(--dsw-alias-label-tertiary); opacity: .5; }
+/* 左侧那条竖线：缩进到卡片内侧，两端不碰圆角；颜色走半透明，不当成「选中边框」。
+   关掉时换成更淡的灰，只提示「不生效」，不抢视线。 */
+.uc-feature-master::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 22px;
+  bottom: 22px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--dsw-alias-state-business-primary, #4f46e5);
+  opacity: .38;
+}
+.uc-feature-master[data-on="0"]::before { background: var(--dsw-alias-label-tertiary); opacity: .28; }
+/* 竖线缩进去了，标题和正文也要跟着让开，否则文字压在线上。
+   这里必须带上 .uc-card 提高权重：通用的 .uc-perf { padding: 4px 16px 16px }
+   写在后面，同权重会把它整个覆盖掉。 */
+.uc-feature-master.uc-card .uc-card-head { padding-left: 30px; }
+.uc-feature-master.uc-card .uc-perf { padding-left: 30px; }
 .uc-feature-master[data-on="0"] { background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--dsw-alias-label-primary)); }
 .uc-note-warn { color: var(--dsw-alias-state-warn-primary, #b45309); }
 .uc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); font-size: var(--uc-fs-body); }

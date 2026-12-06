@@ -8231,8 +8231,6 @@ window.addEventListener('resize', () => {
       featureMasterOffHint: '总开关关着：下面这些设置现在都不生效，改了也不会起作用。打开上面的开关才会真正启用。',
 
 
-      featuresOffBanner: '「提示词与记忆」总开关关着：下面这些内容不会拼进对话，也不会检索知识库。要生效请打开上面的开关。',
-
       tabAbout: '关于',
 
       aboutTitle: '关于',
@@ -9057,8 +9055,6 @@ window.addEventListener('resize', () => {
 
       featureMasterOffHint: 'Master switch is off: nothing below takes effect right now. Turn the switch on to actually enable this feature.',
 
-
-      featuresOffBanner: 'The Prompts and memory master switch is off: nothing here reaches the conversation and the knowledge base is not searched. Turn the switch above on.',
 
       tabAbout: 'About',
 
@@ -11698,11 +11694,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         return pcard('auto-memory', t('autoMemoryTitle'), h('span', { className: 'uc-chip' }, featureOff ? t('autoMemoryBlocked') : enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
           h('p', { className: 'uc-note' }, t('autoMemoryHint', { n: state.idleMinutes || 30 })),
 
-          // 总开关关着时，这张卡片里的开关就算显示「开」也不会执行 —— 说清楚。
-          featureOff
-            ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, t('featuresOffBanner'))
-            : null,
-
           ready
             ? null
             : h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, t('autoMemoryNoModel')),
@@ -12416,11 +12407,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           title: t('featuresPrompts'),
           hint: t('featuresPromptsHint'),
         }),
-        // 总开关关着时再补一条：下面这些内容每轮都不会进对话。
-        featureOff
-          ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
-              h('span', null, t('featuresOffBanner')))
-          : null,
         // 总开关关着时下面整块收起：只剩「打开上面的开关才会真正启用」。
         h('div', { className: 'uc-stack', hidden: featureOff },
         renderTemplateCard(),
@@ -16355,7 +16341,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           : null,
 
-        tab === 'look' ? h('section', { className: 'uc-card' },
+        tab === 'look' ? h(FeaturePage, { t, featureKey: 'look', key: 'look-typer' }, h('section', { className: 'uc-card' },
 
           h('div', { className: 'uc-card-head' },
 
@@ -16429,7 +16415,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           ),
 
-        ) : null,
+        )) : null,
 
         // 版本信息不折叠：版本号和入口是这一页最常看的东西，藏进折叠等于没有
 

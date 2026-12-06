@@ -12469,6 +12469,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         // 总开关关着时下面整块收起：只剩「打开上面的开关才会真正启用」。
         h('div', { className: 'uc-stack', hidden: featureOff },
         renderTemplateCard(),
+        // 自定义提示词这一块。
+        //
+        // 这里原来漏了这一行：renderKindCard 只被 memory 调了一次，于是
+        // 「全局记忆」在、「自定义提示词」不在 —— 数据明明存着（prompts.json
+        // 里有一条），也真的每轮注入进系统提示词了，但界面上看不到，也没法删。
+        // 卡片是按 kind 渲染的，两块的实现完全一样，少一次调用就少一整块。
+        renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
         renderInjectCard(),
         renderAutoMemoryCard(),

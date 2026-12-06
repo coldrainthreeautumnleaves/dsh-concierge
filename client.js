@@ -22,6 +22,69 @@ window.__ModuleLoader__.load({
 
     const API = '/dsh-concierge'
 
+    /* 功能总开关的客户端镜像。
+     *
+     * 宿主那份（features.json）是唯一真值，这里只缓存它，供各个 install / apply
+     * 函数同步判断。默认全关：还没读到宿主之前，一律当关处理 —— 宁可不生效，
+     * 也不要在用户没开的时候先把样式和监听挂上去。
+     *
+     * 关掉之后的动作分两种：
+     *   - 挂上去的东西要撤干净（样式表、全屏节点、观察器、定时器）；
+     *   - 撤不掉的（已经注册的 rAF）要自己判断开关，不再产出。 */
+    const features = { look: false, prompts: false, perf: false }
+    let featuresReady = false
+    const featureListeners = new Set()
+
+    function featureOn(key) {
+      return featuresReady === true && features[key] === true
+    }
+
+    function featureUpdate(patch) {
+      let changed = false
+      for (const key of ['look', 'prompts', 'perf']) {
+        if (typeof patch[key] === 'boolean' && features[key] !== patch[key]) {
+          features[key] = patch[key]
+          changed = true
+        }
+      }
+      if (!changed) return
+      for (const listener of [...featureListeners]) {
+        try {
+          listener()
+        } catch {
+          /* 一个监听出错不影响别的 */
+        }
+      }
+    }
+
+    async function loadFeatures() {
+      try {
+        const response = await fetch(`${API}/features`, { cache: 'no-store' })
+        const body = await response.json()
+        if (body && body.ok) {
+          featuresReady = true
+          featureUpdate(body)
+        }
+      } catch {
+        /* 读不到就保持全关 */
+      }
+    }
+
+    async function saveFeatures(patch) {
+      const response = await fetch(`${API}/features`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body || body.ok === false) {
+        throw new Error(body && body.error ? body.error : `HTTP ${response.status}`)
+      }
+      featuresReady = true
+      featureUpdate(body)
+      return body
+    }
+
     // Present only inside the Desktop shell (dsh-app://app); Web has no native updater.
 
     const DESKTOP_UPDATES = (() => {
@@ -1897,6 +1960,18 @@ html[data-dsh-glass="1"] [data-composer-dock] > * {
 
     }
 
+    // 外观总开关关掉时把这张表整张撤掉：留着它等于 90KB 的规则一直挂在页面上，
+    // 只是靠属性门控不生效 —— 用户说的「没开却还在」就是这一类。
+    function removeLookCss() {
+
+      if (typeof document === 'undefined') return
+
+      const style = document.getElementById('dsh-concierge-look-css')
+
+      if (style) style.remove()
+
+    }
+
     // 宿主在启动过程中还会往 head 里追加样式表，追加在后面的同权重规则会赢。
 
     // 每次应用外观时把这张表挪到 head 末尾，保证玻璃/留边的规则始终压在上面。
@@ -2076,7 +2151,23 @@ function startFpsProbe() {
     // 场景壁纸没有 <video>，帧率由 iframe 每秒推上来。有就一并报出来 ——
     // 「界面多少帧 / 壁纸多少帧」这一对数字是判断瓶颈的唯一依据。
     if (web === null && sceneFpsForProbe >= 0) web = Math.round(sceneFpsForProbe)
-    console.log('[concierge:fps] ui=' + ui + ' web=' + (web === null ? '—' : web) + ' cap=' + capped + ' paused=' + (video ? video.paused : '—'))
+    /* 没有视频、也没有场景在跑，说明探针已经没东西可量了 —— 自己停。
+     *
+     * 以前只有「视频被移除」「场景被卸载」两条路会停它；切到图片壁纸、或者
+     * 干脆关掉壁纸时两条都不触发，于是它在后台一直申请动画帧、每 5 秒往控制台
+     * 打一行。用户用静态壁纸也会看到这行日志，像插件在偷跑。 */
+    // 只摘计时器，不 cancelAnimationFrame：report 自己就是那个 timer，而 probe.stop
+    // 里会清同一个句柄，在这里调它会把「清自己」这件事做重。
+    if (!video && sceneFpsForProbe < 0) {
+      probe.alive = false
+      try { clearTimeout(probe.timer) } catch { /* 已经清过 */ }
+      try { window.cancelAnimationFrame(probe.raf) } catch { /* 已经取消 */ }
+      return
+    }
+    // 日志只在性能总开关开着时才打。
+    if (featureOn('perf')) {
+      console.log('[concierge:fps] ui=' + ui + ' web=' + (web === null ? '—' : web) + ' cap=' + capped + ' paused=' + (video ? video.paused : '—'))
+    }
     probe.frames = 0
     probe.webFrames = 0
     probe.last = now
@@ -3662,6 +3753,12 @@ function measurePageFps(ms, done) {
 
         document.body.appendChild(root)
 
+      } else if (!root.isConnected) {
+
+        // 之前被「外观关闭」摘掉过：节点还在内存里但已经不在文档上，重新挂回去。
+
+        document.body.appendChild(root)
+
       }
 
       // 颗粒已经并进壁纸层自己的背景里（见 --dsh-grain），不再单独建元素：
@@ -3714,7 +3811,8 @@ window.addEventListener('resize', () => {
 
       if (typeof document === 'undefined') return
 
-      if (perf.noAnim) document.documentElement.dataset.dshNoanim = '1'
+      // 总开关关着时，小开关一律不生效（属性也不挂）。
+      if (featureOn('perf') && perf.noAnim) document.documentElement.dataset.dshNoanim = '1'
 
       else delete document.documentElement.dataset.dshNoanim
 
@@ -3726,7 +3824,7 @@ window.addEventListener('resize', () => {
 
       if (typeof document === 'undefined') return
 
-      if (perf.offscreen) document.documentElement.dataset.dshOffscreen = '1'
+      if (featureOn('perf') && perf.offscreen) document.documentElement.dataset.dshOffscreen = '1'
 
       else delete document.documentElement.dataset.dshOffscreen
 
@@ -3745,6 +3843,16 @@ window.addEventListener('resize', () => {
       style.textContent = PERF_CSS
 
       document.head.appendChild(style)
+
+    }
+
+    function removePerfCss() {
+
+      if (typeof document === 'undefined') return
+
+      const style = document.getElementById('dsh-concierge-perf-css')
+
+      if (style) style.remove()
 
     }
 
@@ -3810,6 +3918,59 @@ window.addEventListener('resize', () => {
 
       document.head.appendChild(style)
 
+    }
+
+    /* 功能总开关的唯一出口。
+     *
+     * 三个功能各自的「挂上去」和「撤下来」都在这里配对写好，别处不要再零散地
+     * 判断开关 —— 零散的判断正是以前「关了还在跑」的来源。
+     *
+     * 每条规则都是幂等的：开着就装（已装则不动），关着就拆（没装则无事）。 */
+    function applyFeatureState() {
+      if (typeof document === 'undefined') return
+
+      /* ---- 外观 ---- */
+      if (featureOn('look')) {
+        installLookCss()
+        ensureGlassNodes()
+        if (lookCtx) applyLook()
+        applyWallpaper()
+      } else {
+        removeLookCss()
+        // 全屏壁纸层和磨砂条直接摘出文档，而不是留着用 display:none 藏着。
+        const glass = document.getElementById('dsh-concierge-glass')
+        if (glass && glass.parentNode) glass.parentNode.removeChild(glass)
+        if (lookCtx) applyLook()
+      }
+
+      /* ---- 性能 ---- */
+      if (featureOn('perf')) {
+        installPerfCss()
+        startLongTasks()
+      } else {
+        removePerfCss()
+        stopLongTasks()
+      }
+      applyNoAnim()
+      applyOffscreen()
+      applyPerfMode()
+
+      /* ---- 提示词 / 知识库 / 自动记忆 ----
+         宿主那边已经按同一个开关门控了；客户端这边只需要把界面上的相关面板
+         重新渲染一遍，让用户看到「总开关关着，下面这些都不生效」。 */
+      promptsFeatureUpdate()
+    }
+
+    const promptsFeatureListeners = new Set()
+
+    function promptsFeatureUpdate() {
+      for (const listener of [...promptsFeatureListeners]) {
+        try {
+          listener()
+        } catch {
+          /* 一个监听出错不影响别的 */
+        }
+      }
     }
 
     function readPerfPrefs() {
@@ -4904,7 +5065,10 @@ window.addEventListener('resize', () => {
 
       const root = document.documentElement
 
-      const mode = perf.forced || perf.low ? 'low' : perf.longActive ? 'long' : ''
+      // 总开关关着：不进入任何降级模式，属性也摘掉。
+      const mode = !featureOn('perf')
+        ? ''
+        : perf.forced || perf.low ? 'low' : perf.longActive ? 'long' : ''
 
       if (mode !== writtenPerfAttr) {
 
@@ -4992,25 +5156,48 @@ window.addEventListener('resize', () => {
 
     }
 
+    // 长任务观察器：可以启动也可以停。以前它无条件常驻，用户关掉性能页也还在观察。
+    let longTaskObserver = null
+
     function startLongTasks() {
 
       if (typeof PerformanceObserver === 'undefined') return
 
+      if (longTaskObserver) return
+
       try {
 
-        const observer = new PerformanceObserver((list) => {
+        longTaskObserver = new PerformanceObserver((list) => {
 
           for (const entry of list.getEntries()) longTaskLog.push({ at: Date.now(), d: entry.duration })
 
         })
 
-        observer.observe({ entryTypes: ['longtask'] })
+        longTaskObserver.observe({ entryTypes: ['longtask'] })
 
       } catch {
 
-        /* unsupported */
+        longTaskObserver = null
 
       }
+
+    }
+
+    function stopLongTasks() {
+
+      if (!longTaskObserver) return
+
+      try {
+
+        longTaskObserver.disconnect()
+
+      } catch {
+
+        /* 已经断开 */
+
+      }
+
+      longTaskObserver = null
 
     }
 
@@ -5181,6 +5368,9 @@ window.addEventListener('resize', () => {
       // 面板关着、也没在生成回复时，没有任何东西在动，采样纯属空转。
 
       const wantSampling = () => {
+
+        // 总开关关着：一次都不采样（面板开着也不采）。
+        if (!featureOn('perf')) return false
 
         if (typeof document === 'undefined') return true
 
@@ -7989,6 +8179,28 @@ window.addEventListener('resize', () => {
 
       tabPerf: '性能',
 
+      tabFeatures: '功能开关',
+
+      featuresTitle: '功能开关',
+
+      featuresIntro: '三个功能各有一个总开关，默认全关。关掉之后是真的停：不注入、不检索、不挂样式、不跑定时器，不只是界面上藏起来。改完立刻生效，不用重启。',
+
+      featuresLook: '外观',
+
+      featuresLookHint: '玻璃皮肤、壁纸、主题、字号、圆角窗口。关掉后样式表撤掉、壁纸层从页面移除。',
+
+      featuresPrompts: '提示词与记忆',
+
+      featuresPromptsHint: '把提示词和全局记忆拼进系统提示词、按提问检索知识库、让模型自己写记忆、自动整理对话。关掉后这些全部停止，连对话归档也不写。',
+
+      featuresPerf: '性能',
+
+      featuresPerfHint: '帧率面板、降级模式、屏幕外行跳过、收起动画优化。关掉后不采样、不降级、不观察长任务。',
+
+      featuresSaved: '已保存，立刻生效',
+
+      featuresOffBanner: '「提示词与记忆」总开关关着：下面这些内容不会拼进对话，也不会检索知识库。要生效请到「功能开关」页打开。',
+
       tabAbout: '关于',
 
       aboutTitle: '关于',
@@ -8788,6 +9000,28 @@ window.addEventListener('resize', () => {
       searchScore: 'Score {score}',
 
       tabPerf: 'Performance',
+
+      tabFeatures: 'Features',
+
+      featuresTitle: 'Feature switches',
+
+      featuresIntro: 'One master switch per feature, all off by default. Turning one off really stops it: nothing is injected, retrieved, styled or timed in the background — it is not just hidden from the page. Changes apply immediately, no restart.',
+
+      featuresLook: 'Appearance',
+
+      featuresLookHint: 'Glass skin, wallpaper, theme, font size, window corners. Off removes the stylesheet and takes the wallpaper layer out of the page.',
+
+      featuresPrompts: 'Prompts and memory',
+
+      featuresPromptsHint: 'Merges prompts and global memory into the system prompt, retrieves the knowledge base per question, lets the model write memory, and digests conversations on its own. Off stops all of it, including the conversation archive.',
+
+      featuresPerf: 'Performance',
+
+      featuresPerfHint: 'FPS panel, degrade modes, offscreen row skipping, collapse animation tuning. Off stops sampling, degrading and long-task observation.',
+
+      featuresSaved: 'Saved, active now',
+
+      featuresOffBanner: 'The Prompts and memory master switch is off: nothing here reaches the conversation and the knowledge base is not searched. Turn it on in Features.',
 
       tabAbout: 'About',
 
@@ -10350,6 +10584,14 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
     function PromptsPanelInner(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const loc = props.locale
+      // 「提示词与记忆」总开关关着时，这一页照常能编辑，但每轮都不会生效 ——
+      // 在顶上明说，免得用户改了没反应还以为坏了。
+      const [featureOff, setFeatureOff] = React.useState(!featureOn('prompts'))
+      React.useEffect(() => {
+        const listener = () => setFeatureOff(!featureOn('prompts'))
+        promptsFeatureListeners.add(listener)
+        return () => promptsFeatureListeners.delete(listener)
+      }, [])
       useLocaleRevision(loc)
       const isEn = String(activeLocale(loc) || '').toLowerCase().startsWith('en')
       const stamp = (value) => promptsStamp(value, isEn)
@@ -12080,6 +12322,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         : null
 
       return h('div', { className: 'uc-stack' },
+        // 总开关关着时最上面一条明说：下面这些内容每轮都不会进对话。
+        featureOff
+          ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
+              h('span', null, t('featuresOffBanner')))
+          : null,
         renderTemplateCard(),
         renderKindCard('prompt', t('promptsPromptTitle'), t('promptsPromptHint')),
         renderKindCard('memory', t('promptsMemoryTitle'), t('promptsMemoryHint')),
@@ -12165,6 +12412,69 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
      *   settingRow          通用行组件
      *   switchControl       通用开关组件
      */
+    /* 「功能开关」页。
+     *
+     * 三个大功能各一个总开关。关掉之后不是「界面上藏起来」，而是宿主和客户端
+     * 两边都真的停：
+     *   - 外观：撤掉样式表、把全屏壁纸层从文档里摘掉、清掉 data-dsh-*；
+     *   - 提示词：不拼系统提示词、不检索知识库、不注册两个写入工具、自动记忆
+     *     不蒸馏也不归档；
+     *   - 性能：不装性能样式、不停观察长任务、不采样、不降级、帧率探针不再打日志。
+     *
+     * 默认全关。这里的开关直接写宿主的 features.json，改完立刻生效，不用重启。 */
+    function FeaturesTab(props) {
+      const { t, settingRow, switchControl } = props
+      const [state, setState] = React.useState({ ready: false, look: false, prompts: false, perf: false })
+      const [busy, setBusy] = React.useState(null)
+      const [notice, setNotice] = React.useState(null)
+
+      React.useEffect(() => {
+        let alive = true
+        fetch(`${API}/features`, { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((body) => {
+            if (alive && body && body.ok) setState({ ready: true, look: body.look, prompts: body.prompts, perf: body.perf })
+          })
+          .catch(() => {
+            /* 读不到就保持全关 */
+          })
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      const toggle = (key) => async () => {
+        if (busy !== null) return
+        setBusy(key)
+        setNotice(null)
+        try {
+          const next = await saveFeatures({ [key]: !state[key] })
+          setState({ ready: true, look: next.look, prompts: next.prompts, perf: next.perf })
+          setNotice({ kind: 'ok', text: t('featuresSaved') })
+        } catch (error) {
+          setNotice({ kind: 'err', text: error && error.message ? error.message : String(error) })
+        } finally {
+          setBusy(null)
+        }
+      }
+
+      return [
+        h('section', { className: 'uc-card', key: 'features-switches' },
+          h('div', { className: 'uc-card-head' }, h('h3', { className: 'uc-card-title' }, t('featuresTitle'))),
+          h('div', { className: 'uc-card-body' },
+            h('p', { className: 'uc-note' }, t('featuresIntro')),
+            settingRow(t('featuresLook'), t('featuresLookHint'), switchControl(state.look, toggle('look'))),
+            settingRow(t('featuresPrompts'), t('featuresPromptsHint'), switchControl(state.prompts, toggle('prompts'))),
+            settingRow(t('featuresPerf'), t('featuresPerfHint'), switchControl(state.perf, toggle('perf'))),
+            notice
+              ? h('div', { className: 'uc-notice uc-notice-inline ' + (notice.kind === 'ok' ? 'uc-notice-ok' : 'uc-notice-err') },
+                  h('span', null, notice.text))
+              : null,
+          ),
+        ),
+      ]
+    }
+
     function PerfTab(props) {
       const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl } = props
       return [
@@ -14200,7 +14510,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 // 它的渲染代码还在下面（tab === 'about' 那几个分支），但 tab 永远不会
 // 等于 'about'，所以那些分支永远不执行。留着是因为删 JSX 分支容易把
 // 括号搞坏（试过两次，都把维护中心弄白屏了），等抽标签页时一起清掉。
-const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
+const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'features']
 
       // 外部插件注册进来的标签。没注册就是空数组，界面上不多任何东西。
       const extTabs = [...EXT_TABS.values()].sort((a, b) => a.order - b.order)
@@ -14284,6 +14594,8 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
           tabButton('prompts', t('tabPrompts')),
 
           tabButton('perf', t('tabPerf')),
+
+          tabButton('features', t('tabFeatures')),
 
 
           // 外部插件注册的标签。它们随时可能注册或撤销，所以每次渲染都从
@@ -15878,6 +16190,8 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           : null,
 
+        tab === 'features' ? h(FeaturesTab, { t, settingRow, switchControl }) : null,
+
         tab === 'perf' ? h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl }) : null,
 
 
@@ -17316,13 +17630,13 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
         readLookPrefs()
 
-        installPerfCss()
+        // 功能总开关先读宿主那份，再决定挂什么。读不到时按全关处理。
+        // 开关一变（无论从哪个标签页改的），统一走 applyFeatureState 重新装 / 拆。
+        featureListeners.add(() => applyFeatureState())
+
+        void loadFeatures().then(() => applyFeatureState())
 
         installComposerCss()
-
-        installLookCss()
-
-        ensureGlassNodes()
 
         lookCtx = ctx
 
@@ -17340,8 +17654,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
         applyOffscreen()
 
-        startLongTasks()
-
+        // 长任务观察器不再无条件启动：它归功能总开关「性能」管，见 applyFeatureState()。
         startPerfMonitor()
 
         installResizeShield()

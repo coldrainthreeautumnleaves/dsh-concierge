@@ -31,7 +31,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -79,6 +79,73 @@ const DATA_DIR = path.join(DSH_HOME, 'dsh-concierge')
 
 // 老位置：只在迁移时用一次。
 const LEGACY_DATA_DIR = path.join(DSH_HOME, 'profiles', 'desktop', 'data', 'dsh-concierge')
+
+/* ------------------------------------------------------------ features -- */
+
+/* 功能总开关。
+ *
+ * 以前 features.json 就摆在那儿，但没有任何一行代码读它 —— 界面上写着「外观 /
+ * 提示词 / 性能」三个开关，实际一个都没接线。用户关掉之后，注入照做、检索照跑、
+ * 样式照挂，看起来像「没开却泄露了」。
+ *
+ * 现在它是真的：
+ *   - 文件不存在 → 全部关闭（新装即全关，不偷偷干活）；
+ *   - 读失败 → 全部关闭（宁可不动，也不要半开）；
+ *   - 每次读都重新读盘，改完立刻生效，不用重启。
+ *
+ * 旧版本写进来的 {"look":true,"prompts":true,"perf":true} 是「默认全开」时代
+ * 留下的，用户从没点过任何一个开关，不该被当成用户的选择。所以只在文件里明确
+ * 带 version:2 时才信任文件内容，否则按全关处理并补写一份 v2 文件。 */
+const FEATURES_FILE = path.join(DATA_DIR, 'features.json')
+const FEATURE_KEYS = ['look', 'prompts', 'perf']
+const FEATURES_ALL_OFF = Object.freeze({ look: false, prompts: false, perf: false })
+
+let featuresCache = { ...FEATURES_ALL_OFF }
+let featuresCacheAt = 0
+
+function normalizeFeatures(value) {
+  const next = { ...FEATURES_ALL_OFF }
+  if (value && typeof value === 'object') {
+    for (const key of FEATURE_KEYS) {
+      if (typeof value[key] === 'boolean') next[key] = value[key]
+    }
+  }
+  return next
+}
+
+function readFeaturesSync() {
+  try {
+    if (!existsSync(FEATURES_FILE)) return { ...FEATURES_ALL_OFF }
+    const parsed = JSON.parse(readFileSync(FEATURES_FILE, 'utf8'))
+    if (!parsed || parsed.version !== 2) return { ...FEATURES_ALL_OFF }
+    return normalizeFeatures(parsed)
+  } catch {
+    return { ...FEATURES_ALL_OFF }
+  }
+}
+
+/** 当前功能开关。带 500ms 缓存，避免每轮系统提示词都读一次盘。 */
+function features() {
+  const now = Date.now()
+  if (now - featuresCacheAt > 500) {
+    featuresCache = readFeaturesSync()
+    featuresCacheAt = now
+  }
+  return featuresCache
+}
+
+function featureOn(key) {
+  return features()[key] === true
+}
+
+async function writeFeatures(patch) {
+  const next = normalizeFeatures({ ...features(), ...(patch || {}) })
+  await mkdir(DATA_DIR, { recursive: true })
+  await writeFile(FEATURES_FILE, JSON.stringify({ version: 2, ...next }, null, 2) + '\n', 'utf8')
+  featuresCache = next
+  featuresCacheAt = Date.now()
+  return next
+}
 
 /* 把老位置的数据搬到新位置。同步做，因为 apply 之后马上就有路由会读它。
  *
@@ -210,6 +277,8 @@ async function handleAutoMemoryStatus(request, response) {
     sendNodeJson(response, {
       ok: true,
       enabled: store.enabled !== false,
+      // 总开关关着时，界面上的自动记忆即使显示「开」也不会执行 —— 一并告诉页面。
+      featureOff: !featureOn('prompts'),
       idleMinutes: readIdleMinutes(store),
       maxTurns: readMaxTurns(store),
       defaults: { idleMinutes: AUTO_MEMORY_IDLE_MINUTES, maxTurns: AUTO_MEMORY_MAX_TURNS },
@@ -394,6 +463,7 @@ async function handleAutoMemorySave(request, response) {
     sendNodeJson(response, {
       ok: true,
       enabled: next.enabled !== false,
+      featureOff: !featureOn('prompts'),
       idleMinutes: readIdleMinutes(next),
       maxTurns: readMaxTurns(next),
     }, 200)
@@ -459,8 +529,10 @@ const KB_TEXT_MAX = 8_000_000
 // A GitHub token raises the anonymous 60 requests/hour to 5,000. It can come
 // from the environment or from the settings file the page writes.
 let storedToken = null
-// Whether safe-launch.cmd should fall back to safe mode when the app crashes.
-let safeModeAuto = true
+// 启动失败时是否自动进安全模式（只留官方插件）。
+// 默认关：自动摘掉第三方插件是不打招呼的破坏性动作，得用户自己打开。
+// 设置文件里明确写了 true/false 才认，没有就按关处理。
+let safeModeAuto = false
 
 async function readSettings() {
   try {
@@ -646,7 +718,29 @@ const CMD_WRAPPER = (script) => `@echo off\r\nwscript.exe "%~dp0${String(script)
 // Silent twin of the .cmd wrappers: window style 0 hides the console entirely.
 const VBS_WRAPPER = (script) => `Set shell = CreateObject("WScript.Shell")\r\nSet fso = CreateObject("Scripting.FileSystemObject")\r\ndir = fso.GetParentFolderName(WScript.ScriptFullName)\r\nshell.Run "powershell -NoProfile -ExecutionPolicy Bypass -File """ & dir & "\\${script}"" -Silent", 0, False\r\n`
 
-async function writeSafeModeScripts() {
+/* 安全模式脚本：只在需要时写一次。
+ *
+ * 这几个脚本是应用起不来时唯一的救急手段，所以必须留在磁盘上；但以前每次启动
+ * 都重写一遍（9 个文件，还带 PowerShell），纯属多余。现在只在「脚本不存在」或
+ * 「安全模式开关变了」时写。 */
+const SAFE_SCRIPTS_STAMP = path.join(SAFE_DIR, '.safe-scripts.json')
+
+async function safeScriptsCurrent(mode) {
+  try {
+    const stamp = JSON.parse(await readFile(SAFE_SCRIPTS_STAMP, 'utf8'))
+    if (stamp.mode !== mode) return false
+    for (const name of ['safe-mode.ps1', 'restore-mode.ps1', 'safe-launch.ps1', 'safe-mode.vbs']) {
+      if (!existsSync(path.join(SAFE_DIR, name))) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function writeSafeModeScripts(force = false) {
+  const mode = safeModeAuto ? 'auto' : 'plain'
+  if (!force && await safeScriptsCurrent(mode)) return
   try {
     await mkdir(SAFE_DIR, { recursive: true })
     // A BOM keeps Windows PowerShell 5.1 from reading the Chinese text as ANSI.
@@ -664,6 +758,7 @@ async function writeSafeModeScripts() {
     await writeFile(path.join(SAFE_DIR, 'safe-launch.vbs'), VBS_WRAPPER('safe-launch.ps1'), 'utf8')
     await writeFile(path.join(SAFE_DIR, 'safe-mode.vbs'), VBS_WRAPPER('safe-mode.ps1'), 'utf8')
     await writeFile(path.join(SAFE_DIR, 'restore-mode.vbs'), VBS_WRAPPER('restore-mode.ps1'), 'utf8')
+    await writeFile(SAFE_SCRIPTS_STAMP, JSON.stringify({ mode, at: new Date().toISOString() }), 'utf8')
   } catch {
     /* best effort */
   }
@@ -756,10 +851,36 @@ export function apply(ctx) {
   const bootGuard = { status: 'unknown', disabled: [], checked: false }
 
   void (async () => {
+    // 先把设置读出来：safeModeAuto 决定这次要不要自动降级，而它存在设置文件里。
+    await readSettings()
     const prev = await readGuard()
     const now = Date.now()
     const unfinished = Boolean(prev.pendingAt) && (!prev.cleanAt || prev.cleanAt < prev.pendingAt)
     const streak = unfinished ? (Number(prev.crashStreak) || 0) + 1 : 0
+
+    /* 自动降级默认关。
+     *
+     * 以前只要上次启动没走完（强退、任务管理器结束、断电都算），下次启动就把
+     * 所有第三方插件从 profile 里摘掉 —— 不弹窗、不确认，用户只会觉得「插件
+     * 莫名其妙全没了」。
+     *
+     * 现在默认只记一条日志，不碰 profile。要自动降级得自己在维护中心把
+     * 「启动失败自动进安全模式」打开。 */
+    if (unfinished && !safeModeAuto) {
+      bootGuard.status = 'clean'
+      await bootLog(`previous start did not finish #${streak}; auto safe mode is off, leaving the profile alone`)
+      await writeGuard({ pendingAt: now, cleanAt: 0, crashStreak: 0 })
+      bootGuard.checked = true
+      const timer = setTimeout(() => {
+        void (async () => {
+          const cur = await readGuard()
+          await writeGuard({ pendingAt: cur.pendingAt || now, cleanAt: Date.now(), crashStreak: 0 })
+          if (bootGuard.status === 'clean') await bootLog('start ok')
+        })()
+      }, BOOT_STABLE_MS)
+      if (typeof timer.unref === 'function') timer.unref()
+      return
+    }
 
     if (unfinished && streak >= 1) {
       bootGuard.status = 'recovering'
@@ -987,6 +1108,16 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handleSettings(request, response)),
     }),
     'dsh-concierge: settings route',
+  )
+
+  // 功能总开关：GET 读当前值，POST { look?, prompts?, perf? } 改任意一个。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/features`,
+      handler: withGuard(ctx, (request, response) => handleFeatures(request, response)),
+    }),
+    'dsh-concierge: features route',
   )
 
   ctx.effect(
@@ -1570,6 +1701,30 @@ function normalizeSourceRepo(input) {
   const bare = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(text)
   if (bare) return `${bare[1]}/${bare[2]}`
   return null
+}
+
+async function handleFeatures(request, response) {
+  try {
+    if (request.method === 'GET') {
+      sendNodeJson(response, { ok: true, ...features() }, 200)
+      return
+    }
+    if (request.method !== 'POST') {
+      response.statusCode = 405
+      response.setHeader('allow', 'GET, POST')
+      response.end()
+      return
+    }
+    const body = await readNodeJson(request)
+    const patch = {}
+    for (const key of FEATURE_KEYS) {
+      if (body && typeof body[key] === 'boolean') patch[key] = body[key]
+    }
+    const next = await writeFeatures(patch)
+    sendNodeJson(response, { ok: true, ...next }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+  }
 }
 
 async function handleSettings(request, response) {
@@ -4653,6 +4808,23 @@ async function runStartupCheck(ctx) {
     if (!pm || typeof pm.listPlugins !== 'function') return
     const plugins = await pm.listPlugins()
     const failed = plugins.filter((row) => row && row.fiberPhase === 'failed' && names.includes(row.moduleName))
+
+    /* 只记录，不自动禁用。
+     *
+     * 以前这里发现上次更新过的插件启动失败，就默默 setPluginEnabled(false) ——
+     * 用户只会看到「我的插件被关了」。现在默认只把失败的名字写进 pending.json，
+     * 由维护中心提示用户自己决定；要自动禁用得先把「启动失败自动进安全模式」
+     * 打开（safeModeAuto）。 */
+    if (!safeModeAuto) {
+      await writeFile(PENDING_FILE, JSON.stringify({
+        checkedAt: Date.now(),
+        failed: failed.map((row) => row.moduleName),
+        disabled: [],
+        autoDisabled: false,
+      }), 'utf8')
+      return
+    }
+
     const disabled = []
     for (const row of failed) {
       try {
@@ -4662,7 +4834,7 @@ async function runStartupCheck(ctx) {
         /* leave it; the next start reports the same failure */
       }
     }
-    await writeFile(PENDING_FILE, JSON.stringify({ checkedAt: Date.now(), disabled }), 'utf8')
+    await writeFile(PENDING_FILE, JSON.stringify({ checkedAt: Date.now(), disabled, autoDisabled: true }), 'utf8')
   } catch {
     /* the self-check is best effort */
   }
@@ -6555,9 +6727,13 @@ async function handleInjectPreview(request, response) {
       readEnabledEntries(MEMORY_FILE),
     ])
     const measured = String(text || '')
+    // 让页面能直接说清「这次注入了多少条、省略了多少条」，而不是等用户自己发现记忆变少了。
+    const omittedMatch = /已省略 (\d+) 条/.exec(measured)
     sendNodeJson(response, {
       ok: true,
+      featureOff: !featureOn('prompts'),
       chars: measured.length,
+      omitted: omittedMatch ? Number(omittedMatch[1]) : 0,
       budget: USER_CONTEXT_MAX_CHARS,
       kbMaxChars: KB_INJECT_MAX_CHARS,
       prompts: {
@@ -7387,6 +7563,9 @@ async function buildUserContextText() {
       entries: group.items.map((item) => ({
         name: item.name || '未命名',
         body: `### ${item.name || '未命名'}\n${applySystemVariables(item.text.trim())}`,
+        // 排序依据：越近改过的越该留下。没有 updatedAt 的排最后（当 0 处理）。
+        updatedAt: Date.parse(item.updatedAt || '') || 0,
+        order: Number.isFinite(Number(item.order)) ? Number(item.order) : 0,
       })),
     }))
   const totalWeight = measured.reduce((sum, group) => sum + group.entries.reduce((n, e) => n + e.body.length, 0), 0)
@@ -7394,24 +7573,38 @@ async function buildUserContextText() {
 
   const blocks = []
   const omitted = []
+  let keptTotal = 0
+
   for (const group of measured) {
     const weight = group.entries.reduce((n, e) => n + e.body.length, 0)
     // 按权重分预算，留一点给标题和说明；每组至少给 800 字，否则短组会被长组挤没。
     const share = totalWeight > 0 ? Math.max(800, Math.floor((budget - 400) * (weight / totalWeight))) : budget
+
+    /* 超预算时先丢哪条？
+     *
+     * 以前是按 order 顺序往下加，加到超了就丢后面的 —— 丢的是「排在后面」的，
+     * 跟重要程度没关系，用户看到的就是「前面的还记得，后面的全忘了」。
+     *
+     * 现在按「最近改过的优先」挑：先按 updatedAt 从新到旧排，同等新的按 order，
+     * 能装下的先装，装不下的才记进 omitted。 */
+    const ranked = group.entries.slice().sort((a, b) => (b.updatedAt - a.updatedAt) || (a.order - b.order))
     const kept = []
     let used = 0
-    for (const entry of group.entries) {
+    for (const entry of ranked) {
       if (used + entry.body.length > share) {
         omitted.push(entry.name)
         continue
       }
-      kept.push(entry.body)
+      kept.push(entry)
       used += entry.body.length
     }
     if (kept.length === 0) continue
+    // 装进去的仍按用户排好的顺序展示，免得记忆块里前后颠倒。
+    kept.sort((a, b) => a.order - b.order)
     blocks.push(group.heading)
     blocks.push(group.intro)
-    blocks.push(...kept)
+    blocks.push(...kept.map((entry) => entry.body))
+    keptTotal += kept.length
   }
 
   if (blocks.length === 0) return ''
@@ -7495,7 +7688,9 @@ const AUTO_MEMORY_MAX_CHARS = 24_000
 
 function autoMemoryDefaults() {
   return {
-    enabled: true,
+    // 默认关。自动记忆会在用户不知情的时候把对话整理进知识库、下一轮再注入
+    // 回来，这是「没开却泄露」的主要来源之一。要用就自己点开。
+    enabled: false,
     lastRunAt: '',
     lastResult: '',
     pending: {},
@@ -7735,6 +7930,12 @@ const autoMemoryTimers = new Map()
  * 其实没记，是这类系统最坏的一种失败。
  */
 async function digestSession(sessionId, events, ctx) {
+  // 总开关关着：不蒸馏，也不往 archive/ 写原文。
+  //
+  // 以前是「关掉蒸馏、归档照写」—— 用户以为关了就没事了，其实整段对话还在
+  // 被抄一份到磁盘上。关了就该一个字节都不落。
+  if (!featureOn('prompts')) return { ok: true, skipped: 'feature-off' }
+
   const turns = turnsFromEvents(events)
   if (!turns.length) return { ok: true, skipped: 'no-turns' }
 
@@ -7742,16 +7943,16 @@ async function digestSession(sessionId, events, ctx) {
   const transcript = renderTurns(slice)
   if (!transcript.trim()) return { ok: true, skipped: 'empty' }
 
-  // 先归档：不管蒸不蒸得成，原文都要留。
+  const store = await readAutoMemory()
+  if (!store.enabled) return { ok: true, skipped: 'disabled' }
+
+  // 归档只在「用户真的开了自动记忆」时才写。
   await appendArchive({
     at: new Date().toISOString(),
     sessionId,
     turns: slice.length,
     transcript,
   })
-
-  const store = await readAutoMemory()
-  if (!store.enabled) return { ok: true, skipped: 'disabled' }
 
   const result = await distillTranscript(transcript, ctx)
   if (!result.ok) {
@@ -7801,6 +8002,8 @@ async function digestSession(sessionId, events, ctx) {
  * 每次动静都重置计时器 —— 用户还在聊就说明这段没结束，现在蒸等于蒸半截。
  */
 function touchAutoMemory(ctx, session, events) {
+  // 总开关关着：连静默计时器都不挂，等于整个自动记忆不存在。
+  if (!featureOn('prompts')) return
   const sessionId = session && session.id ? String(session.id) : ''
   if (!sessionId) return
 
@@ -8182,12 +8385,15 @@ function installConciergeTools(ctx) {
 function registerConversationWiring(ctx) {
   if (!ctx || typeof ctx.on !== 'function') return
   wiringLogger = ctx.logger || null
-  installConciergeTools(ctx)
+  // 总开关关着就不注册两个写入工具：模型连调都调不到，不只是「调了不生效」。
+  if (featureOn('prompts')) installConciergeTools(ctx)
 
   // ① 系统提示词：先让宿主把别人（人设、记忆框架）的内容组装完，再往 sections 里加自己那段。
   try {
     ctx.on('system-prompt/assemble', async (assembly, context, next) => {
       const result = await next()
+      // 总开关关着：一个字节都不拼，连读盘都省掉。
+      if (!featureOn('prompts')) return result
       try {
         const text = await buildUserContextText()
         noteHealthOk()
@@ -8237,6 +8443,8 @@ function registerConversationWiring(ctx) {
     const injectedTurns = new Map()
     ctx.on('agent/pre-step', async (payload, next) => {
       const decision = await next()
+      // 总开关关着：不检索、不注入、也不记去重表。
+      if (!featureOn('prompts')) return decision
       try {
         if (!decision || decision.kind !== 'enter') return decision
         if (!payload || payload.step !== 1) return decision

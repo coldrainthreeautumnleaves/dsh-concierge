@@ -12565,19 +12565,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       )
     }
     function PerfTab(props) {
-      const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl } = props
+      const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl } = props
       return [
-        /* 段 0：本页总开关 */
-        h(FeatureMasterRow, {
-          key: 'perf-master',
-          t,
-          settingRow,
-          switchControl,
-          featureKey: 'perf',
-          title: t('featuresPerf'),
-          hint: t('featuresPerfHint'),
-        }),
-        /* 段 1 */
+        /* 总开关不在这里：由外面单独渲染，否则一关会把自己也藏起来。 */
         h('section', { className: 'uc-card' },
         
                   h('div', { className: 'uc-card-head' },
@@ -14949,6 +14939,20 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           : null,
 
+        // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
+        tab === 'update'
+          ? h('section', { className: 'uc-card' },
+              h('div', { className: 'uc-card-head' },
+                h('div', { className: 'uc-card-title' }, t('safetyTitle')),
+              ),
+              h('div', { className: 'uc-perf' },
+                settingRow(t('safeModeAuto'), t('safeModeAutoHint'), switchControl(
+                  Boolean(tokenState && tokenState.safeModeAuto),
+                  toggleSafeModeAuto,
+                )),
+              ),
+            )
+          : null,
         tab === 'update'
 
           ? h('section', { className: 'uc-card' },
@@ -16311,35 +16315,26 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           : null,
 
-        tab === 'perf' ? h(FeaturePage, { t, featureKey: 'perf', key: 'perf-page' }, h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl })) : null,
-
-
+        // 总开关露在外面：包进 FeaturePage 的话，一关就把开关自己也藏了，再也打不开。
+        tab === 'perf'
+          ? h(FeatureMasterRow, {
+              key: 'perf-master',
+              t,
+              settingRow,
+              switchControl,
+              featureKey: 'perf',
+              title: t('featuresPerf'),
+              hint: t('featuresPerfHint'),
+            })
+          : null,
 
         tab === 'perf'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('safetyTitle')),
-
-              ),
-
-              h('div', { className: 'uc-perf' },
-
-                settingRow(t('safeModeAuto'), t('safeModeAutoHint'), switchControl(
-
-                  Boolean(tokenState && tokenState.safeModeAuto),
-
-                  toggleSafeModeAuto,
-
-                )),
-
-              ),
-
-            )
-
+          ? h(FeaturePage, { t, featureKey: 'perf', key: 'perf-page' },
+              h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl }))
           : null,
+
+
+
 
         tab === 'look' ? h(FeaturePage, { t, featureKey: 'look', key: 'look-typer' }, h('section', { className: 'uc-card' },
 

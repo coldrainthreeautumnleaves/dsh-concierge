@@ -9888,6 +9888,10 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--uc-stroke) 55%, var(--dsw-alias-label-primary)); }
 
+/* 下拉展开的那一列是系统原生渲染的，不继承我们的样式：深色主题下会变成
+   一块亮白底，浅色主题下又是系统灰。给 option 单独上色，跟着主题走。 */
+.uc-select option { background-color: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
+.uc-select optgroup { background-color: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); }
 .uc-select:disabled { opacity: .55; cursor: default; }
 
 .uc-select:focus { border-color: color-mix(in srgb, var(--uc-accent) 60%, var(--uc-stroke)); }

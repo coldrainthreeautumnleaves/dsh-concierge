@@ -10386,6 +10386,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 /* 这四条原来被塞进 BANNER_CSS（按需挂载的横幅样式表），
    没横幅时整段不在 DOM 里，所以它们一直没生效。放回主样式表。 */
 .uc-stack { display: flex; flex-direction: column; gap: 12px; }
+/* hidden 属性必须真的藏住：浏览器默认的 [hidden] { display: none } 权重最低，
+   会被上面那条 display: flex 覆盖，于是 hidden 形同虚设。这里补一条压住它。 */
+.uc-stack[hidden] { display: none !important; }
 
 .uc-note { margin: 0; padding: 12px 20px 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
 

@@ -12447,6 +12447,49 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
      *   settingRow          通用行组件
      *   switchControl       通用开关组件
      */
+    /* 每个功能页自己的总开关。
+     *
+     * 总开关就放在它管的那一页最上面，而不是单独开一页 —— 用户在「性能」页调
+     * 开关时，抬头就能看到这个功能整体开没开。关掉之后这一页下面的开关会变灰，
+     * 点下去也不生效，同时明说「现在调不生效」。
+     *
+     * 开关直接写宿主的 features.json，改完立刻生效，不用重启。 */
+    function FeatureMasterRow(props) {
+      const { t, settingRow, switchControl, featureKey, title, hint } = props
+      const [on, setOn] = React.useState(featureOn(featureKey))
+      const [busy, setBusy] = React.useState(false)
+      const [error, setError] = React.useState('')
+
+      React.useEffect(() => {
+        const listener = () => setOn(featureOn(featureKey))
+        featureListeners.add(listener)
+        return () => featureListeners.delete(listener)
+      }, [featureKey])
+
+      const toggle = async () => {
+        if (busy) return
+        setBusy(true)
+        setError('')
+        try {
+          await saveFeatures({ [featureKey]: !on })
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h('section', { className: 'uc-card uc-feature-master', 'data-on': on ? '1' : '0' },
+        h('div', { className: 'uc-card-head' },
+          h('div', { className: 'uc-card-title' }, t('featureMasterTitle')),
+        ),
+        h('div', { className: 'uc-perf' },
+          settingRow(title, hint, switchControl(on, toggle, busy)),
+          on ? null : h('p', { className: 'uc-note uc-note-warn' }, t('featureMasterOffHint')),
+          error ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, h('span', null, error)) : null,
+        ),
+      )
+    }
     function PerfTab(props) {
       const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl } = props
       return [

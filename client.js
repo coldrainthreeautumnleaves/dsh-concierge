@@ -8179,8 +8179,6 @@ window.addEventListener('resize', () => {
 
       tabPerf: '性能',
 
-      tabFeatures: '功能开关',
-
       featuresTitle: '功能开关',
 
       featuresIntro: '三个功能各有一个总开关，默认全关。关掉之后是真的停：不注入、不检索、不挂样式、不跑定时器，不只是界面上藏起来。改完立刻生效，不用重启。',
@@ -8198,6 +8196,11 @@ window.addEventListener('resize', () => {
       featuresPerfHint: '帧率面板、降级模式、屏幕外行跳过、收起动画优化。关掉后不采样、不降级、不观察长任务。',
 
       featuresSaved: '已保存，立刻生效',
+
+      featureMasterTitle: '这个功能的总开关',
+
+      featureMasterOffHint: '总开关关着：下面这些设置现在都不生效，改了也不会起作用。打开上面的开关才会真正启用。',
+
 
       featuresOffBanner: '「提示词与记忆」总开关关着：下面这些内容不会拼进对话，也不会检索知识库。要生效请到「功能开关」页打开。',
 
@@ -9001,8 +9004,6 @@ window.addEventListener('resize', () => {
 
       tabPerf: 'Performance',
 
-      tabFeatures: 'Features',
-
       featuresTitle: 'Feature switches',
 
       featuresIntro: 'One master switch per feature, all off by default. Turning one off really stops it: nothing is injected, retrieved, styled or timed in the background — it is not just hidden from the page. Changes apply immediately, no restart.',
@@ -9020,6 +9021,11 @@ window.addEventListener('resize', () => {
       featuresPerfHint: 'FPS panel, degrade modes, offscreen row skipping, collapse animation tuning. Off stops sampling, degrading and long-task observation.',
 
       featuresSaved: 'Saved, active now',
+
+      featureMasterTitle: 'Master switch',
+
+      featureMasterOffHint: 'Master switch is off: nothing below takes effect right now. Turn the switch on to actually enable this feature.',
+
 
       featuresOffBanner: 'The Prompts and memory master switch is off: nothing here reaches the conversation and the knowledge base is not searched. Turn it on in Features.',
 
@@ -9767,6 +9773,13 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-empty-icon { width: 32px; height: 32px; border-radius: var(--uc-r-control); background: color-mix(in srgb, var(--uc-accent) 8%, transparent); display: flex; align-items: center; justify-content: center; color: var(--uc-accent); }
 
+/* 功能总开关卡片：放在每个功能页最上面。开着时左侧一条强调色，关着时整张卡片
+   降低饱和度，让「这个功能现在不生效」一眼能看出来。 */
+.uc-feature-master { position: relative; }
+.uc-feature-master::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--dsw-alias-state-business-primary, #4f46e5); opacity: .85; }
+.uc-feature-master[data-on="0"]::before { background: var(--dsw-alias-label-tertiary); opacity: .5; }
+.uc-feature-master[data-on="0"] { background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--dsw-alias-label-primary)); }
+.uc-note-warn { color: var(--dsw-alias-state-warn-primary, #b45309); }
 .uc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); font-size: var(--uc-fs-body); }
 
 .uc-notice-ok { color: var(--dsw-alias-state-success-primary); }
@@ -12322,7 +12335,17 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         : null
 
       return h('div', { className: 'uc-stack' },
-        // 总开关关着时最上面一条明说：下面这些内容每轮都不会进对话。
+        // 本页总开关放在最上面。
+        h(FeatureMasterRow, {
+          key: 'prompts-master',
+          t,
+          settingRow: props.settingRow,
+          switchControl: props.switchControl,
+          featureKey: 'prompts',
+          title: t('featuresPrompts'),
+          hint: t('featuresPromptsHint'),
+        }),
+        // 总开关关着时再补一条：下面这些内容每轮都不会进对话。
         featureOff
           ? h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' },
               h('span', null, t('featuresOffBanner')))
@@ -12412,72 +12435,19 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
      *   settingRow          通用行组件
      *   switchControl       通用开关组件
      */
-    /* 「功能开关」页。
-     *
-     * 三个大功能各一个总开关。关掉之后不是「界面上藏起来」，而是宿主和客户端
-     * 两边都真的停：
-     *   - 外观：撤掉样式表、把全屏壁纸层从文档里摘掉、清掉 data-dsh-*；
-     *   - 提示词：不拼系统提示词、不检索知识库、不注册两个写入工具、自动记忆
-     *     不蒸馏也不归档；
-     *   - 性能：不装性能样式、不停观察长任务、不采样、不降级、帧率探针不再打日志。
-     *
-     * 默认全关。这里的开关直接写宿主的 features.json，改完立刻生效，不用重启。 */
-    function FeaturesTab(props) {
-      const { t, settingRow, switchControl } = props
-      const [state, setState] = React.useState({ ready: false, look: false, prompts: false, perf: false })
-      const [busy, setBusy] = React.useState(null)
-      const [notice, setNotice] = React.useState(null)
-
-      React.useEffect(() => {
-        let alive = true
-        fetch(`${API}/features`, { cache: 'no-store' })
-          .then((response) => response.json())
-          .then((body) => {
-            if (alive && body && body.ok) setState({ ready: true, look: body.look, prompts: body.prompts, perf: body.perf })
-          })
-          .catch(() => {
-            /* 读不到就保持全关 */
-          })
-        return () => {
-          alive = false
-        }
-      }, [])
-
-      const toggle = (key) => async () => {
-        if (busy !== null) return
-        setBusy(key)
-        setNotice(null)
-        try {
-          const next = await saveFeatures({ [key]: !state[key] })
-          setState({ ready: true, look: next.look, prompts: next.prompts, perf: next.perf })
-          setNotice({ kind: 'ok', text: t('featuresSaved') })
-        } catch (error) {
-          setNotice({ kind: 'err', text: error && error.message ? error.message : String(error) })
-        } finally {
-          setBusy(null)
-        }
-      }
-
-      return [
-        h('section', { className: 'uc-card', key: 'features-switches' },
-          h('div', { className: 'uc-card-head' }, h('h3', { className: 'uc-card-title' }, t('featuresTitle'))),
-          h('div', { className: 'uc-card-body' },
-            h('p', { className: 'uc-note' }, t('featuresIntro')),
-            settingRow(t('featuresLook'), t('featuresLookHint'), switchControl(state.look, toggle('look'))),
-            settingRow(t('featuresPrompts'), t('featuresPromptsHint'), switchControl(state.prompts, toggle('prompts'))),
-            settingRow(t('featuresPerf'), t('featuresPerfHint'), switchControl(state.perf, toggle('perf'))),
-            notice
-              ? h('div', { className: 'uc-notice uc-notice-inline ' + (notice.kind === 'ok' ? 'uc-notice-ok' : 'uc-notice-err') },
-                  h('span', null, notice.text))
-              : null,
-          ),
-        ),
-      ]
-    }
-
     function PerfTab(props) {
       const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl } = props
       return [
+        /* 段 0：本页总开关 */
+        h(FeatureMasterRow, {
+          key: 'perf-master',
+          t,
+          settingRow,
+          switchControl,
+          featureKey: 'perf',
+          title: t('featuresPerf'),
+          hint: t('featuresPerfHint'),
+        }),
         /* 段 1 */
         h('section', { className: 'uc-card' },
         
@@ -14510,7 +14480,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 // 它的渲染代码还在下面（tab === 'about' 那几个分支），但 tab 永远不会
 // 等于 'about'，所以那些分支永远不执行。留着是因为删 JSX 分支容易把
 // 括号搞坏（试过两次，都把维护中心弄白屏了），等抽标签页时一起清掉。
-const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'features']
+const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
       // 外部插件注册进来的标签。没注册就是空数组，界面上不多任何东西。
       const extTabs = [...EXT_TABS.values()].sort((a, b) => a.order - b.order)
@@ -14594,8 +14564,6 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'features']
           tabButton('prompts', t('tabPrompts')),
 
           tabButton('perf', t('tabPerf')),
-
-          tabButton('features', t('tabFeatures')),
 
 
           // 外部插件注册的标签。它们随时可能注册或撤销，所以每次渲染都从
@@ -15001,6 +14969,20 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'features']
               ),
 
             )
+
+          : null,
+
+        tab === 'look'
+
+          ? h(FeatureMasterRow, {
+              key: 'look-master',
+              t,
+              settingRow,
+              switchControl,
+              featureKey: 'look',
+              title: t('featuresLook'),
+              hint: t('featuresLookHint'),
+            })
 
           : null,
 
@@ -16189,8 +16171,6 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf', 'features']
             )
 
           : null,
-
-        tab === 'features' ? h(FeaturesTab, { t, settingRow, switchControl }) : null,
 
         tab === 'perf' ? h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, tokenState, toggleSafeModeAuto, t, settingRow, switchControl }) : null,
 

@@ -8202,6 +8202,12 @@ window.addEventListener('resize', () => {
       idxTestFail: '连接失败：{error}',
       idxStatusTitle: '索引状态',
       idxChunks: '块数',
+      idxDocs: '文档',
+      idxDocsFull: '{b} 篇全部已索引',
+      idxDocsMissing: '{a} / {b} 篇已索引，缺 {n} 篇',
+      idxAutoQueued: '缺的文档会自动补进索引，不用手动点重建。补完刷新即可。',
+      idxAutoRunning: '正在后台补索引…',
+      idxAutoFailed: '上次自动补索引失败：{e}。可以先点「重建索引」全量来一次。',
       idxModelInUse: '模型',
       idxDim: '维度',
       idxUpdated: '上次更新',
@@ -9037,6 +9043,12 @@ window.addEventListener('resize', () => {
       idxTestFail: 'Connection failed: {error}',
       idxStatusTitle: 'Index status',
       idxChunks: 'Chunks',
+      idxDocs: 'Documents',
+      idxDocsFull: 'All {b} indexed',
+      idxDocsMissing: '{a} of {b} indexed, {n} missing',
+      idxAutoQueued: 'Missing documents are indexed automatically — no need to rebuild. Refresh after it finishes.',
+      idxAutoRunning: 'Catching up the index in the background…',
+      idxAutoFailed: 'Last automatic indexing failed: {e}. You can rebuild the whole index manually.',
       idxModelInUse: 'Model',
       idxDim: 'Dimensions',
       idxUpdated: 'Last updated',
@@ -10996,6 +11008,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             model: typeof body.model === 'string' ? body.model : '',
             dim: Number(body.dim) || 0,
             updatedAt: body.updatedAt || null,
+            // 覆盖率：多少篇文档真的进了索引。缺的会自动补，这里只负责让人看见。
+            docs: Number(body.docs) || 0,
+            docsIndexed: Number(body.docsIndexed) || 0,
+            docsMissing: Number(body.docsMissing) || 0,
+            autoIndexing: body.autoIndexing === true,
+            lastAutoIndexError: typeof body.lastAutoIndexError === 'string' ? body.lastAutoIndexError : '',
           })
         } catch (error) {
           setIndexNotice({ kind: 'err', text: promptsErrorText(error) })
@@ -12137,10 +12155,27 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             h('div', { className: 'uc-group-head' }, h('h3', null, t('idxStatusTitle'))),
             h('div', { className: 'uc-perf' },
               statusRow(t('idxChunks'), status ? String(status.chunks) : '—'),
+              // 文档覆盖率。以前只显示 chunk 总数，79 篇文档配 41 个 chunk 也像没事，
+              // 缺的那些在检索里等于不存在。现在把缺口直接摆出来。
+              statusRow(t('idxDocs'), status && status.docs
+                ? (status.docsMissing > 0
+                    ? t('idxDocsMissing')
+                        .replace('{a}', String(status.docsIndexed))
+                        .replace('{b}', String(status.docs))
+                        .replace('{n}', String(status.docsMissing))
+                    : t('idxDocsFull').replace('{b}', String(status.docs)))
+                : '—'),
               statusRow(t('idxModelInUse'), status && status.model ? status.model : t('idxNever')),
               statusRow(t('idxDim'), status && status.dim ? String(status.dim) : '—'),
               statusRow(t('idxUpdated'), status && status.updatedAt ? stamp(status.updatedAt) : t('idxNever')),
             ),
+            // 缺文档时说明会自动补，别让用户以为要手动点。
+            status && status.docsMissing > 0
+              ? h('p', { className: 'uc-note' }, status.autoIndexing ? t('idxAutoRunning') : t('idxAutoQueued'))
+              : null,
+            status && status.lastAutoIndexError
+              ? h('p', { className: 'uc-note' }, t('idxAutoFailed').replace('{e}', status.lastAutoIndexError))
+              : null,
             h('div', { className: 'uc-prompt-foot' },
               h('button', {
                 type: 'button',

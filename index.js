@@ -6651,9 +6651,20 @@ async function handleKbUpload(request, response) {
       updatedAt: new Date().toISOString(),
     }
     await writeStore(kbFile(doc.id), doc)
+    // 自动补进向量索引：不补的话这份文档在检索里等于不存在。
+    // 等它算完再回包 —— 一次请求而已，比让用户过几天发现「搜不到」强。
+    const indexed = await ensureIndexed([doc.id])
     sendNodeJson(response, {
       ok: true,
-      item: { id: doc.id, title: doc.title, bytes: Buffer.byteLength(text, 'utf8'), chunks: chunks.length, indexed: 0, updatedAt: doc.updatedAt },
+      item: {
+        id: doc.id,
+        title: doc.title,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        chunks: chunks.length,
+        indexed: indexed.ok ? chunks.length : 0,
+        updatedAt: doc.updatedAt,
+      },
+      ...indexed.ok ? {} : { indexNote: `已存进知识库，但向量索引没建成：${indexed.error}。按关键词照样能搜到。` },
     }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -7184,6 +7195,112 @@ function countIndexed(index, docId) {
   return Array.isArray(rows) ? rows.length : 0
 }
 
+/* ── 自动增量索引 ────────────────────────────────────────────────────────────
+ *
+ * 以前索引只有一条路：用户自己点「重建索引」。
+ *
+ * 后果是静默的：上传的文档进了知识库文件，却没进向量索引，检索时永远搜不到，
+ * 界面上也看不出任何异常 —— 直到有人发现「明明传过，怎么搜不出来」。
+ * 2026-12-06 实测：79 篇文档只有 41 篇在索引里，差了一周的量。
+ *
+ * 现在改成自动补齐：
+ *   ① 上传 / 保存文档后，立刻把这份文档的块补进索引（增量，不动别人的）；
+ *   ② 检索时发现索引缺文档，后台补建，本轮先用关键词结果顶上；
+ *   ③ 任何一步失败都只记一行日志，不影响上传，也不影响检索。
+ *
+ * 增量而不是全量：全量要把所有文档重新向量化，79 篇 114 块就要 8 次请求；
+ * 增量只算新文档那几块，通常 1 次请求。
+ */
+let autoIndexRunning = null
+let autoIndexLastError = ''
+
+// 找出「文档里有、索引里没有（或块数对不上）」的文档。
+function missingIndexDocs(docs, index, config) {
+  if (!config.baseUrl || !config.model || !config.key) return []
+  // 模型或维度变了，旧向量全部作废 —— 这种情况必须全量重建，不是增量能修的。
+  if (index.model && index.model !== config.model) return []
+  if (index.dim && config.dim && index.dim !== config.dim) return []
+  return docs.filter((doc) => {
+    const rows = index.vectors[doc.id]
+    const have = Array.isArray(rows) ? rows.length : 0
+    const want = doc.chunks.length || chunkText(doc.text).length
+    return want > 0 && have !== want
+  })
+}
+
+// 把指定文档的块补进索引。并发调用共用同一次执行，不会重复打接口。
+function ensureIndexed(ids) {
+  if (autoIndexRunning) return autoIndexRunning
+  autoIndexRunning = (async () => {
+    const config = await readEmbeddingConfig()
+    if (!config.baseUrl || !config.model || !config.key) return { ok: false, error: 'embedding 没配置' }
+    const index = await readIndex()
+    const wanted = new Set(ids)
+    const docs = (await listKbDocs()).filter((doc) => wanted.has(doc.id))
+    const tasks = []
+    for (const doc of docs) {
+      const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
+      chunks.forEach((text, seq) => tasks.push({ docId: doc.id, seq, text }))
+    }
+    if (!tasks.length) return { ok: true, added: 0 }
+    const vectors = {}
+    let dim = index.dim || 0
+    for (let offset = 0; offset < tasks.length; offset += EMBED_BATCH) {
+      const batch = tasks.slice(offset, offset + EMBED_BATCH)
+      const result = await requestEmbeddings(config, batch.map((task) => task.text))
+      if (!result.ok) return { ok: false, error: result.error }
+      result.vectors.forEach((vec, at) => {
+        const task = batch[at]
+        if (!vectors[task.docId]) vectors[task.docId] = []
+        vectors[task.docId].push({ seq: task.seq, vec })
+        dim = vec.length
+      })
+    }
+    // 写回前在锁里重新核对文档还在不在，别把已删文档的向量复活。
+    const kept = await withStoreLock(KB_INDEX_FILE, async () => {
+      const fresh = await readIndex()
+      const alive = new Set((await listKbDocs()).map((doc) => doc.id))
+      const merged = { ...fresh.vectors }
+      for (const [docId, rows] of Object.entries(vectors)) {
+        if (alive.has(docId)) merged[docId] = rows
+      }
+      const now = new Date().toISOString()
+      await writeStore(KB_INDEX_FILE, {
+        model: config.model,
+        dim,
+        updatedAt: now,
+        vectors: merged,
+      })
+      return Object.keys(merged).length
+    })
+    return { ok: true, added: tasks.length, docs: kept }
+  })()
+    .catch((error) => {
+      autoIndexLastError = messageOf(error)
+      wiringWarn(`自动补索引失败：${autoIndexLastError}`)
+      return { ok: false, error: autoIndexLastError }
+    })
+    .finally(() => { autoIndexRunning = null })
+  return autoIndexRunning
+}
+
+// 后台补齐缺失的文档，不阻塞调用方。检索时用。
+function ensureIndexedInBackground() {
+  if (autoIndexRunning) return
+  Promise.resolve()
+    .then(async () => {
+      const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
+      const missing = missingIndexDocs(docs, index, config)
+      if (!missing.length) return
+      wiringWarn(`索引缺 ${missing.length} 篇文档，后台补建`)
+      await ensureIndexed(missing.map((doc) => doc.id))
+    })
+    .catch((error) => {
+      autoIndexLastError = messageOf(error)
+      wiringWarn(`后台补索引失败：${autoIndexLastError}`)
+    })
+}
+
 async function handleIndexBuild(request, response) {
   if (!allowMethod(request, response, 'POST')) return
   const started = Date.now()
@@ -7251,6 +7368,17 @@ async function handleIndexStatus(request, response) {
     const chunks = docs.reduce((sum, doc) => sum + (doc.chunks.length || chunkText(doc.text).length), 0)
     const indexed = Object.values(index.vectors).reduce((sum, rows) => sum + (Array.isArray(rows) ? rows.length : 0), 0)
     const matches = indexMatchesConfig(index, config)
+    // 覆盖率：多少篇文档真的进了索引。
+    //
+    // 以前这里只报 chunk 总数，看不出「文档有、索引没有」这种情况 ——
+    // 79 篇文档配 41 个 chunk 也能显示成一切正常。现在分开报。
+    const indexedDocs = docs.filter((doc) => {
+      const rows = index.vectors[doc.id]
+      const have = Array.isArray(rows) ? rows.length : 0
+      const want = doc.chunks.length || chunkText(doc.text).length
+      return want > 0 && have === want
+    }).length
+    const missingDocs = matches ? missingIndexDocs(docs, index, config).length : docs.length
     sendNodeJson(response, {
       ok: true,
       chunks,
@@ -7261,6 +7389,12 @@ async function handleIndexStatus(request, response) {
       updatedAt: index.updatedAt || '',
       stale: indexed > 0 && !matches,
       configured: Boolean(config.baseUrl && config.model && config.key),
+      // 覆盖率相关：页面据此提示「还有几篇没进索引」。
+      docs: docs.length,
+      docsIndexed: matches ? indexedDocs : 0,
+      docsMissing: missingDocs,
+      autoIndexing: Boolean(autoIndexRunning),
+      lastAutoIndexError: autoIndexLastError,
     }, 200)
   } catch (error) {
     sendJsonError(response, 500, messageOf(error))
@@ -7527,6 +7661,12 @@ async function handlePromptsSearch(request, response) {
     const k = Number.isFinite(rawK) ? Math.max(1, Math.min(20, rawK)) : 5
     const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
     const configured = Boolean(config.baseUrl && config.model && config.key)
+    // 索引缺文档就顺手补上。后台跑，本轮先返回现有结果 —— 不能因为补索引
+    // 把这次检索拖到超时，那等于「为了修一个搜不到，先让这次也搜不到」。
+    if (configured) {
+      const missing = missingIndexDocs(docs, index, config)
+      if (missing.length) ensureIndexedInBackground()
+    }
     if (!docs.length) {
       sendNodeJson(response, { ok: true, hits: [], mode: 'keyword', note: '知识库还是空的' }, 200)
       return

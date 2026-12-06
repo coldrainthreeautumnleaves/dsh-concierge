@@ -14913,7 +14913,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
           : null,
 
-        tab === 'prompts' ? h(PromptsPanel, { t, locale: loc }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
+        tab === 'prompts' ? h(PromptsPanel, { t, locale: loc, settingRow, switchControl }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
 
           h('button', {
 

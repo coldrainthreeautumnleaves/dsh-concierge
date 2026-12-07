@@ -10076,7 +10076,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-tab[data-active="true"] { color: var(--dsw-alias-label-primary); font-weight: 500; background: transparent; box-shadow: none; }
 
-.uc-tab[data-active="true"]::after { content: ''; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--dsw-alias-label-primary); }
+/* 选中那条横杠。
+ *
+ * 必须显式写 opacity: 1 —— 上面 .uc-tab::after 的 opacity 是 0（平时藏起来，
+ * 悬停才露），而这里只改了 background。同一条 ::after，opacity 不会因为换了
+ * 选择器就自动恢复，结果就是选中标签的横杠也是透明的，一个都看不见。 */
+.uc-tab[data-active="true"]::after { content: ''; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--dsw-alias-label-primary); opacity: 1; }
 
 .uc-sources { display: flex; flex-direction: column; padding: 8px 0; }
 

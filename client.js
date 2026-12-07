@@ -7831,6 +7831,11 @@ window.addEventListener('resize', () => {
       lookWallDynamicOff: '始终关闭',
 
       wePick: '从 Wallpaper Engine 选择',
+      wallPickFile: '选择本地图片 / 视频',
+      wallPickHint: '支持 JPG、PNG、WebP、AVIF、GIF 和 MP4、WebM、MOV。选完立刻生效，路径会记住。',
+      wallPickFailed: '拿不到文件路径：{e}',
+      wallPickUnsupported: '这个格式不支持，换一张试试。',
+      wallPickDone: '已设为壁纸：{name}',
 
       weHide: '收起 Wallpaper Engine',
 
@@ -8664,6 +8669,11 @@ window.addEventListener('resize', () => {
       lookWallDynamicOff: 'Always off',
 
       wePick: 'Pick from Wallpaper Engine',
+      wallPickFile: 'Pick a local image / video',
+      wallPickHint: 'JPG, PNG, WebP, AVIF, GIF, MP4, WebM, MOV. Applies right away and the path is remembered.',
+      wallPickFailed: 'Could not read the file path: {e}',
+      wallPickUnsupported: 'That format is not supported.',
+      wallPickDone: 'Wallpaper set: {name}',
 
       weHide: 'Hide Wallpaper Engine',
 
@@ -10206,6 +10216,18 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 /* 危险区：全页唯一一处红框，用间距（48px）而不是更大的字号表达「这里不一样」 */
 
 .uc-we { margin-top: 8px; }
+/* 「从 Wallpaper Engine 选择」和「选择本地图片 / 视频」并排，
+   中间留 8px；窄窗口下换行也不会挤在一起。 */
+.uc-we-gap { display: inline-block; width: 8px; }
+.uc-we-note { margin-top: 8px; }
+/* 提示和选择结果不参与并排，各自占一整行。 */
+.uc-we > .uc-note, .uc-we > .uc-notice { display: block; }
+/* 通用 .uc-notice-inline 是给卡片内边距 16px 的场景写的（margin 0 16px），
+   这里外层已经是 20px，再叠 16px 会缩进得莫名其妙，直接归零。 */
+.uc-we-notice { margin: 8px 0 0 !important; }
+@media (max-width: 560px) {
+  .uc-we-gap { display: block; width: auto; height: 8px; }
+}
 
 .uc-we-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
 
@@ -13295,6 +13317,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [weOpen, setWeOpen] = React.useState(false)
 
+      // 选本地壁纸用：隐藏的 <input type="file"> 的引用，和一个独立的小提示位。
+      // 提示不跟 Wallpaper Engine 那块共用，否则选完文件要先展开 WE 面板才看得到。
+      const wallFileRef = React.useRef(null)
+
+      const [weNotice, setWeNotice] = React.useState(null)
+
       const [weList, setWeList] = React.useState(null)
       // 自动识别：开着就隐藏播不了的动态壁纸，关着就全部显示。默认关 ——
       // 判定靠的是「预览图有没有多帧」这个间接信号，不该替用户擅自隐藏东西。
@@ -13364,17 +13392,17 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       }
 
-      const applyWallDraft = () => {
+      // next 可选：选本地文件时要显式指定 mode（视频 / 图片），
+      // 不能只按旧 mode 猜 —— 原来预设是 image，选个 mp4 会变成「用视频路径当图片」。
+      const applyWallDraft = (next) => {
 
-        const src = wallDraft.trim()
+        const src = next && typeof next.src === 'string' ? next.src.trim() : wallDraft.trim()
 
-        look.wall = {
+        const mode = next && typeof next.mode === 'string'
+          ? next.mode
+          : (look.wall.mode === 'preset' ? 'image' : look.wall.mode)
 
-          mode: look.wall.mode === 'preset' ? 'image' : look.wall.mode,
-
-          src,
-
-        }
+        look.wall = { mode, src }
 
         // 不再在这里偷偷把 look.enabled 打开：外观开不开只由总开关决定。
         // 总开关关着时换背景，设置照样存下来，等打开总开关再生效。
@@ -15831,6 +15859,73 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
                         },
 
                       }, weOpen ? t('weHide') : t('wePick')),
+                      h('span', { className: 'uc-we-gap', 'aria-hidden': 'true' }),
+
+                      // 选本地文件当壁纸。
+                      //
+                      // 宿主 preload 暴露了 window.__DSH_HOST_PATHS__.pathFor(file)，
+                      // 能把 <input type="file"> 选中的 File 换成真实磁盘路径 ——
+                      // 而 /dsh-concierge/wallpaper?path= 那条路由本来就支持任意本地路径
+                      // （带类型白名单和 Range），所以这里不用上传、不用拷贝，
+                      // 只把路径存进 look.wall.src 就行，几十 MB 的视频也不用等。
+                      //
+                      // 取不到 pathFor（比如换了宿主版本）就说清楚，不静默失败。
+                      h('input', {
+                        type: 'file',
+                        accept: '.jpg,.jpeg,.png,.webp,.avif,.gif,.mp4,.webm,.mov,image/*,video/*',
+                        style: { display: 'none' },
+                        ref: wallFileRef,
+                        onChange: (event) => {
+                          const input = event.target
+                          const file = input && input.files && input.files[0]
+                          // 允许重复选同一个文件
+                          input.value = ''
+                          if (!file) return
+                          const bridge = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__ : null
+                          let filePath = ''
+                          try {
+                            filePath = bridge && typeof bridge.pathFor === 'function' ? String(bridge.pathFor(file) || '') : ''
+                          } catch (error) {
+                            filePath = ''
+                          }
+                          if (!filePath) {
+                            setWeNotice({ kind: 'err', text: t('wallPickFailed', { e: t('wallPickUnsupported') }) })
+                            return
+                          }
+                          const ext = (filePath.match(/\.[^.\\/]+$/) || [''])[0].toLowerCase()
+                          const okExt = ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif', '.mp4', '.webm', '.mov']
+                          if (!okExt.includes(ext)) {
+                            setWeNotice({ kind: 'err', text: t('wallPickUnsupported') })
+                            return
+                          }
+                          const isVideo = ext === '.mp4' || ext === '.webm' || ext === '.mov'
+                          applyWallDraft({ mode: isVideo ? 'video' : 'image', src: filePath })
+                          setWallDraft(filePath)
+                          setWeNotice({ kind: 'ok', text: t('wallPickDone', { name: String(file.name || '') }) })
+                        },
+                      }),
+                      h('button', {
+                        type: 'button',
+                        className: 'uc-btn',
+                        onClick: () => {
+                          const node = wallFileRef.current
+                          if (node) node.click()
+                        },
+                      }, t('wallPickFile')),
+                      // 提示放在两个按钮之后，别夹在中间把按钮挤开。
+                      h('p', { className: 'uc-note uc-muted uc-we-note' }, t('wallPickHint')),
+                      // 这里不能用 noticeNode：它是提示词面板内部的局部函数，
+                      // 外观页在另一个组件作用域里，引用会直接 ReferenceError 整页白屏。
+                      // 直接用通用的 uc-notice 结构。
+                      weNotice
+                        ? h('div', {
+                            className: 'uc-notice uc-notice-inline uc-we-notice '
+                              + (weNotice.kind === 'err' ? 'uc-notice-err' : 'uc-notice-ok'),
+                            // 和提示词面板那边保持同一套无障碍语义：
+                            // 成功是状态播报，失败是警报。
+                            role: weNotice.kind === 'err' ? 'alert' : 'status',
+                          }, h('span', null, weNotice.text))
+                        : null,
 
                       weOpen
 

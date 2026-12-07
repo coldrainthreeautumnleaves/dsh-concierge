@@ -13624,6 +13624,20 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [lookSnapshot, setLookSnapshot] = React.useState({ ...look })
 
+      // 三个滑块的节点引用。
+      //
+      // 滑块是不受控的（拖动时不更新 React 状态，否则每帧重渲染整个面板）。
+      // 代价是外部改动（载入存档、恢复默认、切皮肤）不会自动反映到圆点上，
+      // 所以用一个 effect 在快照变化时手动写 .value。
+      //
+      // 不能改成给 input 加 key 绑快照值 —— 那样 React 会在每次值变化时
+      // 销毁重建节点，拖动到一半被掐断，表现是「只能往一侧拉」。
+      const transparencyRef = React.useRef(null)
+
+      const grainRef = React.useRef(null)
+
+      const typerSpeedRef = React.useRef(null)
+
       const [wallDraft, setWallDraft] = React.useState(() => (look.wall && look.wall.src) || '')
 
       // Wallpaper Engine 库：点开时才扫，扫库要读十几个 project.json，不该每次渲染都跑
@@ -13736,6 +13750,32 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         return () => lookListeners.delete(listener)
 
       }, [])
+
+      // 滑块是不受控的，外部改动要靠这里写回圆点位置。
+      //
+      // 只在「当前值和 DOM 里的值真的不一样」时才写，避免拖动刚结束、
+      // 快照追上来的那一刻把圆点抖动一下。
+      React.useEffect(() => {
+
+        const sync = (ref, value) => {
+
+          const node = ref.current
+
+          if (!node) return
+
+          const next = String(value)
+
+          if (node.value !== next) node.value = next
+
+        }
+
+        sync(transparencyRef, lookSnapshot.transparency)
+
+        sync(grainRef, Math.round((lookSnapshot.grain || 0) * 100))
+
+        sync(typerSpeedRef, typerSnapshot.speed)
+
+      }, [lookSnapshot.transparency, lookSnapshot.grain, typerSnapshot.speed])
 
       React.useEffect(() => {
 
@@ -15741,10 +15781,11 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                           step: 1,
 
-                          // 不受控，理由同透明度那条：受控的 value 会把圆点按回旧位置。
+                          // 不受控，理由同透明度那条：受控的 value 会把圆点按回旧位置，
+                          // 而 key 绑快照值会在拖动中途重建节点、把拖动掐断。
                           defaultValue: Math.round((lookSnapshot.grain || 0) * 100),
 
-                          key: 'grain-' + Math.round((lookSnapshot.grain || 0) * 100),
+                          ref: grainRef,
 
                           disabled: !lookSnapshot.enabled,
 
@@ -15998,15 +16039,16 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                           // 不受控：defaultValue 只在挂载时读一次，之后由浏览器自己管。
                           //
-                          // 之前这里是 value={lookSnapshot.transparency}（受控）。拖动时
-                          // 我们不更新 React 状态（那是卡顿来源），但受控的 value 每次渲染
-                          // 都会把圆点位置写回旧值 —— 于是圆点拖不动，只有数字在变。
+                          // 受控的 value 每次渲染都会把圆点按回旧快照（拖动时我们不更新
+                          // React 状态），所以必须是 defaultValue。
                           //
-                          // key 用快照值：外部改动（载入存档、恢复默认）让 React 重建
-                          // 这个 input，defaultValue 重新生效，滑块跟得上。
+                          // 但**不能**再给 key 绑快照值：key 一变 React 就销毁重建这个
+                          // input，拖动正进行到一半被掐断 —— 表现就是「只能往一侧拉」。
+                          // 外部改动（载入存档、恢复默认）改由下面的 useEffect 用 ref
+                          // 直接写 .value 同步，不重建节点。
                           defaultValue: lookSnapshot.transparency,
 
-                          key: 'transparency-' + lookSnapshot.transparency,
+                          ref: transparencyRef,
 
                           disabled: !lookSnapshot.enabled,
 
@@ -17027,10 +17069,11 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                 step: 5,
 
-                // 不受控，理由同上面两个滑块：受控的 value 会把圆点按回旧位置。
+                // 不受控，理由同上面两个滑块：受控的 value 会把圆点按回旧位置，
+                // 而 key 绑快照值会在拖动中途重建节点、把拖动掐断。
                 defaultValue: typerSnapshot.speed,
 
-                key: 'typer-speed-' + typerSnapshot.speed,
+                ref: typerSpeedRef,
 
                 disabled: !typerSnapshot.enabled,
 

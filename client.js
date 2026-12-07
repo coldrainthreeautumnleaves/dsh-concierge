@@ -9840,7 +9840,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-muted { font-size: var(--uc-fs-small); color: var(--dsw-alias-label-secondary); }
 
-.uc-empty { padding: 32px 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-body); }
+/* 空态：左右内边距跟卡片头对齐（原来是 16px，比头窄 4px）。
+ * 另给一块极淡的内嵌底，让「这里本该有东西，现在没有」有个落点 ——
+ * 以前只是几行居中的灰字飘在卡片里，和上面的说明文字同一层级，
+ * 一眼分不清是空状态还是内容没加载出来。 */
+.uc-empty { margin: 12px 0; padding: 28px 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: var(--uc-r-card); background: var(--uc-inset); color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); text-align: center; }
+.uc-empty .uc-muted { color: var(--dsw-alias-label-tertiary); }
 
 .uc-empty-icon { width: 32px; height: 32px; border-radius: var(--uc-r-control); background: color-mix(in srgb, var(--uc-accent) 8%, transparent); display: flex; align-items: center; justify-content: center; color: var(--uc-accent); }
 
@@ -10165,7 +10170,11 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 /* ---- 折叠区：用原生 details/summary，自带展开语义和键盘操作 ---- */
 
-.uc-disclose { padding: 0 16px; }
+/* 左右内边距跟卡片头对齐。
+ *
+ * 卡片头是 20px，这里原来是 16px —— 同一张卡片里标题从 20 起、
+ * 展开后的内容从 16 起，差 4px 一眼能看出错位。 */
+.uc-disclose { padding: 0 20px; }
 
 .uc-disclose-summary { display: flex; align-items: center; gap: 8px; padding: 16px 0; cursor: pointer; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); list-style: none; }
 
@@ -10174,6 +10183,15 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-disclose-summary::after { content: '⌄'; margin-left: auto; color: var(--dsw-alias-label-tertiary); transition: transform var(--uc-dur-fast) var(--uc-ease-std); }
 
 .uc-disclose[open] > .uc-disclose-summary::after { transform: rotate(180deg); }
+
+/* 折叠行悬停：整行可点，就必须整行有反馈。
+ *
+ * 以前没有这条，鼠标移到「性能诊断」那一行上什么都没变 ——
+ * 和提示词页的折叠卡（有悬停底色）是两种手感。这里补上同样的反馈。
+ * 负外边距把高亮铺到 20px 内边距之外，视觉上仍是整行，内容不跟着缩进。 */
+.uc-disclose-summary { margin: 0 -20px; padding: 16px 20px; transition: background-color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-disclose-summary:hover { background: var(--uc-hover); }
+.uc-disclose-summary:active { background: color-mix(in srgb, var(--uc-hover) 70%, var(--dsw-alias-label-primary) 4%); }
 
 .uc-disclose-summary:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; border-radius: var(--dsw-radius-sm); }
 

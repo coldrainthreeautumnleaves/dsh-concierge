@@ -6887,6 +6887,26 @@ window.addEventListener('resize', () => {
 // 那些跟透明度无关，但在 applyLook 里每次都会重跑一遍。
 //
 // 松手后再走完整 applyLook 收尾。
+// 拖动透明度滑块时专用：只写 CSS 变量，不碰 theme 服务。
+//
+// 为什么不能调 overrideTokens —— 看 DSH 的实现：
+//
+//   overrideTokens(source, tokens) {
+//     this.overrides.set(source, layer)
+//     this.publish()          // ← 每次都会
+//   }
+//   publish() {
+//     this.snapshot = this.buildSnapshot()
+//     this.ctx.emit('theme/change', this.snapshot)
+//   }
+//
+// 也就是说每调一次，整个应用所有订阅 theme/change 的组件都要重渲染一遍。
+// 拖动时一帧一次 = 整页每帧重渲染一次，这是滑块卡顿的真正原因，
+// 前面几轮改 applyLook、改样式都没碰到这里。
+//
+// 而 token 的名字本身就是 CSS 变量名（--dsw-alias-bg-base 之类），
+// 直接 setProperty 到 documentElement 上效果一样，但不触发任何订阅。
+// 松手后的 applyLook 会把正式的那套 override 装上，两边最终一致。
 function applyTransparencyOnly() {
 
   if (typeof document === 'undefined') return
@@ -6900,46 +6920,62 @@ function applyTransparencyOnly() {
 
   if (!look.enabled || !isGlassSkin()) return
 
-  const theme = themeService()
-
-  if (!theme || typeof theme.overrideTokens !== 'function') return
-
-  // 换一套 token 之前先把上一套撤掉，否则旧值会一层层叠上去。
-  if (lookDispose) {
-
-    try {
-
-      lookDispose()
-
-    } catch {
-
-      /* already gone */
-
-    }
-
-    lookDispose = null
-
-  }
-
   const tokens = { ...glassTokens() }
 
   const brand = LOOK_BRANDS[look.brand]
 
   if (brand) for (const name of BRAND_TOKEN_NAMES) tokens[name] = brand
 
-  try {
+  // 深色还是浅色：按根节点上的标记判断，和 CSS 用的是同一个依据。
+  const dark = root.dataset.dsThemeSource === 'dark'
+    || (root.dataset.dsThemeSource !== 'light' && root.dataset.dshGlassScheme === 'dark')
 
-    lookDispose = theme.overrideTokens('dsh-concierge', tokens)
+  // 记下这次写了哪些变量，收尾时要清掉 —— 否则它们会一直盖在
+  // overrideTokens 那套之上，松手后数值就再也更新不了了。
+  const written = []
 
-  } catch {
+  for (const [name, value] of Object.entries(tokens)) {
 
-    lookDispose = null
+    if (!name.startsWith('--')) continue
+
+    const resolved = value && typeof value === 'object'
+      ? (dark ? value.dark : value.light)
+      : value
+
+    if (typeof resolved === 'string' && resolved) {
+
+      root.style.setProperty(name, resolved)
+
+      written.push(name)
+
+    }
 
   }
+
+  transparencyTouched = written
+
+}
+
+// 拖动期间直接写在根节点上的临时变量。applyLook 收尾前要先清掉它们。
+let transparencyTouched = []
+
+function clearTransparencyVars() {
+
+  if (typeof document === 'undefined' || !transparencyTouched.length) return
+
+  const root = document.documentElement
+
+  for (const name of transparencyTouched) root.style.removeProperty(name)
+
+  transparencyTouched = []
 
 }
 
 function applyLook() {
+
+      // 先把拖动期间直接写在根节点上的临时 token 清掉。
+      // 那些变量优先级高于 overrideTokens 注入的那套，留着会让松手后的值不生效。
+      clearTransparencyVars()
 
       promoteLookCss()
 

@@ -3533,9 +3533,93 @@ function measurePageFps(ms, done) {
 
         }
 
-        // 幂等：三条「有帧了」的信号和定时检查可能同时到；重复撤背景图没事，
-        // 但重复触发淡入会闪一下。
+        // 播不了就立刻认账，别让人对着黑屏等。
+        //
+        // 以前这里没有任何 error 监听：视频编解码不支持、文件被移走、路径写错，
+        // 表现都是「壁纸黑掉了」，而且每次刷新都要再失败一遍 —— 因为什么都没记住。
+        //
+        // 现在的规则：
+        //   ① 第一次播放失败 → 记住这张（rememberSlowWall），立刻换成静态图；
+        //   ② 之后每次启动，isSlowWall 直接命中，不再尝试播放，直接上图；
+        //   ③ 记录 24 小时后自动过期，所以「一次失败」不会永久拉黑这张壁纸。
+        //
+        // 静态图优先用用户选的 poster；没有 poster 就退到这张壁纸自己的
+        // 第一帧（视频元素还在 DOM 里，可以让它把当前帧画进 canvas）。
+        // revealed 必须在 setTimeout 之前声明：
+        // 8 秒计时器是个闭包，触发时才会读 revealed；如果它声明在计时器之后，
+        // 那一刻还没执行到声明，会抛 TDZ（Cannot access 'revealed' before
+        // initialization），失败降级就永远走不到。
         let revealed = false
+        let gaveUp = false
+
+        const giveUpToStill = (why) => {
+          if (gaveUp) return
+          if (!node.isConnected) return
+          gaveUp = true
+          rememberSlowWall('video', videoSrc)
+
+          // 先把当前帧抠出来当静态图，再释放解码器。
+          // 顺序不能反：removeAttribute('src') 之后就没有帧可画了。
+          let still = posterUrl
+          if (!still) {
+            try {
+              const cw = node.videoWidth
+              const ch = node.videoHeight
+              if (cw > 0 && ch > 0) {
+                const canvas = document.createElement('canvas')
+                // 太大的帧没必要按原尺寸抠，1280 宽足够当背景
+                const scale = Math.min(1, 1280 / cw)
+                canvas.width = Math.round(cw * scale)
+                canvas.height = Math.round(ch * scale)
+                const g = canvas.getContext('2d')
+                if (g) {
+                  g.drawImage(node, 0, 0, canvas.width, canvas.height)
+                  still = canvas.toDataURL('image/jpeg', 0.82)
+                }
+              }
+            } catch {
+              /* 跨域或解码失败拿不到帧，退回上一张背景 */
+            }
+          }
+
+          try {
+            node.pause()
+            node.removeAttribute('src')
+            node.load()
+          } catch {
+            /* 已经断了 */
+          }
+          node.remove()
+
+          if (still) {
+            media.style.backgroundImage = `url("${String(still).replace(/"/g, '%22')}")`
+            media.style.backgroundSize = 'cover'
+            media.style.backgroundPosition = 'center'
+          } else if (previousBg && previousBg !== 'none') {
+            media.style.backgroundImage = previousBg
+            if (previousSize) media.style.backgroundSize = previousSize
+            if (previousPos) media.style.backgroundPosition = previousPos
+          }
+
+          if (typeof document !== 'undefined') delete document.documentElement.dataset.dshWallVideo
+          stopFpsProbe()
+
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn(`[dsh-concierge] 视频壁纸播放失败（${why}），已换成静态图，24 小时内不再尝试`)
+          }
+        }
+
+        // 解码 / 网络层面的硬失败。
+        node.addEventListener('error', () => giveUpToStill('加载失败'))
+
+        // 有些文件元数据能读到、但解码出不了帧：给 8 秒，还看不到画面就认。
+        // 8 秒比首帧正常的加载时间宽很多，不会误伤慢盘上的大文件。
+        const firstFrameTimer = setTimeout(() => {
+          if (!revealed) giveUpToStill('8 秒内没有解出画面')
+        }, 8000)
+
+        // 幂等：三条「有帧了」的信号和定时检查可能同时到；重复撤背景图没事，
+        // 但重复触发淡入会闪一下。（revealed 已在上面声明，这里只做说明。）
 
         const reveal = () => {
 
@@ -3554,6 +3638,9 @@ function measurePageFps(ms, done) {
           if (revealed) return
 
           revealed = true
+
+          // 已经出画面了，失败计时器没用了，撤掉。
+          clearTimeout(firstFrameTimer)
 
           node.style.opacity = '1'
 
@@ -15812,25 +15899,24 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                         onChange: (event) => setWallDraft(event.target.value),
 
+                        // 失去焦点就生效，不用再点按钮。
+                        // 「应用背景」那颗按钮是多余的：输入框回车、或者选完文件，
+                        // 路径本来就已经确定，再让人点一次只是多一步。
+                        onBlur: () => {
+                          if (wallDraft.trim() && wallDraft.trim() !== String((look.wall && look.wall.src) || '')) applyWallDraft()
+                        },
+
                         onKeyDown: (event) => {
 
-                          if (event.key === 'Enter') applyWallDraft()
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            applyWallDraft()
+                            event.currentTarget.blur()
+                          }
 
                         },
 
                       }),
-
-                      h('button', {
-
-                        type: 'button',
-
-                        className: 'uc-btn uc-btn-accent',
-
-                        disabled: wallDraft.trim() === '',
-
-                        onClick: applyWallDraft,
-
-                      }, t('lookWallApply')),
 
                     )
 

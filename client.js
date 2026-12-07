@@ -6426,6 +6426,29 @@ window.addEventListener('resize', () => {
 
     }
 
+    // 拖动结束后的完整收尾。
+    //
+    // 和上面那个按帧合并的区别：这个不跟手，只在「停下来」之后跑一次，
+    // 用来把拖动期间跳过的重活（壁纸层、字号、边角玻璃、主题偏好）补齐。
+    // 320ms 比一次拖动的间隔长、比人察觉卡顿的阈值短。
+    let fullLookTimer = null
+
+    function scheduleFullLookApply() {
+
+      if (fullLookTimer !== null) clearTimeout(fullLookTimer)
+
+      fullLookTimer = setTimeout(() => {
+
+        fullLookTimer = null
+
+        applyLook()
+
+        lookUpdate()
+
+      }, 320)
+
+    }
+
     // 颗粒强度写进 SVG 自己的 opacity：元素上不挂 opacity，合成器就不会把它单独
 
     // 提成一层、每帧再和壁纸混一次。
@@ -6854,7 +6877,66 @@ window.addEventListener('resize', () => {
 
     }
 
-    function applyLook() {
+    // 只应用「透明度」滑块影响的那部分。
+//
+// 拖动时每帧调一次，所以必须是轻的：只重算 glassTokens 并重新 override，
+// 外加 --dsh-solid-alpha 这个变量。不碰字体、主题偏好、壁纸层、边角玻璃 ——
+// 那些跟透明度无关，但在 applyLook 里每次都会重跑一遍。
+//
+// 松手后再走完整 applyLook 收尾。
+function applyTransparencyOnly() {
+
+  if (typeof document === 'undefined') return
+
+  const root = document.documentElement
+
+  // 和 applyLook 里同一条公式，保持两边一致。
+  const solidAlpha = Math.max(0.70, Math.min(1, 1.345 - (Math.max(0, Math.min(100, look.transparency)) / 100) * 0.895))
+
+  root.style.setProperty('--dsh-solid-alpha', solidAlpha.toFixed(3))
+
+  if (!look.enabled || !isGlassSkin()) return
+
+  const theme = themeService()
+
+  if (!theme || typeof theme.overrideTokens !== 'function') return
+
+  // 换一套 token 之前先把上一套撤掉，否则旧值会一层层叠上去。
+  if (lookDispose) {
+
+    try {
+
+      lookDispose()
+
+    } catch {
+
+      /* already gone */
+
+    }
+
+    lookDispose = null
+
+  }
+
+  const tokens = { ...glassTokens() }
+
+  const brand = LOOK_BRANDS[look.brand]
+
+  if (brand) for (const name of BRAND_TOKEN_NAMES) tokens[name] = brand
+
+  try {
+
+    lookDispose = theme.overrideTokens('dsh-concierge', tokens)
+
+  } catch {
+
+    lookDispose = null
+
+  }
+
+}
+
+function applyLook() {
 
       promoteLookCss()
 
@@ -10226,7 +10308,82 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-typer { display: flex; align-items: center; gap: 8px; }
 
-.uc-typer input { width: 160px; accent-color: var(--dsw-alias-brand-primary); }
+/* 滑块自己画，不用浏览器默认的那套。
+ *
+ * 只用 accent-color 时，轨道和滑块都是系统原生渲染的：和这个面板的圆角、
+ * 配色、高度都对不上，而且拖动时是原生在画，和我们的更新节奏不同步，
+ * 手感就是一格一格地跳。
+ *
+ * 自己画之后有两点好处：
+ *   ① 外观和开关、按钮同一套 token，粗细圆角一致；
+ *   ② 用 will-change 把滑块提成独立图层，拖动时只挪位置，
+ *      不触发周围元素重排 —— 这是「顺不顺」的关键。 */
+.uc-typer input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 160px;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* 轨道 */
+.uc-typer input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
+}
+
+.uc-typer input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
+}
+
+/* 滑块：16px 圆点，和开关的滑块同一档尺寸。
+   will-change: transform 让它单独一层，拖动只改合成层位置。 */
+.uc-typer input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dsw-alias-brand-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .22);
+  will-change: transform;
+  transition: box-shadow var(--uc-dur-fast) var(--uc-ease-std);
+}
+
+.uc-typer input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dsw-alias-brand-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .22);
+}
+
+.uc-typer input[type="range"]:hover::-webkit-slider-thumb {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .22), 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
+}
+
+.uc-typer input[type="range"]:active::-webkit-slider-thumb {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .22), 0 0 0 6px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent);
+}
+
+.uc-typer input[type="range"]:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--uc-r-control);
+}
+
+.uc-typer input[type="range"]:disabled {
+  cursor: default;
+  opacity: .5;
+}
 
 .uc-typer-value { font-size: var(--uc-fs-body); min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
 
@@ -15802,15 +15959,27 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                             look.transparency = Math.max(0, Math.min(100, Math.round(value)))
 
-                            // 拖的时候只重算 token（短防抖），松手后再落盘。
+                            // 拖动中只改「透明度」真正影响的那两个值，不跑 applyLook。
+                            //
+                            // applyLook 里有 overrideTokens、applyThemePreference、
+                            // applyFontStep、applyCodeFont、重建壁纸层 —— 一帧跑一遍
+                            // 就是拖动卡顿的来源。而透明度其实只影响：
+                            //   ① --dsh-solid-alpha 这个 CSS 变量
+                            //   ② glassTokens() 算出来的那组半透明 token
+                            // 下面这个轻量函数只做这两件事。
+                            applyTransparencyOnly()
 
-                            // 之前这里只有 scheduleLookApply()，值从来没被保存过，
-
-                            // 刷新页面就退回默认的 43——滑块看着能动，实际白拖。
-
-                            scheduleLookApply()
+                            // 数字跟着手指走。
+                            setLookSnapshot({ ...look })
 
                             scheduleLookSave()
+
+                            // 兜底收尾：拖动停下来 320ms 后跑一次完整 applyLook。
+                            //
+                            // 不能只靠 onPointerUp —— 鼠标拖出滑块范围再松手时那个事件
+                            // 不一定会到，漏掉就一直是「轻量版」的状态：token 对了，
+                            // 但壁纸、字号、边角玻璃没跟上。
+                            scheduleFullLookApply()
 
                           },
 

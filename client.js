@@ -13638,6 +13638,9 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const typerSpeedRef = React.useRef(null)
 
+      // 调色盘三个取色器。同样是不受控的，外部改动靠下面的 effect 写回。
+      const colorRefs = React.useRef([null, null, null])
+
       const [wallDraft, setWallDraft] = React.useState(() => (look.wall && look.wall.src) || '')
 
       // Wallpaper Engine 库：点开时才扫，扫库要读十几个 project.json，不该每次渲染都跑
@@ -13775,7 +13778,27 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         sync(typerSpeedRef, typerSnapshot.speed)
 
-      }, [lookSnapshot.transparency, lookSnapshot.grain, typerSnapshot.speed])
+        // 调色盘三个取色器
+        const colors = lookSnapshot.wallColors || []
+
+        colorRefs.current.forEach((node, idx) => {
+
+          if (!node) return
+
+          const next = String(colors[idx] || '#ffffff')
+
+          if (node.value !== next) node.value = next
+
+        })
+
+        // 依赖用拼接后的字符串而不是数组本身：setLookSnapshot 每次都浅拷贝，
+        // 数组引用永远不同，直接依赖它这个 effect 会每帧跑一遍。
+      }, [
+        lookSnapshot.transparency,
+        lookSnapshot.grain,
+        typerSnapshot.speed,
+        (lookSnapshot.wallColors || []).join(','),
+      ])
 
       React.useEffect(() => {
 
@@ -15905,7 +15928,13 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                       className: 'uc-color3-input',
 
-                      value: String((lookSnapshot.wallColors && lookSnapshot.wallColors[idx]) || '#ffffff'),
+                      // 不受控：受控的 value 绑在快照上，而拖动时我们不更新快照
+                      // （那是重渲染来源），React 就会把颜色按回旧值 ——
+                      // 表现是拖动一顿一顿、颜色跳回。
+                      // 和三个滑块同一个坑，这里当时漏了。
+                      defaultValue: String((look.wallColors && look.wallColors[idx]) || '#ffffff'),
+
+                      ref: (node) => { colorRefs.current[idx] = node },
 
                       disabled: !lookSnapshot.enabled,
 

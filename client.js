@@ -15705,7 +15705,10 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                           step: 1,
 
-                          value: Math.round((lookSnapshot.grain || 0) * 100),
+                          // 不受控，理由同透明度那条：受控的 value 会把圆点按回旧位置。
+                          defaultValue: Math.round((lookSnapshot.grain || 0) * 100),
+
+                          key: 'grain-' + Math.round((lookSnapshot.grain || 0) * 100),
 
                           disabled: !lookSnapshot.enabled,
 
@@ -15957,7 +15960,17 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                           step: 1,
 
-                          value: lookSnapshot.transparency,
+                          // 不受控：defaultValue 只在挂载时读一次，之后由浏览器自己管。
+                          //
+                          // 之前这里是 value={lookSnapshot.transparency}（受控）。拖动时
+                          // 我们不更新 React 状态（那是卡顿来源），但受控的 value 每次渲染
+                          // 都会把圆点位置写回旧值 —— 于是圆点拖不动，只有数字在变。
+                          //
+                          // key 用快照值：外部改动（载入存档、恢复默认）让 React 重建
+                          // 这个 input，defaultValue 重新生效，滑块跟得上。
+                          defaultValue: lookSnapshot.transparency,
+
+                          key: 'transparency-' + lookSnapshot.transparency,
 
                           disabled: !lookSnapshot.enabled,
 
@@ -16978,7 +16991,10 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                 step: 5,
 
-                value: typerSnapshot.speed,
+                // 不受控，理由同上面两个滑块：受控的 value 会把圆点按回旧位置。
+                defaultValue: typerSnapshot.speed,
+
+                key: 'typer-speed-' + typerSnapshot.speed,
 
                 disabled: !typerSnapshot.enabled,
 

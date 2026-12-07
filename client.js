@@ -9852,7 +9852,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-feature-master::before {
   content: '';
   position: absolute;
-  left: 10px;
+  /* 6px：落在 20px 内边距之内、标题 10px 缩进之外。
+     内边距从 30 收回 20 之后，竖条也跟着左移，否则会跑到标题右边去。 */
+  left: 6px;
   top: 22px;
   bottom: 22px;
   width: 2px;
@@ -9864,8 +9866,16 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 /* 竖线缩进去了，标题和正文也要跟着让开，否则文字压在线上。
    这里必须带上 .uc-card 提高权重：通用的 .uc-perf { padding: 4px 20px 18px }
    写在后面，同权重会把它整个覆盖掉。 */
-.uc-feature-master.uc-card .uc-card-head { padding-left: 30px; }
-.uc-feature-master.uc-card .uc-perf { padding-left: 30px; }
+/* 总开关卡片左侧那道强调竖条，靠内边距让开。
+ *
+ * 这里原来是 30px，而下面每一张折叠卡的头是 20px —— 同一列里第一张的
+ * 标题从 30px 起、后面几张从 20px 起，差 10px，一眼就看出没对齐，
+ * 整列读起来像「头一张是另一套控件」。
+ *
+ * 改成 20px：竖条不再靠额外内边距让位，而是直接画在 20px 这条内边距里面
+ * （见上面 ::before 的 left: 6px），标题和折叠卡的标题落在同一条竖线上。 */
+.uc-feature-master.uc-card .uc-card-head { padding-left: 20px; }
+.uc-feature-master.uc-card .uc-perf { padding-left: 20px; }
 .uc-feature-master[data-on="0"] { background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--dsw-alias-label-primary)); }
 .uc-note-warn { color: var(--dsw-alias-state-warn-primary, #b45309); }
 .uc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--uc-r-card); background: var(--uc-inset); box-shadow: inset 0 0 0 1px var(--uc-inset-stroke); font-size: var(--uc-fs-body); }
@@ -10266,16 +10276,28 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-prompt-editor-flat { margin-top: 4px; }
 
 /* ── 提示词卡片：头部整条可点，收起 / 展开 ── */
-.uc-pp-head { appearance: none; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 14px 16px; border: 0; border-radius: var(--uc-r-card); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--uc-dur-fast) var(--uc-ease-std); }
-.uc-pp-head:hover { background: var(--uc-hover); }
+/* 折叠卡的头必须和它上面那张「总开关」卡片用同一套度量。
+ *
+ * 原来是 14px 16px、无底色、无下边框；总开关那头是 16px 20px、有 2.5% 底色、
+ * 有发丝下边框。同一列卡片里，第一张比后面几张高 4px、左右还各窄 4px，
+ * 叠在一起就是两套控件拼出来的效果。这里统一到 16px 20px + 同样的底色和下边框。 */
+.uc-pp-head { appearance: none; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 16px 20px; border: 0; border-bottom: var(--uc-hairline) solid var(--uc-sep); border-radius: 0; background: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, transparent); color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-pp-head:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent); }
+.uc-pp-head:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
 .uc-pp-head:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
-.uc-pp-chev { flex: none; width: 14px; text-align: center; font-size: 13px; line-height: 1; color: var(--dsw-alias-label-tertiary); transition: transform var(--uc-dur-base) var(--uc-ease-std); }
+/* 箭头挪到最右。
+ *
+ * 原来箭头在最左、标题跟在后面，而上面那张总开关卡片的标题前面是一道竖条，
+ * 两套视觉语言挨着放，第一行像「⌄ 这个功能的总开关」、第二行像「▏标题」，
+ * 左边缘对不齐。箭头移到右侧后，左边统一留给标题。 */
+.uc-pp-chev { order: 2; flex: none; width: 14px; text-align: center; font-size: 13px; line-height: 1; color: var(--dsw-alias-label-tertiary); transition: transform var(--uc-dur-base) var(--uc-ease-std); }
 .uc-pp-card[data-open="0"] .uc-pp-chev { transform: rotate(-90deg); }
-.uc-pp-title { flex: 1; min-width: 0; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uc-pp-meta { flex: none; display: inline-flex; }
-.uc-pp-body { border-top: var(--uc-hairline) solid var(--uc-sep); }
+.uc-pp-title { order: 0; flex: 1; min-width: 0; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 条数胶囊排在标题和箭头之间。 */
+.uc-pp-meta { order: 1; flex: none; display: inline-flex; margin-left: auto; }
+/* 下边框已经在 .uc-pp-head 上，身体不再重复画一条，否则展开时是两条线。 */
+.uc-pp-body { border-top: 0; }
 .uc-pp-body[hidden] { display: none; }
-.uc-pp-card[data-open="0"] .uc-pp-head:hover { background: var(--uc-hover); }
 
 .uc-prompt-foot { display: flex; gap: 8px; padding: 12px 20px 18px; }
 

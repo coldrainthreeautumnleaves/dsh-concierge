@@ -6443,6 +6443,9 @@ window.addEventListener('resize', () => {
 
         applyLook()
 
+        // 这里才通知界面。拖动期间数字是直接写 DOM 的，React 那份快照还是旧的；
+        // 这一下把两边对齐，同时让其他依赖 look 的地方（壁纸、边角玻璃的显示）
+        // 也拿到新值。
         lookUpdate()
 
       }, 320)
@@ -13578,6 +13581,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [typerSnapshot, setTyperSnapshot] = React.useState({ ...typer })
 
+      // 打字机速度滑块停下来之后同步 React 快照用的计时器。
+      // 拖动期间数字是直接写 DOM 的（见 onChange），这里负责收尾。
+      // 必须用 ref：普通 let 每次重渲染都会被重置，计时器就丢了。
+      const typerSettleTimer = React.useRef(null)
+
       const [lookSnapshot, setLookSnapshot] = React.useState({ ...look })
 
       const [wallDraft, setWallDraft] = React.useState(() => (look.wall && look.wall.src) || '')
@@ -15709,15 +15717,17 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                             applyGrain(Math.round(value) / 100)
 
-                            // 数字要跟着手指走。
-                            //
-                            // 原来只调 applyGrain（改 CSS 变量），没通知界面，
-                            // 所以拖动时画面在变、右边那个「25%」却一直不动 ——
-                            // 看着像「没生效」。这里同步刷新快照，代价很小：
-                            // 只重渲染这个面板，不碰 token。
-                            setLookSnapshot({ ...look })
+                            // 数字直接写 DOM，理由同透明度那条：setLookSnapshot 会让
+                            // UpdateCenter 那四千多行整体重算，一帧一次就是拖动卡顿。
+                            const label = event.currentTarget.parentNode
+                              && event.currentTarget.parentNode.querySelector('.uc-typer-value')
+
+                            if (label) label.textContent = `${Math.round(look.grain * 100)}%`
 
                             scheduleLookSave()
+
+                            // 停下来之后补一次完整应用并同步 React。
+                            scheduleFullLookApply()
 
                           },
 
@@ -15969,8 +15979,20 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
                             // 下面这个轻量函数只做这两件事。
                             applyTransparencyOnly()
 
-                            // 数字跟着手指走。
-                            setLookSnapshot({ ...look })
+                            // 数字直接写 DOM，不走 React。
+                            //
+                            // 这是拖动卡顿的真正原因：UpdateCenter 一个函数有四千多行，
+                            // 五个页签的 JSX 全写在里面。任何一次 setLookSnapshot 都会
+                            // 让整棵子树重算 —— 哪怕当前只显示外观页，插件页、提示词页、
+                            // 性能页的节点也都在重新构建。一帧一次，拖一下就卡一下。
+                            //
+                            // 拖动期间只改这个 <span> 的文字，React 完全不介入；
+                            // 停下来之后 scheduleFullLookApply 会跑一次完整应用，
+                            // 那时 setLookSnapshot 才同步一次，React 和 DOM 重新对齐。
+                            const label = event.currentTarget.parentNode
+                              && event.currentTarget.parentNode.querySelector('.uc-typer-value')
+
+                            if (label) label.textContent = `${look.transparency}%`
 
                             scheduleLookSave()
 
@@ -16968,13 +16990,28 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                   typer.speed = Math.max(10, Math.min(240, Math.round(value)))
 
-                  // 数字跟着走：只调 typerUpdate 会重渲染但快照还是旧的，
-                  // 右边那个速度值要等松手才变。
-                  setTyperSnapshot({ ...typer })
+                  // 数字直接写 DOM，不走 React —— 和另外两个滑块同一个理由：
+                  // setTyperSnapshot 会让 UpdateCenter 整体重算，拖动时一帧一次。
+                  const label = event.currentTarget.parentNode
+                    && event.currentTarget.parentNode.querySelector('.uc-typer-value')
+
+                  if (label) label.textContent = String(typer.speed)
 
                   saveTyperPrefs()
 
+                  // typerUpdate 只是把新速度推给打字机模块，不碰 React。
                   typerUpdate()
+
+                  // 停下来之后再同步 React 快照，让开关等其它依赖 typer 的地方对齐。
+                  if (typerSettleTimer.current !== null) clearTimeout(typerSettleTimer.current)
+
+                  typerSettleTimer.current = setTimeout(() => {
+
+                    typerSettleTimer.current = null
+
+                    setTyperSnapshot({ ...typer })
+
+                  }, 320)
 
                 },
 

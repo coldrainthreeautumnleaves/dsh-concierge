@@ -1064,6 +1064,18 @@ html[data-dsh-glass="1"] #dsh-concierge-glass::after {
 
   pointer-events: none;
 
+  /* 必须抬到子元素之上，和纱帘同一个道理。
+   *
+   * ::after 是元素自己的伪元素，绘制顺序在**子元素之前** —— 不设 z-index
+   * 时颗粒被视频 / 壁纸层整个盖住，滑块从 0 拖到 60 画面一动不动，
+   * 反馈就是「颗粒没生效」。
+   *
+   * 2 而不是 1：纱帘（::before）是 1，颗粒要压在纱帘上面，
+   * 否则被纱帘那层半透明白再洗一遍，颗粒又淡到看不见。
+   * 玻璃根层自身 z-index:-1 且自成 stacking context，
+   * 这里的 2 只在它内部生效，不会盖到正文上。 */
+  z-index: 2;
+
   background-image: var(--dsh-grain, none);
 
   background-repeat: repeat;
@@ -6526,9 +6538,17 @@ window.addEventListener('resize', () => {
 
     }
 
+    // 拖动颗粒滑块时每帧都会调到这里。
+    //
+    // 只做一件事：重算那张 SVG 噪声的 data URI 并写进 CSS 变量。
+    // 不能顺手调 applyLook() —— 那里面还有 overrideTokens、字体、主题偏好，
+    // 一帧跑一遍就是拖动卡顿的来源。存盘和 React 快照由调用方用防抖处理。
     function applyGrain(value) {
 
       const next = Math.max(0, Math.min(0.6, value))
+
+      // 值没变就别重新拼 SVG（拖动时同一档会被重复通知）。
+      if (next === look.grain) return
 
       look.grain = next
 
@@ -15527,6 +15547,14 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                             applyGrain(Math.round(value) / 100)
 
+                            // 数字要跟着手指走。
+                            //
+                            // 原来只调 applyGrain（改 CSS 变量），没通知界面，
+                            // 所以拖动时画面在变、右边那个「25%」却一直不动 ——
+                            // 看着像「没生效」。这里同步刷新快照，代价很小：
+                            // 只重渲染这个面板，不碰 token。
+                            setLookSnapshot({ ...look })
+
                             scheduleLookSave()
 
                           },
@@ -15629,6 +15657,15 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                       disabled: !lookSnapshot.enabled,
 
+                      // 取色器拖动时 onChange 是连续触发的（一秒几十次）。
+                      //
+                      // 原来每次进来都 saveLookPrefs() + applyLook() + lookUpdate()：
+                      // applyLook 里面有 overrideTokens、字体、主题偏好，lookUpdate 又要
+                      // 重渲染整个设置面板 —— 拖一下卡一下，就是这个。
+                      //
+                      // 现在分两段：
+                      //   拖动中  onChange  → 只写 CSS 变量，纯样式，不动 DOM 结构
+                      //   松手/失焦 onBlur / onChange 防抖 → 才存盘 + 全量应用 + 通知界面
                       onChange: (event) => {
 
                         const next = Array.isArray(look.wallColors) ? look.wallColors.slice() : ['#ffe6f2', '#e8efff', '#efe6ff']
@@ -15639,7 +15676,16 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
 
                         look.palette = 'custom'
 
-                        saveLookPrefs()
+                        // 轻量预览：applyPalette 只写 --dsh-blob-a/b/c 三个变量，
+                        // 不碰 token、不重渲染组件树。
+                        applyPalette()
+
+                        scheduleLookSave()
+
+                      },
+
+                      // 松手之后补一次完整应用，把 token 和壁纸一起对齐。
+                      onBlur: () => {
 
                         applyLook()
 
@@ -16747,6 +16793,10 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'perf']
                   if (!Number.isFinite(value)) return
 
                   typer.speed = Math.max(10, Math.min(240, Math.round(value)))
+
+                  // 数字跟着走：只调 typerUpdate 会重渲染但快照还是旧的，
+                  // 右边那个速度值要等松手才变。
+                  setTyperSnapshot({ ...typer })
 
                   saveTyperPrefs()
 

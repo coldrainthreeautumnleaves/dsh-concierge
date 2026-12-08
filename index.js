@@ -232,6 +232,9 @@ const IMAGE_DEFAULT_CONFIG = Object.freeze({
   model: '',
   key: '',
   // 可选：让用户固定尺寸。留空就用接口默认。
+  // 存图目录。留空就用默认的 <数据目录>/images。
+  // 用户可能想让图直接落到自己的图片文件夹或某个项目里，所以做成可改。
+  saveDir: '',
   size: '1024x1024',
 })
 
@@ -9001,6 +9004,7 @@ function normalizeImageConfig(value) {
     baseUrl: typeof source.baseUrl === 'string' ? source.baseUrl.trim() : IMAGE_DEFAULT_CONFIG.baseUrl,
     model: typeof source.model === 'string' ? source.model.trim() : '',
     key: typeof source.key === 'string' ? source.key.trim() : '',
+    saveDir: typeof source.saveDir === 'string' ? source.saveDir.trim() : '',
     size: typeof source.size === 'string' ? source.size.trim() : IMAGE_DEFAULT_CONFIG.size,
   }
 }
@@ -9038,6 +9042,8 @@ function publicImageConfig(config) {
     baseUrl: config.baseUrl,
     model: config.model,
     size: config.size,
+    saveDir: config.saveDir,
+    defaultSaveDir: IMAGE_DIR,
     hasKey: Boolean(config.key),
   }
 }
@@ -9259,16 +9265,29 @@ function imageExtensionOf(mediaType) {
 
 // 存一份到自己的 images 目录：附件库是内容寻址的，翻起来不方便，
 // 这里另存一份带时间戳的，用户想直接去文件夹里找也找得到。
-async function saveImageFile(mediaType, data) {
-  try {
-    await mkdir(IMAGE_DIR, { recursive: true })
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const file = path.join(IMAGE_DIR, `${stamp}-${randomUUID().slice(0, 8)}${imageExtensionOf(mediaType)}`)
-    await writeFile(file, data)
-    return file
-  } catch {
-    return ''
+// 存一份到磁盘：附件库是内容寻址的，翻起来不方便，
+// 这里另存一份带时间戳的，用户想直接去文件夹里找也找得到。
+//
+// 目录可以在设置里改（saveDir）。写不进去就退回默认目录，
+// 别因为用户填了个不存在的盘符就把整次生成废掉。
+async function saveImageFile(mediaType, data, saveDir) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const name = stamp + '-' + randomUUID().slice(0, 8) + imageExtensionOf(mediaType)
+  const targets = []
+  const custom = String(saveDir || '').trim()
+  if (custom) targets.push(custom)
+  targets.push(IMAGE_DIR)
+  for (const dir of targets) {
+    try {
+      await mkdir(dir, { recursive: true })
+      const file = path.join(dir, name)
+      await writeFile(file, data)
+      return file
+    } catch {
+      /* 这个目录不行，试下一个 */
+    }
   }
+  return ''
 }
 
 /* 生成一张图并交给 DSH 的附件库。
@@ -9281,7 +9300,7 @@ async function generateImageInto(ctx, config, prompt, options) {
   if (!result.ok) return { ok: false, error: result.error }
 
   const first = result.images[0]
-  const savedPath = await saveImageFile(first.mediaType, first.data)
+  const savedPath = await saveImageFile(first.mediaType, first.data, config.saveDir)
 
   const attachments = ctx && typeof ctx.get === 'function' ? ctx.get('attachments') : null
   if (attachments && typeof attachments.saveImages === 'function') {
@@ -9393,6 +9412,7 @@ async function handleImageConfig(request, response) {
     if (body && typeof body.baseUrl === 'string') patch.baseUrl = body.baseUrl
     if (body && typeof body.model === 'string') patch.model = body.model
     if (body && typeof body.size === 'string') patch.size = body.size
+    if (body && typeof body.saveDir === 'string') patch.saveDir = body.saveDir
     // key 只在明确传了非空字符串时才覆盖：页面上的输入框默认是空的，
     // 用户没改就保存，不该把已有密钥清掉。
     if (body && typeof body.key === 'string' && body.key.trim()) patch.key = body.key

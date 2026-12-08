@@ -8313,6 +8313,8 @@ function applyLook() {
       autoMemorySaving: '保存中…',
       autoMemorySaved: '已保存',
       imgPickNone: '— 选一个 —',
+    imgSaveDir: '保存目录',
+    imgSaveDirPlaceholder: '留空就用默认目录',
     imgModelsFetch: '获取',
     imgModelsFetching: '获取中…',
     imgModelsFound: '拉到 {n} 个模型',
@@ -9182,6 +9184,8 @@ function applyLook() {
       autoMemorySaving: 'Saving…',
       autoMemorySaved: 'Saved',
       imgPickNone: '— pick one —',
+    imgSaveDir: 'Save folder',
+    imgSaveDirPlaceholder: 'Leave empty for the default folder',
     imgModelsFetch: 'Fetch',
     imgModelsFetching: 'Fetching…',
     imgModelsFound: 'Found {n} models',
@@ -13063,7 +13067,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [config, setConfig] = React.useState(null)
 
-      const [draft, setDraft] = React.useState({ enabled: false, baseUrl: '', model: '', size: '', key: '' })
+      const [draft, setDraft] = React.useState({ enabled: false, baseUrl: '', model: '', size: '', saveDir: '', key: '' })
 
       const [busy, setBusy] = React.useState(null)
 
@@ -13120,6 +13124,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             baseUrl: draft.baseUrl,
             model: draft.model,
             size: draft.size,
+            saveDir: draft.saveDir,
             key: draft.key,
           })
 
@@ -13354,6 +13359,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             field(t('imgKey'), 'key', { password: true, placeholder: config && config.hasKey ? t('idxKeySaved') : t('imgKeyPlaceholder') }),
 
             field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
+
+            // 存图目录：留空就用默认的（下面把默认路径显示出来，用户知道去哪找）。
+            field(t('imgSaveDir'), 'saveDir', {
+              placeholder: (config && config.defaultSaveDir) || t('imgSaveDirPlaceholder'),
+            }),
 
           ),
 

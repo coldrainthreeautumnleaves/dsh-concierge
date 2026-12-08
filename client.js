@@ -13353,7 +13353,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
             field(t('imgKey'), 'key', { password: true, placeholder: config && config.hasKey ? t('idxKeySaved') : t('imgKeyPlaceholder') }),
 
-            pickOrType(t('imgSize'), 'size', IMAGE_SIZES, '1024x1024'),
+            field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
 
           ),
 

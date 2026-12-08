@@ -8785,11 +8785,19 @@ function installConciergeTools(ctx) {
   const tools = [createRememberTool, createAddKnowledgeTool]
   try {
     const imageConfig = readImageConfigSync()
-    if (imageConfig.enabled && imageConfig.baseUrl && imageConfig.model && imageConfig.key) {
-      tools.push(() => createGenerateImageTool(ctx))
-    }
-  } catch {
-    /* 读不到配置就不注册，不影响别的工具 */
+    const imageReady = Boolean(imageConfig.enabled && imageConfig.baseUrl && imageConfig.model && imageConfig.key)
+    // 把判断结果写进日志：注册不注册是启动时一次性决定的，
+    // 光看界面看不出来 —— 配好了却没注册，表现就是「模型不知道有这个工具」。
+    wiringWarn(
+      '生图工具' + (imageReady ? '已注册' : '未注册')
+      + '（enabled=' + imageConfig.enabled
+      + ' 地址=' + (imageConfig.baseUrl ? '有' : '无')
+      + ' 模型=' + (imageConfig.model || '无')
+      + ' 密钥=' + (imageConfig.key ? '有' : '无') + '）',
+    )
+    if (imageReady) tools.push(() => createGenerateImageTool(ctx))
+  } catch (error) {
+    wiringWarn('读生图配置失败：' + messageOf(error))
   }
   for (const make of tools) {
     try {

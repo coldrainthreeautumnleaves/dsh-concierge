@@ -24,7 +24,8 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "docs/GLASS-SURFACES.md",
-    "docs/RESIZE-BAND.md"
+    "docs/RESIZE-BAND.md",
+    "docs/*.jpg"
   ],
   "keywords": [
     "deepseek",

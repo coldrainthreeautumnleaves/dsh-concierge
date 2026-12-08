@@ -8313,7 +8313,7 @@ function applyLook() {
       autoMemorySaving: '保存中…',
       autoMemorySaved: '已保存',
       imgTitle: '生图',
-      imgHint: '配一个 OpenAI 兼容的生图接口（POST /images/generations）。配好之后，在对话里让模型画图，它会自己调工具出图。',
+      imgHint: '配一个 OpenAI 兼容的生图接口。地址填到 /v1 就行，后面那段 /images/generations 会自动补上；填完整地址也认。配好之后，在对话里让模型画图，它会自己调工具出图。',
       imgEnabled: '启用生图',
       imgEnabledHint: '打开后注册 generate_image 工具；关掉之后模型调不到，不会白跑一轮。',
       imgBaseUrl: '接口地址',
@@ -9175,7 +9175,7 @@ function applyLook() {
       autoMemorySaving: 'Saving…',
       autoMemorySaved: 'Saved',
       imgTitle: 'Image generation',
-      imgHint: 'Point this at any OpenAI-compatible image endpoint (POST /images/generations). Once configured, ask the model to draw something in chat and it calls the tool itself.',
+      imgHint: 'Point this at any OpenAI-compatible image endpoint. Filling in up to /v1 is enough — the /images/generations part is appended for you, and a full URL works too. Once configured, ask the model to draw something in chat and it calls the tool itself.',
       imgEnabled: 'Enable image generation',
       imgEnabledHint: 'Registers the generate_image tool. Off means the model cannot call it at all.',
       imgBaseUrl: 'Endpoint',
@@ -13203,7 +13203,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           h('div', { className: 'uc-prompt-editor uc-prompt-editor-flat' },
 
-            field(t('imgBaseUrl'), 'baseUrl', { placeholder: 'https://api.siliconflow.cn/v1/images/generations' }),
+            field(t('imgBaseUrl'), 'baseUrl', { placeholder: 'https://api.siliconflow.cn/v1' }),
 
             field(t('imgModel'), 'model', { placeholder: 'Kwai-Kolors/Kolors' }),
 

@@ -9011,8 +9011,26 @@ function publicImageConfig(config) {
  *   url       临时地址，得再下载一次
  * 下载时同样有大小上限，避免被一个超大文件拖死。
  */
+// 把用户填的地址补成完整的 generations 端点。
+//
+// 三种写法都认：
+//   https://api.siliconflow.cn/v1/images/generations   完整地址，原样用
+//   https://api.siliconflow.cn/v1                      只填到 /v1，补上 /images/generations
+//   https://api.siliconflow.cn                         连 /v1 都没有，补全
+//
+// 一开始只支持第一种。但界面上的占位提示写的是完整地址、用户填的却是 /v1，
+// 拼出来是个不存在的路径，报 405，很难看出是「少写了一段」。
+function imageEndpointOf(baseUrl) {
+  const value = String(baseUrl || '').trim().replace(/\/+$/, '')
+  if (!value) return ''
+  if (/\/images\/generations$/i.test(value)) return value
+  if (/\/v\d+$/i.test(value)) return value + '/images/generations'
+  if (!/\/v\d+\//i.test(value)) return value + '/v1/images/generations'
+  return value + '/images/generations'
+}
+
 async function requestImageGeneration(config, prompt, options) {
-  const url = String(config.baseUrl || '').trim()
+  const url = imageEndpointOf(config.baseUrl)
   if (!url) return { ok: false, error: '还没有填生图接口地址' }
   if (!config.model) return { ok: false, error: '还没有填生图模型' }
   if (!config.key) return { ok: false, error: '还没有填生图密钥' }

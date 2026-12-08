@@ -9029,6 +9029,71 @@ function imageEndpointOf(baseUrl) {
   return value + '/images/generations'
 }
 
+// 把 baseUrl 补成 /v1/responses 端点。
+function responsesEndpointOf(baseUrl) {
+  const value = String(baseUrl || '').trim().replace(/\/+$/, '')
+  if (!value) return ''
+  if (/\/responses$/i.test(value)) return value
+  if (/\/v\d+$/i.test(value)) return value + '/responses'
+  if (!/\/v\d+\//i.test(value)) return value + '/v1/responses'
+  return value + '/responses'
+}
+
+/* 走 OpenAI Responses 协议生图。
+ *
+ * 为什么需要这条：不少中转站（CoreCode 就是）不提供 /images/generations，
+ * 只在 /v1/responses 上支持 image_generation 工具。
+ * 请求里把 tools 设成 [{ type: 'image_generation' }]，返回的 output 数组里
+ * 会有一个 type === 'image_generation_call' 的条目，它的 result 是 base64。
+ */
+async function requestImageViaResponses(config, prompt, options) {
+  const url = responsesEndpointOf(config.baseUrl)
+  if (!url) return { ok: false, error: '还没有填生图接口地址' }
+  const body = {
+    model: config.model,
+    input: prompt,
+    tools: [{ type: 'image_generation' }],
+  }
+  const size = (options && options.size) || config.size
+  if (size) body.tools[0].size = size
+  let response
+  try {
+    response = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + config.key,
+      },
+      body: JSON.stringify(body),
+    }, IMAGE_TIMEOUT_MS)
+  } catch (error) {
+    const message = messageOf(error)
+    const hint = /超时/.test(message) ? '（超时：生图通常要十几秒）' : ''
+    return { ok: false, error: redactSecret('生图请求失败' + hint + '：' + message, config.key) }
+  }
+  const text = await response.text().catch(() => '')
+  let parsed = null
+  try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
+  if (!response.ok) {
+    return { ok: false, error: redactSecret('生图接口返回 ' + response.status + '：' + providerMessageOf(parsed, text), config.key) }
+  }
+  // output 里找 image_generation_call，result 是 base64
+  const output = parsed && Array.isArray(parsed.output) ? parsed.output : []
+  const calls = output.filter((item) => item && item.type === 'image_generation_call' && typeof item.result === 'string' && item.result)
+  if (!calls.length) {
+    return { ok: false, error: '生图接口没有返回图片：' + String(text).slice(0, 200) }
+  }
+  const images = []
+  for (const call of calls) {
+    const data = Buffer.from(call.result, 'base64')
+    if (!data.length) continue
+    if (data.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片太大，超过 24MB' }
+    images.push({ mediaType: sniffImageType(data), data })
+  }
+  if (!images.length) return { ok: false, error: '生图接口没有返回可用图片' }
+  return { ok: true, images }
+}
+
 async function requestImageGeneration(config, prompt, options) {
   const url = imageEndpointOf(config.baseUrl)
   if (!url) return { ok: false, error: '还没有填生图接口地址' }
@@ -9068,6 +9133,22 @@ async function requestImageGeneration(config, prompt, options) {
     parsed = null
   }
   if (!response.ok) {
+    // 404 / 405 = 这个地址没有 /images/generations。
+    // 不少中转站（CoreCode 就是）只在 /v1/responses 上支持 image_generation，
+    // 所以这里自动换一条路试一次，而不是把 405 直接甩给用户 ——
+    // 那个错误码完全看不出「换个协议就行」。
+    if (response.status === 404 || response.status === 405) {
+      const viaResponses = await requestImageViaResponses(config, prompt, options)
+      if (viaResponses.ok) return viaResponses
+      return {
+        ok: false,
+        error: redactSecret(
+          '生图接口返回 ' + response.status + '：这个地址不支持 /images/generations，'
+            + '改用 /responses 也没成功（' + viaResponses.error + '）。',
+          config.key,
+        ),
+      }
+    }
     return {
       ok: false,
       error: redactSecret(`生图接口返回 ${response.status}：${providerMessageOf(parsed, text)}`, config.key),

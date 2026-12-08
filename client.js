@@ -8311,6 +8311,21 @@ function applyLook() {
       autoMemorySave: '保存',
       autoMemorySaving: '保存中…',
       autoMemorySaved: '已保存',
+      imgTitle: '生图',
+      imgHint: '配一个 OpenAI 兼容的生图接口（POST /images/generations）。配好之后，在对话里让模型画图，它会自己调工具出图。',
+      imgEnabled: '启用生图',
+      imgEnabledHint: '打开后注册 generate_image 工具；关掉之后模型调不到，不会白跑一轮。',
+      imgBaseUrl: '接口地址',
+      imgModel: '模型',
+      imgKey: '密钥',
+      imgKeyPlaceholder: '粘贴生图服务的 API Key',
+      imgSize: '默认尺寸',
+      imgSaved: '已保存',
+      imgTest: '试一张',
+      imgTesting: '生成中…',
+      imgTestOk: '接口通了，图已生成',
+      imgPreviewAt: '图片已存到：{p}',
+      imgHowTo: '怎么用：在对话里直接说「画一张…」。模型会调用 generate_image，图片显示在对话里，同时存进 DSH 附件库，翻旧会话也还在。',
       promptsMemoryTitle: '全局记忆',
       promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
       promptsCount: '{n} 条',
@@ -9157,6 +9172,21 @@ function applyLook() {
       autoMemorySave: 'Save',
       autoMemorySaving: 'Saving…',
       autoMemorySaved: 'Saved',
+      imgTitle: 'Image generation',
+      imgHint: 'Point this at any OpenAI-compatible image endpoint (POST /images/generations). Once configured, ask the model to draw something in chat and it calls the tool itself.',
+      imgEnabled: 'Enable image generation',
+      imgEnabledHint: 'Registers the generate_image tool. Off means the model cannot call it at all.',
+      imgBaseUrl: 'Endpoint',
+      imgModel: 'Model',
+      imgKey: 'API key',
+      imgKeyPlaceholder: 'Paste the image service API key',
+      imgSize: 'Default size',
+      imgSaved: 'Saved',
+      imgTest: 'Generate one',
+      imgTesting: 'Generating…',
+      imgTestOk: 'Endpoint works, image generated',
+      imgPreviewAt: 'Saved to: {p}',
+      imgHowTo: 'How to use: just ask for a picture in chat. The model calls generate_image, the image appears in the conversation and is stored in the DSH attachment store, so it survives in old sessions.',
       promptsMemoryTitle: 'Global memory',
       promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
       promptsCount: '{n} entries',
@@ -11107,6 +11137,21 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [searchHits, setSearchHits] = React.useState(null)
       const [searchError, setSearchError] = React.useState(null)
 
+      /* 生图。
+       *
+       * 这块只负责「配接口」和「试一张」—— 真正画图的是模型在对话里调
+       * generate_image 工具，插件执行后把图作为图片消息放回对话。
+       * 所以这里的测试按钮不是功能主体，只是用来确认接口通不通。 */
+      const [imgCfg, setImgCfg] = React.useState(null)
+
+      const [imgDraft, setImgDraft] = React.useState({ enabled: false, baseUrl: '', model: '', size: '', key: '' })
+
+      const [imgBusy, setImgBusy] = React.useState(null)
+
+      const [imgNotice, setImgNotice] = React.useState(null)
+
+      const [imgPreview, setImgPreview] = React.useState(null)
+
       // 删除确认（提示词 / 记忆 / 文档共用一张弹层）
       const [confirm, setConfirm] = React.useState(null)
       const [confirmBusy, setConfirmBusy] = React.useState(false)
@@ -11369,6 +11414,108 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         }
       }, [])
 
+      const loadImageConfig = React.useCallback(async () => {
+
+        try {
+
+          const body = await promptsApi('/image/config')
+
+          const config = body && body.config ? body.config : {}
+
+          setImgCfg(config)
+
+          setImgDraft((prev) => ({
+            enabled: config.enabled === true,
+            baseUrl: typeof config.baseUrl === 'string' ? config.baseUrl : '',
+            model: typeof config.model === 'string' ? config.model : '',
+            size: typeof config.size === 'string' ? config.size : '',
+            // 密钥不回显：留空表示「保持原来的」，只有用户真的输入了才覆盖。
+            key: '',
+          }))
+
+        } catch (error) {
+
+          setImgNotice({ kind: 'err', text: promptsErrorText(error) })
+
+        }
+
+      }, [])
+
+      const saveImageConfig = React.useCallback(async () => {
+
+        if (imgBusy) return
+
+        setImgBusy('save')
+
+        setImgNotice(null)
+
+        try {
+
+          const body = await promptsApi('/image/config', {
+
+            enabled: imgDraft.enabled,
+
+            baseUrl: imgDraft.baseUrl,
+
+            model: imgDraft.model,
+
+            size: imgDraft.size,
+
+            key: imgDraft.key,
+
+          })
+
+          setImgCfg(body && body.config ? body.config : null)
+
+          // 存完把密钥框清空，避免明文停在输入框里。
+          setImgDraft((prev) => ({ ...prev, key: '' }))
+
+          setImgNotice({ kind: 'ok', text: t('imgSaved') })
+
+          await loadImageConfig()
+
+        } catch (error) {
+
+          setImgNotice({ kind: 'err', text: promptsErrorText(error) })
+
+        } finally {
+
+          setImgBusy(null)
+
+        }
+
+      }, [imgDraft, imgBusy, loadImageConfig, t])
+
+      const testImage = React.useCallback(async () => {
+
+        if (imgBusy) return
+
+        setImgBusy('test')
+
+        setImgNotice(null)
+
+        setImgPreview(null)
+
+        try {
+
+          const body = await promptsApi('/image/test', { prompt: imgDraft.testPrompt || '' })
+
+          setImgPreview(body && body.path ? String(body.path) : null)
+
+          setImgNotice({ kind: 'ok', text: t('imgTestOk') })
+
+        } catch (error) {
+
+          setImgNotice({ kind: 'err', text: promptsErrorText(error) })
+
+        } finally {
+
+          setImgBusy(null)
+
+        }
+
+      }, [imgBusy, imgDraft, t])
+
       const loadIndex = React.useCallback(async () => {
         try {
           const body = await promptsApi('/index/status')
@@ -11395,6 +11542,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
         void loadKb()
         void loadEmb()
         void loadIndex()
+        void loadImageConfig()
         void loadTemplates()
         void loadAutoMemory()
         void loadDistillModels()
@@ -12656,6 +12804,66 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       //
       // 后台动作（自动记忆、知识库、索引）失败时 DSH 里看不到任何东西。健康接口
       // 早就写好了，界面一直没接 —— 于是「它到底有没有在工作」只能靠翻磁盘。
+
+      /* 生图卡片。
+       *
+       * 它不是「点这里画图」的面板 —— 画图是在对话里让模型画。
+       * 这里只做两件事：配好接口，以及点一下确认接口真的能用。 */
+      const renderImageCard = () => {
+        const cfg = imgCfg
+        const configured = Boolean(cfg && cfg.enabled && cfg.baseUrl && cfg.model && cfg.hasKey)
+        const busy = imgBusy !== null
+        const field = (label, key, opts) => h('label', { className: 'uc-field' },
+          h('span', { className: 'uc-field-label' }, label),
+          h('input', {
+            type: opts && opts.password ? 'password' : 'text',
+            value: imgDraft[key] || '',
+            placeholder: (opts && opts.placeholder) || '',
+            spellCheck: false,
+            autoComplete: opts && opts.password ? 'new-password' : 'off',
+            onChange: (event) => {
+              const value = event.target.value
+              setImgDraft((prev) => ({ ...prev, [key]: value }))
+            },
+          }),
+        )
+        return pcard('image',
+          t('imgTitle'),
+          configured ? h('span', { className: 'uc-chip uc-chip-ok' }, t('imgReady')) : null,
+          h('p', { className: 'uc-note' }, t('imgHint')),
+          h('div', { className: 'uc-perf' },
+            settingRow(t('imgEnabled'), t('imgEnabledHint'), switchControl(imgDraft.enabled, () => {
+              setImgDraft((prev) => ({ ...prev, enabled: !prev.enabled }))
+            }, busy)),
+          ),
+          h('div', { className: 'uc-prompt-editor uc-prompt-editor-flat' },
+            field(t('imgBaseUrl'), 'baseUrl', { placeholder: 'https://api.siliconflow.cn/v1/images/generations' }),
+            field(t('imgModel'), 'model', { placeholder: 'Kwai-Kolors/Kolors' }),
+            field(t('imgKey'), 'key', { password: true, placeholder: cfg && cfg.hasKey ? t('idxKeySaved') : t('imgKeyPlaceholder') }),
+            field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
+          ),
+          h('div', { className: 'uc-prompt-foot' },
+            h('button', {
+              type: 'button',
+              className: 'uc-btn uc-btn-accent',
+              disabled: busy,
+              onClick: saveImageConfig,
+            }, imgBusy === 'save' ? t('promptsSaving') : t('promptsSave')),
+            h('button', {
+              type: 'button',
+              className: 'uc-btn',
+              disabled: busy || !configured,
+              onClick: testImage,
+            }, imgBusy === 'test' ? t('imgTesting') : t('imgTest')),
+          ),
+          imgNotice ? h('div', {
+            className: 'uc-notice uc-notice-inline ' + (imgNotice.kind === 'err' ? 'uc-notice-err' : 'uc-notice-ok'),
+            role: imgNotice.kind === 'err' ? 'alert' : 'status',
+          }, h('span', null, imgNotice.text)) : null,
+          imgPreview ? h('p', { className: 'uc-note' }, t('imgPreviewAt', { p: imgPreview })) : null,
+          h('p', { className: 'uc-note uc-muted' }, t('imgHowTo')),
+        )
+      }
 
       const renderHealthCard = () => {
         const files = health && health.files ? health.files : {}

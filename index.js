@@ -201,6 +201,37 @@ const KB_INDEX_FILE = path.join(DATA_DIR, 'kb-index.json')
 const EMBEDDING_FILE = path.join(DATA_DIR, 'embedding.json')
 const KIND_FILES = { prompt: PROMPTS_FILE, memory: MEMORY_FILE }
 
+/* --------------------------------------------------------------- images -- */
+
+/* 生图。
+ *
+ * DSH 本身没有文生图能力（官方只有「图片输入」），所以这一块完全由插件做：
+ *   · 配一个 OpenAI 兼容的 images/generations 接口（地址、模型、密钥自己填）
+ *   · 注册 generate_image 工具，模型能在对话里直接调
+ *   · 生成的图存进 DSH 的附件库（attachments.saveImages），
+ *     这样对话里能直接显示，也会跟着会话一起持久化
+ *
+ * 为什么要存附件而不是只回一个 URL：多数生图接口给的是**临时**地址
+ * （SiliconFlow 的 s3 链接几小时就失效），存 URL 等于存了个会过期的空壳。
+ * 存成附件之后是内容寻址的本地文件，翻旧会话也还在。
+ */
+const IMAGE_CONFIG_FILE = path.join(DATA_DIR, 'image-gen.json')
+const IMAGE_DIR = path.join(DATA_DIR, 'images')
+
+// 生图接口可能要跑十几秒到一分钟，比别的请求宽松得多。
+const IMAGE_TIMEOUT_MS = 120_000
+// 单张图存盘上限。再大就不像是「生图接口返回的图」了。
+const IMAGE_MAX_BYTES = 24 * 1024 * 1024
+
+const IMAGE_DEFAULT_CONFIG = Object.freeze({
+  enabled: false,
+  baseUrl: 'https://api.siliconflow.cn/v1/images/generations',
+  model: '',
+  key: '',
+  // 可选：让用户固定尺寸。留空就用接口默认。
+  size: '1024x1024',
+})
+
 /* 内置提示词模板。
  *
  * 只读，不进 prompts.json —— 用户点「添加」才复制成自己的条目。这样：
@@ -8730,7 +8761,18 @@ function createAddKnowledgeTool() {
 function installConciergeTools(ctx) {
   const registry = ctx && ctx.tools
   if (!registry || typeof registry.register !== 'function') return
-  for (const make of [createRememberTool, createAddKnowledgeTool]) {
+  // 生图工具单独判断：它不看「记忆」那个总开关，有自己的开关。
+  // 没配接口时不注册 —— 注册了模型会去调，调了必然失败，白白浪费一轮。
+  const tools = [createRememberTool, createAddKnowledgeTool]
+  try {
+    const imageConfig = readImageConfigSync()
+    if (imageConfig.enabled && imageConfig.baseUrl && imageConfig.model && imageConfig.key) {
+      tools.push(() => createGenerateImageTool(ctx))
+    }
+  } catch {
+    /* 读不到配置就不注册，不影响别的工具 */
+  }
+  for (const make of tools) {
     try {
       const tool = make()
       const dispose = registry.register({ ...tool, parameters: compileToolSpec(tool.parameters) })
@@ -8896,3 +8938,344 @@ function registerConversationWiring(ctx) {
   }
 }
 
+
+/* ── 生图 ────────────────────────────────────────────────────────────────────
+ *
+ * 为什么由插件做：DSH 官方没有文生图能力，模型只能读图、不能画图。
+ * 这里补上一个 generate_image 工具，模型在对话里被要求画图时直接调用，
+ * 结果作为图片消息回到对话里 —— 用的是用户自己的生图接口（BYOK）。
+ *
+ * 接口形状按 OpenAI 的 POST /v1/images/generations 来：
+ *   { model, prompt, size?, n?, response_format? } -> { data: [{ b64_json } | { url }] }
+ * SiliconFlow、各类 OpenAI 兼容网关都是这个形状，所以只写一份。
+ *
+ * 为什么不直接把返回的 URL 丢给对话：
+ *   多数接口给的是临时地址（SiliconFlow 的 s3 链接几小时就失效）。
+ *   存 URL 等于存了个会过期的空壳，翻旧会话时图就没了。
+ *   所以拿到图就立刻落盘 + 存进 DSH 附件库，对话里引用的是附件。
+ */
+
+function normalizeImageConfig(value) {
+  const source = value && typeof value === 'object' ? value : {}
+  return {
+    enabled: source.enabled === true,
+    baseUrl: typeof source.baseUrl === 'string' ? source.baseUrl.trim() : IMAGE_DEFAULT_CONFIG.baseUrl,
+    model: typeof source.model === 'string' ? source.model.trim() : '',
+    key: typeof source.key === 'string' ? source.key.trim() : '',
+    size: typeof source.size === 'string' ? source.size.trim() : IMAGE_DEFAULT_CONFIG.size,
+  }
+}
+
+// 同步版本：注册工具时要当场决定注册不注册，没法 await。
+function readImageConfigSync() {
+  try {
+    if (!existsSync(IMAGE_CONFIG_FILE)) return { ...IMAGE_DEFAULT_CONFIG }
+    return normalizeImageConfig(JSON.parse(readFileSync(IMAGE_CONFIG_FILE, 'utf8')))
+  } catch {
+    return { ...IMAGE_DEFAULT_CONFIG }
+  }
+}
+
+async function readImageConfig() {
+  try {
+    const store = await readStore(IMAGE_CONFIG_FILE, IMAGE_DEFAULT_CONFIG)
+    return normalizeImageConfig(store)
+  } catch {
+    return { ...IMAGE_DEFAULT_CONFIG }
+  }
+}
+
+async function writeImageConfig(patch) {
+  const current = await readImageConfig()
+  const next = normalizeImageConfig({ ...current, ...(patch || {}) })
+  await writeStore(IMAGE_CONFIG_FILE, next)
+  return next
+}
+
+// 给页面看的版本：key 只回有没有，不回明文。
+function publicImageConfig(config) {
+  return {
+    enabled: config.enabled,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    size: config.size,
+    hasKey: Boolean(config.key),
+  }
+}
+
+/* 调用生图接口。
+ *
+ * 返回 { ok, images: [{ mediaType, data: Buffer }] } 或 { ok: false, error }。
+ * 两种返回形状都要处理：
+ *   b64_json  内联 base64（SiliconFlow、OpenAI 默认）
+ *   url       临时地址，得再下载一次
+ * 下载时同样有大小上限，避免被一个超大文件拖死。
+ */
+async function requestImageGeneration(config, prompt, options) {
+  const url = String(config.baseUrl || '').trim()
+  if (!url) return { ok: false, error: '还没有填生图接口地址' }
+  if (!config.model) return { ok: false, error: '还没有填生图模型' }
+  if (!config.key) return { ok: false, error: '还没有填生图密钥' }
+
+  const body = {
+    model: config.model,
+    prompt,
+    n: 1,
+  }
+  const size = (options && options.size) || config.size
+  if (size) body.size = size
+  if (options && Number.isFinite(Number(options.seed))) body.seed = Number(options.seed)
+
+  let response
+  try {
+    response = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${config.key}`,
+      },
+      body: JSON.stringify(body),
+    }, IMAGE_TIMEOUT_MS)
+  } catch (error) {
+    const message = messageOf(error)
+    const hint = /超时/.test(message) ? '（超时：生图通常要十几秒，网络慢或者服务排队时会超过 2 分钟）' : ''
+    return { ok: false, error: redactSecret(`生图请求失败${hint}：${message}`, config.key) }
+  }
+
+  const text = await response.text().catch(() => '')
+  let parsed = null
+  try {
+    parsed = text ? JSON.parse(text) : null
+  } catch {
+    parsed = null
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      error: redactSecret(`生图接口返回 ${response.status}：${providerMessageOf(parsed, text)}`, config.key),
+    }
+  }
+
+  // 有的网关把结果放在 data，有的放在 images，两种都认。
+  const rows = parsed && Array.isArray(parsed.data)
+    ? parsed.data
+    : (parsed && Array.isArray(parsed.images) ? parsed.images : null)
+  if (!rows || !rows.length) {
+    return { ok: false, error: `生图接口没有返回图片：${String(text).slice(0, 200)}` }
+  }
+
+  const images = []
+  for (const row of rows) {
+    const item = row && typeof row === 'object' ? row : {}
+    if (typeof item.b64_json === 'string' && item.b64_json) {
+      const data = Buffer.from(item.b64_json, 'base64')
+      if (!data.length) return { ok: false, error: '生图接口返回的 base64 是空的' }
+      if (data.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片太大，超过 24MB' }
+      images.push({ mediaType: sniffImageType(data), data })
+      continue
+    }
+    const link = typeof item.url === 'string' ? item.url : ''
+    if (!link) return { ok: false, error: '生图接口返回的条目里既没有 b64_json 也没有 url' }
+    const downloaded = await downloadImage(link)
+    if (!downloaded.ok) return downloaded
+    images.push({ mediaType: downloaded.mediaType, data: downloaded.data })
+  }
+  if (!images.length) return { ok: false, error: '生图接口没有返回可用图片' }
+  return { ok: true, images }
+}
+
+async function downloadImage(link) {
+  let response
+  try {
+    response = await fetchWithTimeout(link, { method: 'GET' }, IMAGE_TIMEOUT_MS)
+  } catch (error) {
+    return { ok: false, error: `下载生成的图片失败：${messageOf(error)}` }
+  }
+  if (!response.ok) return { ok: false, error: `下载生成的图片失败：HTTP ${response.status}` }
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > IMAGE_MAX_BYTES) {
+    return { ok: false, error: '图片太大，超过 24MB' }
+  }
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (!buffer.length) return { ok: false, error: '下载到的图片是空的' }
+  if (buffer.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片太大，超过 24MB' }
+  return { ok: true, mediaType: sniffImageType(buffer), data: buffer }
+}
+
+// 按文件头判断格式，不信 content-type —— 很多网关把它写成 octet-stream。
+function sniffImageType(buffer) {
+  if (!buffer || buffer.length < 12) return 'image/png'
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg'
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png'
+  if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) return 'image/gif'
+  if (buffer.slice(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+  return 'image/png'
+}
+
+function imageExtensionOf(mediaType) {
+  if (mediaType === 'image/jpeg') return '.jpg'
+  if (mediaType === 'image/webp') return '.webp'
+  if (mediaType === 'image/gif') return '.gif'
+  return '.png'
+}
+
+// 存一份到自己的 images 目录：附件库是内容寻址的，翻起来不方便，
+// 这里另存一份带时间戳的，用户想直接去文件夹里找也找得到。
+async function saveImageFile(mediaType, data) {
+  try {
+    await mkdir(IMAGE_DIR, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const file = path.join(IMAGE_DIR, `${stamp}-${randomUUID().slice(0, 8)}${imageExtensionOf(mediaType)}`)
+    await writeFile(file, data)
+    return file
+  } catch {
+    return ''
+  }
+}
+
+/* 生成一张图并交给 DSH 的附件库。
+ *
+ * ctx 用来拿 attachments 服务。拿不到就只落盘，返回文字说明 ——
+ * 宁可退化成「图片路径 + 提示」，也不要整次调用失败。
+ */
+async function generateImageInto(ctx, config, prompt, options) {
+  const result = await requestImageGeneration(config, prompt, options)
+  if (!result.ok) return { ok: false, error: result.error }
+
+  const first = result.images[0]
+  const savedPath = await saveImageFile(first.mediaType, first.data)
+
+  const attachments = ctx && typeof ctx.get === 'function' ? ctx.get('attachments') : null
+  if (attachments && typeof attachments.saveImages === 'function') {
+    try {
+      const refs = await attachments.saveImages([{
+        data: first.data,
+        mediaType: first.mediaType,
+        name: `generated-${Date.now()}${imageExtensionOf(first.mediaType)}`,
+      }])
+      const ref = Array.isArray(refs) ? refs[0] : refs
+      if (ref) return { ok: true, ref, mediaType: first.mediaType, path: savedPath }
+    } catch (error) {
+      // 附件库拒绝（超限、格式不支持）时退到「只落盘」。
+      return { ok: true, ref: null, mediaType: first.mediaType, path: savedPath, attachError: messageOf(error) }
+    }
+  }
+  return { ok: true, ref: null, mediaType: first.mediaType, path: savedPath }
+}
+
+// 工具：模型在对话里被要求画图时调它。
+function createGenerateImageTool(ctx) {
+  return {
+    name: 'generate_image',
+    description: [
+      '根据文字描述生成一张图片，并把图片直接显示在对话里。',
+      '什么时候用：用户说「画一张…」「生成一张…图片」「帮我做个图」这类明确要图的要求。',
+      '提示词写具体：主体、风格、构图、光线、色调。模型只认英文和中文描述，不认文件路径。',
+      '一次只画一张。用户要改上一张图时，把修改点写进新的提示词重画，不要试图在原图上编辑。',
+      '没配置生图接口时会返回一段说明，直接把它转告用户，不要反复重试。',
+    ].join(''),
+    parameters: {
+      prompt: {
+        type: 'string',
+        required: true,
+        description: '图片描述。写清楚主体、风格、构图、光线和色调，越具体越好。',
+      },
+      size: {
+        type: 'string',
+        description: '可选尺寸，形如 1024x1024、1024x768。不填就用设置里的默认值。',
+      },
+    },
+    // 返回值是一份纯 JSON：{ text, image? }。
+    // render 把它摊成 content blocks —— 有附件引用就给一个 image 块，
+    // 没有（附件库不可用）就只留文字。render 的返回值只要求是可序列化的
+    // JSON，不限制 block 类型，所以图片能直接出现在对话里。
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          image: { type: 'object' },
+        },
+        required: ['text'],
+      },
+      render: (_args, value) => {
+        const blocks = [{ type: 'text', text: String((value && value.text) || '') }]
+        const image = value && value.image
+        if (image && image.attachment) blocks.push({ type: 'image', attachment: image.attachment })
+        return blocks
+      },
+    },
+    async execute(args) {
+      const prompt = String((args && args.prompt) || '').trim()
+      if (!prompt) return { text: '没有生成：prompt 不能为空。' }
+      const config = await readImageConfig()
+      if (!config.enabled) {
+        return { text: '生图功能还没打开。告诉用户去「设置 → 维护中心 → 记忆 → 生图」里打开开关，并填好接口地址、模型和密钥。' }
+      }
+      const options = {}
+      const size = String((args && args.size) || '').trim()
+      if (size) options.size = size
+      const generated = await generateImageInto(ctx, config, prompt, options)
+      if (!generated.ok) return { text: `生成失败：${generated.error}` }
+      const note = generated.path ? `已按描述生成图片，本地文件在 ${generated.path}` : '已按描述生成图片。'
+      if (generated.attachError) {
+        return { text: `${note}（图片没能存进附件库：${generated.attachError}）` }
+      }
+      return generated.ref ? { text: note, image: { attachment: generated.ref } } : { text: note }
+    },
+  }
+}
+
+// 生图设置的读写。GET 回配置（key 只回有没有），POST 存配置。
+async function handleImageConfig(request, response) {
+  if (request.method === 'GET') {
+    try {
+      const config = await readImageConfig()
+      sendNodeJson(response, { ok: true, config: publicImageConfig(config) }, 200)
+    } catch (error) {
+      sendJsonError(response, 500, messageOf(error))
+    }
+    return
+  }
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const patch = {}
+    if (body && typeof body.enabled === 'boolean') patch.enabled = body.enabled
+    if (body && typeof body.baseUrl === 'string') patch.baseUrl = body.baseUrl
+    if (body && typeof body.model === 'string') patch.model = body.model
+    if (body && typeof body.size === 'string') patch.size = body.size
+    // key 只在明确传了非空字符串时才覆盖：页面上的输入框默认是空的，
+    // 用户没改就保存，不该把已有密钥清掉。
+    if (body && typeof body.key === 'string' && body.key.trim()) patch.key = body.key
+    const next = await writeImageConfig(patch)
+    sendNodeJson(response, { ok: true, config: publicImageConfig(next) }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// 点「试一张」：用一句话立刻生成一张，验证接口通不通。
+// 成功时把图存进自己的 images 目录并返回路径，页面能直接显示。
+async function handleImageTest(request, response, ctx) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const prompt = String((body && body.prompt) || '').trim() || '一只坐在窗台上的橘猫，柔和的午后光线'
+    const config = await readImageConfig()
+    const generated = await generateImageInto(ctx, config, prompt, {})
+    if (!generated.ok) {
+      sendJsonError(response, 400, generated.error)
+      return
+    }
+    sendNodeJson(response, {
+      ok: true,
+      path: generated.path,
+      mediaType: generated.mediaType,
+      attached: Boolean(generated.ref),
+      attachError: generated.attachError || '',
+    }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}

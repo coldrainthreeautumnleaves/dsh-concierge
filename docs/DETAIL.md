@@ -1,8 +1,8 @@
 # Maintenance center
 
-Settings → Maintenance center is split into five tabs: **Update** (app version, updates and the auto-update switch), **Plugins** (installed list, search, update / rollback / enable / uninstall), **Tools** (the safety switch at the top, then GitHub sources, install from npm, the GitHub token and the folder shortcuts — every input and the open-plugins / open-config / open-safe-mode buttons live here), **Performance** (FPS, long tasks and the degrade switches), **Typewriter** (gradual reveal, stream throttle and speed) and **About** (intro, version and a collapsible changelog).
+Settings → Maintenance center is split into five tabs: **Update** (app version, updates, the auto-update switch, safe mode and the update channel), **Plugins** (installed list, search, update / rollback / enable / uninstall; the lower half holds the tools: GitHub sources, install from npm, the GitHub token and folder shortcuts), **Appearance** (theme, skin, brand colour, font size, transparency, grain, background and live wallpapers, typewriter), **Memory** (prompt templates, custom prompts, global memory, injection preview, automatic memory, knowledge base, index and health check) and **Performance** (FPS, long tasks, degrade switches, offscreen skipping and the refresh-rate cap).
 
-Versioning: every release bumps the last digit (`0.1.1` → `0.1.2` → …). The changelog lives in `CHANGELOG.md` at the repo root; the About page reads it and `package.json` from the Host, so no code changes are needed for a release note.
+Versioning: every release bumps the last digit (`0.1.1` → `0.1.2` → …). The changelog lives in `CHANGELOG.md` at the repo root.
 
 ## What it checks
 
@@ -80,7 +80,7 @@ When a broken plugin keeps the app from starting, the plugin itself never gets t
 
 Point the desktop shortcut at `safe-launch.cmd` and a failed start lands in safe mode on its own.
 
-The **Automatic safe mode** switch in the Tools tab's Safety card (stored as `safeModeAuto` in `~/.dsh/update-center/settings.json`, on by default) controls that behaviour: on, `safe-launch.cmd` watches the first 30 seconds and falls back; off, it only starts the app. Flipping it rewrites the scripts immediately.
+The **Automatic safe mode** switch in the Update tab's Safety card (stored as `safeModeAuto` in `~/.dsh/update-center/settings.json`, on by default) controls that behaviour: on, `safe-launch.cmd` watches the first 30 seconds and falls back; off, it only starts the app. Flipping it rewrites the scripts immediately.
 
 All scripts need the app closed and no administrator rights; the `.ps1` files carry a UTF-8 BOM so Windows PowerShell 5.1 reads the Chinese text correctly.
 

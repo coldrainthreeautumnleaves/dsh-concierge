@@ -1,6 +1,6 @@
 {
   "name": "dsh-concierge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "DeepSeek Harness maintenance centre: app and plugin updates with rollback, plugin management, memory and knowledge base, performance tuning, and glass skin with live wallpapers.",
   "type": "module",
   "main": "index.js",

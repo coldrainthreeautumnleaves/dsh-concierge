@@ -1573,6 +1573,25 @@ export function apply(ctx) {
     'dsh-concierge: prompts search route',
   )
 
+  // 生图设置与测试出图。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/image/config`,
+      handler: withGuard(ctx, (request, response) => handleImageConfig(request, response)),
+    }),
+    'dsh-concierge: image config route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/image/test`,
+      handler: withGuard(ctx, (request, response) => handleImageTest(request, response, ctx)),
+    }),
+    'dsh-concierge: image test route',
+  )
+
   // A plugin updated into a broken state should not keep breaking every start.
   ctx.effect(() => {
     const timer = setTimeout(() => {

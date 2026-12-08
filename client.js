@@ -8278,7 +8278,7 @@ function applyLook() {
       tabPlugins: '插件',
 
       tabLook: '外观',
-    tabPrompts: '提示词',
+    tabPrompts: '记忆',
       promptsPromptTitle: '自定义提示词',
       promptsPromptHint: '每轮注入。写在这里的内容会随每条消息一起交给模型。',
       promptsTemplatesTitle: '提示词模板',
@@ -8465,9 +8465,9 @@ function applyLook() {
 
       featuresLookHint: '玻璃皮肤、壁纸、主题、字号、圆角窗口。关掉后样式表撤掉、壁纸层从页面移除。',
 
-      featuresPrompts: '提示词与记忆',
+      featuresPrompts: '记忆',
 
-      featuresPromptsHint: '把提示词和全局记忆拼进系统提示词、按提问检索知识库、让模型自己写记忆、自动整理对话。关掉后这些全部停止，连对话归档也不写。',
+      featuresPromptsHint: '把提示词和长期记忆拼进系统提示词、按提问检索知识库、让模型自己写记忆、自动整理对话。关掉后这些全部停止，连对话归档也不写。',
 
       featuresPerf: '性能',
 
@@ -9116,7 +9116,7 @@ function applyLook() {
       tabPlugins: 'Plugins',
 
       tabLook: 'Appearance',
-    tabPrompts: 'Prompts',
+    tabPrompts: 'Memory',
       promptsPromptTitle: 'Custom prompts',
       promptsPromptHint: 'Injected every turn. Anything here is sent along with each message.',
       promptsTemplatesTitle: 'Prompt templates',
@@ -9311,9 +9311,9 @@ function applyLook() {
 
       featuresLookHint: 'Glass skin, wallpaper, theme, font size, window corners. Off removes the stylesheet and takes the wallpaper layer out of the page.',
 
-      featuresPrompts: 'Prompts and memory',
+      featuresPrompts: 'Memory',
 
-      featuresPromptsHint: 'Merges prompts and global memory into the system prompt, retrieves the knowledge base per question, lets the model write memory, and digests conversations on its own. Off stops all of it, including the conversation archive.',
+      featuresPromptsHint: 'Merges prompts and long-term memory into the system prompt, retrieves the knowledge base per question, lets the model write memory, and digests conversations on its own. Off stops all of it, including the conversation archive.',
 
       featuresPerf: 'Performance',
 

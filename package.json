@@ -1,7 +1,7 @@
 {
   "name": "dsh-concierge",
   "version": "1.1.0",
-  "description": "DeepSeek Harness maintenance center: app and plugin updates with rollback, plugin management, GitHub sources, prompt and memory injection with a knowledge base, chat performance tuning, typewriter streaming, and glass skin with video or live-rendered Wallpaper Engine backgrounds.",
+  "description": "DeepSeek Harness maintenance centre: app and plugin updates with rollback, plugin management, memory and knowledge base, performance tuning, and glass skin with live wallpapers.",
   "type": "module",
   "main": "index.js",
   "exports": {

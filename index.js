@@ -1577,7 +1577,7 @@ export function apply(ctx) {
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
-      path: `${ROUTE}/image/config`,
+      path: `${ROUTE}/prompts/image/config`,
       handler: withGuard(ctx, (request, response) => handleImageConfig(request, response)),
     }),
     'dsh-concierge: image config route',
@@ -1586,7 +1586,7 @@ export function apply(ctx) {
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
-      path: `${ROUTE}/image/test`,
+      path: `${ROUTE}/prompts/image/test`,
       handler: withGuard(ctx, (request, response) => handleImageTest(request, response, ctx)),
     }),
     'dsh-concierge: image test route',

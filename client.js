@@ -8312,7 +8312,14 @@ function applyLook() {
       autoMemorySave: '保存',
       autoMemorySaving: '保存中…',
       autoMemorySaved: '已保存',
-      imgTitle: '生图',
+      imgPickNone: '— 选一个 —',
+    imgModelsFetch: '获取',
+    imgModelsFetching: '获取中…',
+    imgModelsFound: '拉到 {n} 个模型',
+    imgModelsEmpty: '这个地址没有返回模型，直接手填吧',
+    imgModelPlaceholder: '先填地址和密钥，点「获取」',
+    imgPickCustom: '自定义…',
+    imgTitle: '生图',
       imgHint: '配一个 OpenAI 兼容的生图接口。地址填到 /v1 就行，后面那段 /images/generations 会自动补上；填完整地址也认。配好之后，在对话里让模型画图，它会自己调工具出图。',
       imgEnabled: '启用生图',
       imgEnabledHint: '打开后注册 generate_image 工具；关掉之后模型调不到，不会白跑一轮。',
@@ -9174,7 +9181,14 @@ function applyLook() {
       autoMemorySave: 'Save',
       autoMemorySaving: 'Saving…',
       autoMemorySaved: 'Saved',
-      imgTitle: 'Image generation',
+      imgPickNone: '— pick one —',
+    imgModelsFetch: 'Fetch',
+    imgModelsFetching: 'Fetching…',
+    imgModelsFound: 'Found {n} models',
+    imgModelsEmpty: 'No models returned — type the name instead',
+    imgModelPlaceholder: 'Fill endpoint and key, then Fetch',
+    imgPickCustom: 'Custom…',
+    imgTitle: 'Image generation',
       imgHint: 'Point this at any OpenAI-compatible image endpoint. Filling in up to /v1 is enough — the /images/generations part is appended for you, and a full URL works too. Once configured, ask the model to draw something in chat and it calls the tool itself.',
       imgEnabled: 'Enable image generation',
       imgEnabledHint: 'Registers the generate_image tool. Off means the model cannot call it at all.',
@@ -10654,6 +10668,13 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
    字段横排、输入框溢出、卡片被顶出视口。现在放回主样式表。 */
 
 .uc-prompt-editor-flat { margin-top: 4px; }
+/* 输入框 + 按钮并排：模型那一行要在右边放一个「获取」。 */
+.uc-field-inline { display: flex; align-items: center; gap: 8px; }
+.uc-field-inline > input, .uc-field-inline > select { flex: 1; min-width: 0; }
+.uc-field-inline > .uc-btn { flex: none; }
+/* 试出来的图：限宽限高，别把整页撑开。 */
+.uc-img-preview { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 12px; }
+.uc-img-preview > img { max-width: 100%; max-height: 320px; border-radius: var(--uc-r-card); box-shadow: var(--uc-shadow-1); align-self: flex-start; }
 
 /* ── 提示词卡片：头部整条可点，收起 / 展开 ── */
 /* 折叠卡的头必须和它上面那张「总开关」卡片用同一套度量。
@@ -13050,6 +13071,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [preview, setPreview] = React.useState(null)
 
+      // 从服务端拉回来的模型列表。null = 还没拉过。
+      const [models, setModels] = React.useState(null)
+
+      const [modelsBusy, setModelsBusy] = React.useState(false)
+
       const load = React.useCallback(async () => {
 
         try {
@@ -13147,6 +13173,60 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       }
 
+      // 点「获取」：用当前填的地址和密钥去问服务端有哪些模型。
+      // 把本地图片路径变成能放进 <img src> 的地址。
+      // 复用 /wallpaper?path= 那条路由 —— 它本来就支持任意本地路径、带类型白名单。
+      const imageFileUrl = (filePath) => {
+        const value = String(filePath || '').trim()
+        if (!value) return ''
+        if (/^(?:https?:|data:|blob:)/i.test(value)) return value
+        return `/dsh-concierge/wallpaper?path=${encodeURIComponent(value)}`
+      }
+
+      const fetchModels = async () => {
+
+        if (modelsBusy) return
+
+        setModelsBusy(true)
+
+        setNotice(null)
+
+        try {
+
+          const body = await promptsApi('/image/models', {
+
+            baseUrl: draft.baseUrl,
+
+            key: draft.key || (config && config.hasKey ? '__saved__' : ''),
+
+          })
+
+          const list = Array.isArray(body.models) ? body.models : []
+
+          setModels(list)
+
+          setNotice({
+            kind: list.length ? 'ok' : 'err',
+            text: list.length ? t('imgModelsFound', { n: String(list.length) }) : t('imgModelsEmpty'),
+          })
+
+          // 只拉到一个就直接填上，省一次点击
+          if (list.length === 1) setDraft((prev) => ({ ...prev, model: list[0] }))
+
+        } catch (error) {
+
+          setModels([])
+
+          setNotice({ kind: 'err', text: promptsErrorText(error) })
+
+        } finally {
+
+          setModelsBusy(false)
+
+        }
+
+      }
+
       const configured = Boolean(config && config.enabled && config.baseUrl && config.model && config.hasKey)
 
       const field = (label, key, opts) => h('label', { className: 'uc-field' },
@@ -13205,11 +13285,75 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
             field(t('imgBaseUrl'), 'baseUrl', { placeholder: 'https://api.siliconflow.cn/v1' }),
 
-            field(t('imgModel'), 'model', { placeholder: 'Kwai-Kolors/Kolors' }),
+            // 模型：先填地址和密钥，点「获取」从服务端拉，拉回来变成下拉；
+            // 没拉也能直接手填（有些网关不开放 /models）。
+            h('label', { className: 'uc-field' },
+
+              h('span', { className: 'uc-field-label' }, t('imgModel')),
+
+              h('div', { className: 'uc-field-inline' },
+
+                (models && models.length)
+                  ? h('select', {
+
+                      className: 'uc-select',
+
+                      value: draft.model || '',
+
+                      onChange: (event) => {
+
+                        const value = event.target.value
+
+                        setDraft((prev) => ({ ...prev, model: value }))
+
+                      },
+
+                    },
+
+                      h('option', { value: '' }, t('imgPickNone')),
+
+                      ...models.map((id) => h('option', { key: id, value: id }, id)),
+
+                    )
+                  : h('input', {
+
+                      type: 'text',
+
+                      value: draft.model || '',
+
+                      placeholder: t('imgModelPlaceholder'),
+
+                      spellCheck: false,
+
+                      onChange: (event) => {
+
+                        const value = event.target.value
+
+                        setDraft((prev) => ({ ...prev, model: value }))
+
+                      },
+
+                    }),
+
+                h('button', {
+
+                  type: 'button',
+
+                  className: 'uc-btn',
+
+                  disabled: modelsBusy || !draft.baseUrl || !(draft.key || (config && config.hasKey)),
+
+                  onClick: fetchModels,
+
+                }, modelsBusy ? t('imgModelsFetching') : t('imgModelsFetch')),
+
+              ),
+
+            ),
 
             field(t('imgKey'), 'key', { password: true, placeholder: config && config.hasKey ? t('idxKeySaved') : t('imgKeyPlaceholder') }),
 
-            field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
+            pickOrType(t('imgSize'), 'size', IMAGE_SIZES, '1024x1024'),
 
           ),
 
@@ -13233,7 +13377,17 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           }, h('span', null, notice.text)) : null,
 
-          preview ? h('p', { className: 'uc-note' }, t('imgPreviewAt', { p: preview })) : null,
+          // 试出来的图直接显示，别只给一个路径 —— 生图这东西看一眼就知道对不对。
+          preview
+            ? h('div', { className: 'uc-img-preview' },
+                h('img', {
+                  src: imageFileUrl(preview),
+                  alt: '',
+                  loading: 'lazy',
+                }),
+                h('p', { className: 'uc-note uc-muted' }, t('imgPreviewAt', { p: preview })),
+              )
+            : null,
 
           h('p', { className: 'uc-note uc-muted' }, t('imgHowTo')),
 

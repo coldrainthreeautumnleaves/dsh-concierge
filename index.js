@@ -225,7 +225,10 @@ const IMAGE_MAX_BYTES = 24 * 1024 * 1024
 
 const IMAGE_DEFAULT_CONFIG = Object.freeze({
   enabled: false,
-  baseUrl: 'https://api.siliconflow.cn/v1/images/generations',
+  // 地址、模型、密钥全部留空，由用户自己填。
+  // 以前默认塞了 SiliconFlow 的地址，用户以为「已经配好了」，
+  // 但没填密钥还是跑不了，反而更困惑。
+  baseUrl: '',
   model: '',
   key: '',
   // 可选：让用户固定尺寸。留空就用接口默认。
@@ -1581,6 +1584,15 @@ export function apply(ctx) {
       handler: withGuard(ctx, (request, response) => handleImageConfig(request, response)),
     }),
     'dsh-concierge: image config route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/image/models`,
+      handler: withGuard(ctx, (request, response) => handleImageModels(request, response)),
+    }),
+    'dsh-concierge: image models route',
   )
 
   ctx.effect(
@@ -9294,12 +9306,22 @@ function createGenerateImageTool(ctx) {
   return {
     name: 'generate_image',
     description: [
-      '根据文字描述生成一张图片，并把图片直接显示在对话里。',
-      '什么时候用：用户说「画一张…」「生成一张…图片」「帮我做个图」这类明确要图的要求。',
-      '提示词写具体：主体、风格、构图、光线、色调。模型只认英文和中文描述，不认文件路径。',
-      '一次只画一张。用户要改上一张图时，把修改点写进新的提示词重画，不要试图在原图上编辑。',
-      '没配置生图接口时会返回一段说明，直接把它转告用户，不要反复重试。',
-    ].join(''),
+      '用 AI 生图模型画一张图片，并把图片直接显示在对话里。',
+      '',
+      '**该用**：用户明确要一张「画出来的图」——「画一张」「生成一张图」「来张插画/照片/海报」「按这个描述出图」。',
+      '**不该用**：',
+      '  · 用户要的是图表、流程图、示意图、几何图形 —— 那是写代码画，用 canvas / SVG / matplotlib，不是生图模型；',
+      '  · 用户只是描述了一个画面，并没有要图（比如在讲故事、讨论设计）；',
+      '  · 用户要的是文字、代码、数据。',
+      '',
+      '**如果拿不准**：先问一句「要我调生图模型画出来，还是用代码画个示意图？」。',
+      '生图要花钱、要等十几秒，不要替用户决定。',
+      '',
+      '调用时：',
+      '  · 提示词写具体——主体、风格、构图、光线、色调。中文英文都行，但具体 > 抽象；',
+      '  · 一次只画一张。用户要改上一张，把修改点写进新提示词重画，不要试图在原图上编辑；',
+      '  · 没配置生图接口时会返回一段说明，直接转告用户，不要反复重试。',
+    ].join('\n'),
     parameters: {
       prompt: {
         type: 'string',
@@ -9404,4 +9426,60 @@ async function handleImageTest(request, response, ctx) {
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }
+}
+
+// 用用户填的地址和密钥去问服务端有哪些模型。
+//
+// 各家的 /v1/models 返回形状不完全一样，但 data[].id 是通行的。
+// 只保留名字里带 image 的 —— 这个页面是生图用的，列一堆对话模型没意义，
+// 除非一个 image 都没有（有些网关的模型名不带 image），那时全列出来。
+async function handleImageModels(request, response) {
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    const baseUrl = String((body && body.baseUrl) || '').trim()
+    let key = String((body && body.key) || '').trim()
+    if (!baseUrl) throw new Error('先填接口地址')
+    // 页面上的密钥框是空的（已保存的不回显），这时用存着的那把。
+    if (key === '__saved__') {
+      const saved = await readImageConfig()
+      key = String(saved.key || '').trim()
+    }
+    if (!key) throw new Error('先填密钥')
+    const url = modelsEndpointOf(baseUrl)
+    const result = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { authorization: 'Bearer ' + key, accept: 'application/json' },
+    }, 20_000)
+    const text = await result.text().catch(() => '')
+    let parsed = null
+    try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
+    if (!result.ok) {
+      throw new Error('拉取模型列表失败：HTTP ' + result.status + ' ' + String(providerMessageOf(parsed, text)).slice(0, 200))
+    }
+    const rows = parsed && Array.isArray(parsed.data) ? parsed.data : (Array.isArray(parsed) ? parsed : [])
+    const ids = rows
+      .map((row) => (row && typeof row.id === 'string' ? row.id : (typeof row === 'string' ? row : '')))
+      .filter(Boolean)
+    if (!ids.length) throw new Error('这个地址没有返回模型列表')
+    // 只留生图模型。先排掉明确不是生图的（语音合成、语音识别、向量），
+    // 再按名字里的生图特征筛 —— 之前 /moss/ 把 MOSS-TTSD（语音）也放进来了。
+    const notImage = /tts|asr|whisper|speech|audio|voice|embed|rerank|moderation/i
+    const looksImage = /image|dall-?e|flux|stable-?diffusion|sdxl|kolors|seedream|wanx|z-image|gpt-image/i
+    const imageOnly = ids.filter((id) => looksImage.test(id) && !notImage.test(id))
+    const list = imageOnly.length ? imageOnly : ids
+    sendNodeJson(response, { ok: true, models: list, total: ids.length, filtered: Boolean(imageOnly.length) }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// 把地址补成 /models 端点。
+function modelsEndpointOf(baseUrl) {
+  const value = String(baseUrl || '').trim().replace(/\/+$/, '')
+  if (!value) return ''
+  if (/\/models$/i.test(value)) return value
+  if (/\/v\d+$/.test(value)) return value + '/models'
+  if (/\/v\d+\//.test(value)) return value.replace(/\/[^/]+$/, '/models')
+  return value + '/v1/models'
 }

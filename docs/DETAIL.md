@@ -1,6 +1,6 @@
 # Maintenance center
 
-Settings → Maintenance center is split into five tabs: **Update** (app version, updates, the auto-update switch, safe mode and the update channel), **Plugins** (installed list, search, update / rollback / enable / uninstall; the lower half holds the tools: GitHub sources, install from npm, the GitHub token and folder shortcuts), **Appearance** (theme, skin, brand colour, font size, transparency, grain, background and live wallpapers, typewriter), **Memory** (prompt templates, custom prompts, global memory, injection preview, automatic memory, knowledge base, index and health check) and **Performance** (FPS, long tasks, degrade switches, offscreen skipping and the refresh-rate cap).
+Settings → Maintenance center is split into six tabs: **Update** (app version, updates, the auto-update switch, safe mode and the update channel), **Plugins** (installed list, search, update / rollback / enable / uninstall; the lower half holds the tools: GitHub sources, install from npm, the GitHub token and folder shortcuts), **Appearance** (theme, skin, brand colour, font size, transparency, grain, background and live wallpapers, typewriter), **Memory** (prompt templates, custom prompts, global memory, injection preview, automatic memory, knowledge base, index and health check), **Image generation** (bring your own OpenAI-compatible endpoint and let the model draw in the conversation) and **Performance** (FPS, long tasks, degrade switches, offscreen skipping and the refresh-rate cap).
 
 Versioning: every release bumps the last digit (`0.1.1` → `0.1.2` → …). The changelog lives in `CHANGELOG.md` at the repo root.
 
@@ -116,6 +116,16 @@ Four numbers: FPS (5-second average, shown as "current / screen refresh" — the
 
 The conversation area no longer uses `backdrop-filter` at all: it sits on a static pre-blurred copy of the wallpaper (`#dsh-concierge-frost`), which is rasterised once and then only composited. Streaming therefore costs no extra blur work, and there is no runtime toggle to drop.
 
+
+## Image generation
+
+DSH has no text-to-image of its own (the official surface only takes images in), so this tab adds the output side.
+
+- **One endpoint is enough**: fill in the address, key and model, then press **Try one** to learn immediately whether it works. An address ending at `/v1` is enough; the rest is appended automatically.
+- **No typing model names**: once the address and key are in, press **Fetch** to pull the server's model list and keep the image ones.
+- **Both protocols are supported**: `POST /images/generations` (OpenAI Images) and `POST /responses` with the `image_generation` tool (some relays only offer the latter). A 404/405 on the first switches to the second automatically.
+- **Draw from the conversation**: say "draw a ..." and the model calls `generate_image`; the picture appears in the conversation. It costs money and takes a dozen seconds, so the model only calls it when the user clearly asks, and asks back when unsure.
+- **Pictures are kept**: one copy goes to a configurable directory (empty means `~/.dsh/dsh-concierge/images`) and one into the DSH attachment library, so old conversations still show it. An unwritable directory falls back to the default instead of wasting the generation.
 
 ## Typewriter
 

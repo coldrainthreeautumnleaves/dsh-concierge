@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "更新中心",
-    "description": "检查 DSH 桌面版和已装插件的版本更新：npm 源、已配置的插件市场索引和 GitHub，可一键更新插件。",
+    "title": "维护中心",
+    "description": "DSH 的维护中心：应用与插件的更新和回退、插件管理、记忆与知识库、生图、性能调优，以及玻璃皮肤与动态壁纸。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

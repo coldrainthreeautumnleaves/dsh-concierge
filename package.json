@@ -1,7 +1,7 @@
 {
   "name": "dsh-concierge",
   "version": "1.2.0",
-  "description": "DeepSeek Harness maintenance centre: app and plugin updates with rollback, plugin management, memory and knowledge base, performance tuning, and glass skin with live wallpapers.",
+  "description": "DSH 维护中心（DeepSeek Harness maintenance centre）：插件更新与回退、插件管理、记忆与知识库、生图、性能调优、玻璃皮肤与动态壁纸。",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -30,8 +30,12 @@
   "keywords": [
     "deepseek",
     "harness",
+    "deepseek-harness",
+    "deepseek-harness-plugin",
     "dsh",
     "dsh-plugin",
+    "dsh-bundle",
+    "cordis-plugin",
     "update",
     "updater",
     "plugin-manager",

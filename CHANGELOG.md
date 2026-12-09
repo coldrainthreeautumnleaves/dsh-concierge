@@ -474,11 +474,11 @@ Wallpaper Engine 的 scene 壁纸以前只能拿工坊那张 160×160 的缩略�
 
 ### Fixed
 
-- 壁纸: **切壁纸时释放解码器**。原来只 ideo.remove()，解码器不立刻关闭，切几次就积起来 —— 这是「放一会儿卡一下、甚至停住」的元凶。现在 pause() + removeAttribute('src') + load() 三件套再移除。
+- 壁纸: **切壁纸时释放解码器**。原来只 video.remove()，解码器不立刻关闭，切几次就积起来 —— 这是「放一会儿卡一下、甚至停住」的元凶。现在 pause() + removeAttribute('src') + load() 三件套再移除。
 - 壁纸: **加载兜底**。淡入只等 canplay，它不触发时元素永远停在 opacity: 0，看起来就是「一直加载」。现在 loadeddata / canplay / playing 任一触发即淡入，另有 3 秒兜底。
-- 壁纸: preload 从 uto 降到 metadata。本机源文件 236MB / 161MB，不该在首帧出现前全量预载。
+- 壁纸: preload 从 auto 降到 metadata。本机源文件 236MB / 161MB，不该在首帧出现前全量预载。
 - 外观: **次级文字色的灰，源头在 token**。插件通过 ctx.theme.overrideTokens 注册 token，那一层才是真正画界面的，外面再写 CSS 变量压不过它。--dsw-alias-label-secondary 从 #5d6470 改为 #3f4652（深色 #9aa3b2 → #b8c0cc），hovercard 的同名 token 一并同步。
-- 外观: 开关滑块补全骨架。::after 只有 ackground 没有 content/尺寸/定位，伪元素不渲染 —— 打开状态是一颗纯蓝药丸，里面什么都没有。轨道改业务蓝，滑块明确白色。
+- 外观: 开关滑块补全骨架。::after 只有 background 没有 content/尺寸/定位，伪元素不渲染 —— 打开状态是一颗纯蓝药丸，里面什么都没有。轨道改业务蓝，滑块明确白色。
 - 外观: 玻璃皮肤下恢复表格边框。表头和分隔线被洗掉，两列直接并成一行行文字。
 
 ### Added
@@ -488,7 +488,7 @@ Wallpaper Engine 的 scene 壁纸以前只能拿工坊那张 160×160 的缩略�
 
 ### Changed
 
-- 字体: 去掉插件里所有自定义 ont-family，全部继承宿主字体栈。
+- 字体: 去掉插件里所有自定义 font-family，全部继承宿主字体栈。
 ## [0.31.6] - 2026-11-29
 
 > 视频壁纸能稳定播放，正文在画面上看得清
@@ -500,8 +500,8 @@ Wallpaper Engine 的 scene 壁纸以前只能拿工坊那张 160×160 的缩略�
 
 ### Fixed
 
-- 性能: 主进程关掉窗口的 ackgroundThrottling。Chromium 会主动停掉「不可见」视频的解码，渲染进程没有 API 能关，唯一开关在主进程 —— 插件宿主半边就跑在那里。
-- 壁纸: **同一个视频不再重复重建**。pplyWallpaper 每次外观/尺寸/状态变化都会跑，原来每次都删掉 <video> 再新建，新元素从 opacity: 0 重新淡入，看起来就是「暂停一下又播放」。
+- 性能: 主进程关掉窗口的 backgroundThrottling。Chromium 会主动停掉「不可见」视频的解码，渲染进程没有 API 能关，唯一开关在主进程 —— 插件宿主半边就跑在那里。
+- 壁纸: **同一个视频不再重复重建**。applyWallpaper 每次外观/尺寸/状态变化都会跑，原来每次都删掉 <video> 再新建，新元素从 opacity: 0 重新淡入，看起来就是「暂停一下又播放」。
 - 壁纸: 去掉两条不可靠的暂停规则。document.visibilityState === 'hidden' 在 Windows 上误判严重（窗口被盖住、失焦都会命中）；
 avigator.getBattery().charging 判断的是「正在充电」而不是「插着电」，笔记本电池保护模式停在 80% 时会报 charging: false。两条都会让壁纸在用户正常使用时莫名暂停。
 - 壁纸: 补播看门狗（500ms 轮询 + pause 事件即时拉起），兜住 Chromium 自己的停帧。

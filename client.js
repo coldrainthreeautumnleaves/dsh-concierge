@@ -510,7 +510,11 @@ html[data-dsh-glass="1"] #dsh-concierge-glass {
 
   position: fixed;
 
-  inset: 0;
+  /* 向外多伸 2px。视频壁纸在窗口边缘会露出一条浅色缝（图片壁纸不会），
+     说明这一层比窗口小不到一个像素，底下就露出来了。多伸 2px 让壁纸自己盖住，
+     不依赖任何兜底色。放大或缩小窗口时同理 —— 右侧和下侧最容易出缝。 */
+
+  inset: -2px;
 
   z-index: -1;
 
@@ -1332,13 +1336,14 @@ html[data-dsh-glass="1"] [data-windows-titlebar] [class*="_frame"]::before {
 
 html[data-dsh-glass="1"] #dsh-concierge-glass {
 
-  top: calc(-1 * var(--dsh-windows-titlebar-height, 0px));
+  /* 在 inset: -2px 的基础上再往上多铺一个标题栏高度，2px 的外扩不能丢。 */
+  top: calc(-2px - var(--dsh-windows-titlebar-height, 0px));
 
 }
 
 html[data-dsh-glass="1"][data-dsh-edge="1"] #dsh-concierge-glass {
 
-  top: calc(var(--dsh-edge) - var(--dsh-windows-titlebar-height, 0px));
+  top: calc(var(--dsh-edge) - 2px - var(--dsh-windows-titlebar-height, 0px));
 
 }
 

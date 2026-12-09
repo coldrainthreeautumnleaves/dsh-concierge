@@ -2021,9 +2021,14 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   '  public struct POINT { public int X; public int Y; }',
   '  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);',
   '  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);',
+  '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
   '  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);',
   '}',
   '"@',
+  // 必须声明 DPI 感知。本机 150% 缩放，不声明的话 GetWindowRect 返回的
+  // 是缩放过的假坐标（1294x829），CopyFromScreen 按它截屏会截到桌面，
+  // 桌面色被设成边框色 —— 界面上就多出一条怪色带。
+  '[void][DshDwmWindow]::SetProcessDPIAware()',
   "$procs = @(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue)",
   "if ($procs.Count -eq 0) { Write-Output 'no-window'; exit 0 }",
   '$global:pids = @($procs | ForEach-Object { $_.Id })',
@@ -2045,7 +2050,15 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   '  return $true',
   '}',
   '[void][DshDwmWindow]::EnumWindows($cb, [IntPtr]::Zero)',
-  '$w = $global:found',
+  // 先要主进程的主窗口：这就是用户在任务栏点得到的那个，不会挑错。
+  // 下面 EnumWindows 那段只在拿不到主窗口时兜底 —— 实测它会按面积
+  // 挑到 1279x821 的别的窗口，而 DSH 真窗口是 1914x1232，采样点
+  // 因此落到桌面上，取到桌面壁纸色，设成边框就是一条怪色带。
+  '$w = [IntPtr]::Zero',
+  'foreach ($proc in $procs) {',
+  '  if ($proc.MainWindowHandle -ne 0) { $w = $proc.MainWindowHandle; break }',
+  '}',
+  'if ($w -eq [IntPtr]::Zero) { $w = $global:found }',
   "if ($w -eq [IntPtr]::Zero) { Write-Output 'no-window'; exit 0 }",
   `$corner = ${square ? 1 : 2}`,
   // 0xFFFFFFFE / 0xFFFFFFFF 超过 int 上限，用负的等价值（unchecked (int)）。
@@ -2067,6 +2080,7 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   // 实测前端算 rgb(242,233,251)，实际渲染 rgb(246,231,232)，蓝分量差 19。
   // 所以这里截真实像素：客户区左边内侧 3px、垂直中间那一点。
   'Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue',
+  'Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue',
   '$edgeColor = -1',
   'try {',
   '  $cr = New-Object DshDwmWindow+RECT',
@@ -2074,14 +2088,20 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   '  [void][DshDwmWindow]::GetClientRect($w, [ref]$cr)',
   '  [void][DshDwmWindow]::ClientToScreen($w, [ref]$pt)',
   '  $sx = $pt.X + 3',
-  '  $sy = $pt.Y + [int]($cr.Bottom / 2)',
+  '  $sy = $pt.Y + [int]($cr.Bottom * 0.4)',
+  // 校验采样点在屏幕范围内，否则 CopyFromScreen 会抓到桌面
+  '  $screenW = [int]([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)',
+  '  $screenH = [int]([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)',
+  '  if ($sx -lt 0 -or $sy -lt 0 -or $sx -ge $screenW -or $sy -ge $screenH) { throw \'采样点超出屏幕\' }',
+  '  if ($cr.Right -lt 700 -or $cr.Bottom -lt 500) { throw \'客户区太小\' }',
   '  $bmp = New-Object System.Drawing.Bitmap(1, 1)',
   '  $g = [System.Drawing.Graphics]::FromImage($bmp)',
   '  $g.CopyFromScreen($sx, $sy, 0, 0, (New-Object System.Drawing.Size(1, 1)))',
   '  $g.Dispose()',
   '  $px = $bmp.GetPixel(0, 0)',
   '  $bmp.Dispose()',
-  '  $edgeColor = [int](($px.B -shl 16) -bor ($px.G -shl 8) -bor $px.R)',
+  // 用乘法拼 COLORREF：PowerShell 的 -shl 是有符号移位，B 大了会溢出成负数
+  '  $edgeColor = [int]($px.R + $px.G * 256 + $px.B * 65536)',
   '} catch { $edgeColor = -1 }',
   'if ($edgeColor -ne -1) {',
   '  $borderColor = [int]$edgeColor',

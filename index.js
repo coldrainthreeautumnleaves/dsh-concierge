@@ -1231,6 +1231,31 @@ export function apply(ctx) {
     }
   }, 'dsh-concierge: disable background throttling')
 
+/* 窗口边框的常驻 watcher。
+ *
+ * 微软文档里 DWMWA_BORDER_COLOR 那条写明「应用负责根据状态变化改边框色，
+ * 例如窗口激活状态的变化」—— 窗口一激活，系统就把边框重画成默认色。
+ * 没有「设一次就永久生效」这回事，得有个进程一直盯着。
+ *
+ * 之前试过两个不行的办法：前端挂 focus 监听（每次 spawn 进程，界面卡死）、
+ * 后端 watcher 跑 10 分钟（过了就没人管）。这里是第三种：常驻进程，
+ * 挂 SetWinEventHook 监听前台/焦点变化，收到就把颜色再设一次。
+ *
+ * 颜色从 DATA_DIR/window-border.txt 读，handleWindowCorners 里写这个文件。
+ */
+ctx.effect(() => {
+
+  // 宿主进程号交给 watcher，宿主没了它自己退出，不留孤儿
+  startWindowBorderWatcher(process.pid)
+
+  return () => {
+
+    stopWindowBorderWatcher()
+
+  }
+
+}, 'dsh-concierge: window border watcher')
+
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
@@ -2006,7 +2031,7 @@ async function handleStartupBoost(request, response) {
 //
 // watch：应用在启动收尾时还会 show / setBounds / 改状态，Electron 每次都会重写窗口
 // 样式，把这里设的 DWM 属性冲掉。所以第一次应用之后盯一段时间，每 1.5 秒重设一次。
-const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
+const WINDOW_CORNER_SCRIPT = (square, borderless, borderColor) => [
   "$ErrorActionPreference = 'Stop'",
   'Add-Type -TypeDefinition @"',
   'using System;',
@@ -2110,16 +2135,6 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   '}',
   '$hrB = [DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
   "  Write-Output ('border=' + $hrB + ' color=0x' + $borderColor.ToString('X6'))",
-  `$watch = ${watch}`,
-  'if ($watch -gt 0) {',
-  '  $end = (Get-Date).AddSeconds($watch)',
-  '  while ((Get-Date) -lt $end) {',
-  '    Start-Sleep -Milliseconds 1500',
-  '    $v = $corner',
-  '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 33, [ref]$v, 4)',
-  '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
-  '  }',
-  '}',
 ].join('\n')
 
 /* 把 CSS 颜色串转成 DWM 的 BGR int（0x00BBGGRR）。
@@ -2190,6 +2205,74 @@ function dwmColorFromCss(value) {
 
 }
 
+/* 窗口边框常驻 watcher。
+ *
+ * 微软文档里 DWMWA_BORDER_COLOR 那条写着「The app is responsible for changing
+ * the border color according to state changes, such as a change in window
+ * activation.」—— 窗口一激活，系统就把边框重画成默认色，应用得自己补回去。
+ *
+ * 所以这里拉起一个常驻的 powershell，挂 SetWinEventHook 监听前台/焦点变化，
+ * 收到就把颜色再设一次。颜色从 window-border.txt 读，壁纸切换时写这个文件。
+ *
+ * 为什么不用前端 focus 监听：每次触发都要 spawn 一个进程，focus/blur 在实际
+ * 操作里非常频繁，会把界面卡死（试过，已经回退）。
+ */
+const WINDOW_BORDER_COLOR_FILE = path.join(DATA_DIR, 'window-border.txt')
+const WINDOW_BORDER_WATCHER = path.join(PLUGIN_DIR, 'assets', 'window-border-watcher.ps1')
+
+let windowBorderWatcher = null
+
+function stopWindowBorderWatcher() {
+  if (!windowBorderWatcher) return
+  try {
+    windowBorderWatcher.kill()
+  } catch {
+    /* 已经没了 */
+  }
+  windowBorderWatcher = null
+}
+
+function startWindowBorderWatcher(parentPid) {
+  if (windowBorderWatcher) return
+  if (!existsSync(WINDOW_BORDER_WATCHER)) return
+  try {
+    const child = spawn('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      WINDOW_BORDER_WATCHER,
+      '-ColorFile',
+      WINDOW_BORDER_COLOR_FILE,
+      '-ParentPid',
+      String(parentPid),
+    ], { stdio: 'ignore', windowsHide: true })
+    child.on('exit', () => {
+      if (windowBorderWatcher === child) windowBorderWatcher = null
+    })
+    child.on('error', () => {
+      if (windowBorderWatcher === child) windowBorderWatcher = null
+    })
+    windowBorderWatcher = child
+  } catch {
+    windowBorderWatcher = null
+  }
+}
+
+/* 把边框色写进文件，watcher 会在 2 秒内读到并应用。 */
+function writeWindowBorderColor(color) {
+  if (!Number.isFinite(color)) return
+  try {
+    mkdirSync(DATA_DIR, { recursive: true })
+    writeFileSync(WINDOW_BORDER_COLOR_FILE, '0x' + (color >>> 0).toString(16).toUpperCase() + '\n', 'utf8')
+  } catch {
+    /* 写不进去就算了，watcher 继续用上一个颜色 */
+  }
+}
+
 function runPowerShellCommand(script, timeoutMs = 8000) {
   return new Promise((resolve) => {
     let child
@@ -2244,22 +2327,19 @@ async function handleWindowCorners(request, response) {
     const body = await readNodeJson(request)
     const square = body && body.square === true
     const borderless = body && body.borderless === true
-    // 盯多久（秒）。只让第一次调用带这个值：之后每次改设置再起一个 15 秒的
-    // PowerShell 进程没有意义，还会叠起来。
-    const rawWatch = body && Number(body.watch)
-    const watch = Number.isFinite(rawWatch) ? Math.max(0, Math.min(600, Math.round(rawWatch))) : 0
     // 前端带上壁纸边缘的实测色；解析失败就用浅色默认配色的实测值。
     const borderColor = dwmColorFromCss(body && body.edgeColor)
+    // 交给常驻 watcher：它会在窗口激活时把颜色补回去
+    writeWindowBorderColor(borderColor)
 
     const result = await runPowerShellCommand(
-      WINDOW_CORNER_SCRIPT(square, borderless, watch, borderColor),
-      (watch + 8) * 1000,
+      WINDOW_CORNER_SCRIPT(square, borderless, borderColor),
+      15000,
     )
     sendNodeJson(response, {
       ok: result.ok,
       square,
       borderless,
-      watch,
       output: result.output || '',
       error: result.error || '',
     }, result.ok ? 200 : 500)

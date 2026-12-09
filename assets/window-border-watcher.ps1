@@ -1,0 +1,143 @@
+﻿# 常驻 watcher：维持 DSH 窗口的 DWM 边框色。
+#
+# 为什么需要它：微软文档里 DWMWA_BORDER_COLOR 那条写得很明白 ——
+#   "The app is responsible for changing the border color according to
+#    state changes, such as a change in window activation."
+# 也就是窗口激活状态一变，系统就把边框重画成默认色，应用必须自己补回去。
+# 没有「设一次就永久生效」这回事。
+#
+# 做法：挂 SetWinEventHook 监听前台窗口变化和焦点变化，收到就把颜色再设一次。
+# 颜色从同目录的 window-border.txt 读，文件变了会自动跟上（壁纸切换时由
+# 插件写这个文件）。进程由插件拉起，插件卸载时被杀掉。
+#
+# 参数：-ColorFile 颜色文件路径；-ParentPid 插件宿主进程号（宿主没了就自杀）。
+
+param(
+  [Parameter(Mandatory = $true)][string]$ColorFile,
+  [Parameter(Mandatory = $true)][int]$ParentPid
+)
+
+$ErrorActionPreference = 'Continue'
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public class DshBorderWatcher {
+  public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+    int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax,
+    IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+  [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+  [DllImport("user32.dll")] public static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd,
+    uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+  [DllImport("user32.dll")] public static extern bool TranslateMessage(ref MSG lpMsg);
+  [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG lpMsg);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr,
+    ref int value, int size);
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MSG {
+    public IntPtr hwnd;
+    public uint message;
+    public IntPtr wParam;
+    public IntPtr lParam;
+    public uint time;
+    public int ptX;
+    public int ptY;
+  }
+}
+"@
+
+[void][DshBorderWatcher]::SetProcessDPIAware()
+
+$global:TargetHwnd = [IntPtr]::Zero
+$global:BorderColor = -1
+
+function Get-DshWindow {
+  $proc = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue |
+    Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  if ($proc) { return $proc.MainWindowHandle }
+  return [IntPtr]::Zero
+}
+
+function Read-DshColor {
+  if (-not (Test-Path $ColorFile)) { return -1 }
+  try {
+    $text = (Get-Content -LiteralPath $ColorFile -Raw -ErrorAction Stop).Trim()
+    if ($text -match '^0x([0-9A-Fa-f]{1,8})$') {
+      return [Convert]::ToInt32($Matches[1], 16)
+    }
+  } catch {
+    # 文件正被写、读不到，下次再试
+  }
+  return -1
+}
+
+function Apply-DshBorder {
+  if ($global:TargetHwnd -eq [IntPtr]::Zero) { $global:TargetHwnd = Get-DshWindow }
+  if ($global:TargetHwnd -eq [IntPtr]::Zero) { return }
+  if (-not [DshBorderWatcher]::IsWindow($global:TargetHwnd)) {
+    $global:TargetHwnd = Get-DshWindow
+    if ($global:TargetHwnd -eq [IntPtr]::Zero) { return }
+  }
+  if ($global:BorderColor -eq -1) { return }
+  $color = $global:BorderColor
+  [void][DshBorderWatcher]::DwmSetWindowAttribute($global:TargetHwnd, 34, [ref]$color, 4)
+}
+
+# 前台窗口变化、焦点变化、窗口移动/尺寸变化都补一次
+$script:onEvent = [DshBorderWatcher+WinEventDelegate]{
+  param($hHook, $eventType, $hwnd, $idObject, $idChild, $dwEventThread, $dwmsEventTime)
+  Apply-DshBorder
+}
+
+$global:TargetHwnd = Get-DshWindow
+$global:BorderColor = Read-DshColor
+Apply-DshBorder
+
+# EVENT_SYSTEM_FOREGROUND = 0x0003, EVENT_OBJECT_FOCUS = 0x8005
+$hookFg = [DshBorderWatcher]::SetWinEventHook(0x0003, 0x0003, [IntPtr]::Zero, $script:onEvent, 0, 0, 0)
+$hookFocus = [DshBorderWatcher]::SetWinEventHook(0x8005, 0x8005, [IntPtr]::Zero, $script:onEvent, 0, 0, 0)
+
+$lastCheck = Get-Date
+$running = $true
+
+while ($running) {
+  # 宿主进程没了就退出，别留孤儿
+  if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
+
+  # 颜色文件变了就更新（每 2 秒看一次，文件很小，成本可忽略）
+  $elapsed = ((Get-Date) - $lastCheck).TotalSeconds
+  if ($elapsed -ge 2) {
+    $lastCheck = Get-Date
+    $fresh = Read-DshColor
+    if ($fresh -ne -1 -and $fresh -ne $global:BorderColor) {
+      $global:BorderColor = $fresh
+      Apply-DshBorder
+    }
+    # 窗口换了（重启后句柄会变）
+    if ($global:TargetHwnd -ne [IntPtr]::Zero -and -not [DshBorderWatcher]::IsWindow($global:TargetHwnd)) {
+      $global:TargetHwnd = Get-DshWindow
+      Apply-DshBorder
+    }
+  }
+
+  # 处理挂上来的事件（非阻塞，最多 50 条防卡死）
+  $msg = New-Object DshBorderWatcher+MSG
+  $n = 0
+  while ($n -lt 50 -and [DshBorderWatcher]::PeekMessage([ref]$msg, [IntPtr]::Zero, 0, 0, 1)) {
+    [void][DshBorderWatcher]::TranslateMessage([ref]$msg)
+    [void][DshBorderWatcher]::DispatchMessage([ref]$msg)
+    $n++
+  }
+
+  Start-Sleep -Milliseconds 120
+}
+
+if ($hookFg -ne [IntPtr]::Zero) { [void][DshBorderWatcher]::UnhookWinEvent($hookFg) }
+if ($hookFocus -ne [IntPtr]::Zero) { [void][DshBorderWatcher]::UnhookWinEvent($hookFocus) }

@@ -2083,7 +2083,7 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
  *
  * 认 rgb() / rgba() / #rgb / #rrggbb / #rrggbbaa，其它一律退回默认值。
  */
-const DEFAULT_BORDER_COLOR = 0x00f1e4e8 // #e8e4f1，浅色默认配色的壁纸边缘色
+const DEFAULT_BORDER_COLOR = 0x00f6e9ea // #eae9f6，浅色玻璃下客户区边缘的实测色
 
 function dwmColorFromCss(value) {
 

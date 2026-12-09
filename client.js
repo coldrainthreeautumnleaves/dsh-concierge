@@ -6833,7 +6833,41 @@ function sampleWallEdgeColor() {
 
     const picks = bg.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g)
 
-    if (picks && picks.length) return picks[0]
+    if (picks && picks.length) {
+
+      // 取所有色标的平均值，不是第一个。
+      // 渐变从粉到蓝，只取起点会偏粉（实测差 ΔR=+21）。
+      let r = 0, g = 0, b = 0, n = 0
+
+      for (const raw of picks) {
+
+        const rgb = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
+
+        if (rgb) { r += Number(rgb[1]); g += Number(rgb[2]); b += Number(rgb[3]); n++; continue }
+
+        const hex = raw.match(/^#([0-9a-f]{3,8})$/i)
+
+        if (hex) {
+
+          const h = hex[1]
+
+          if (h.length === 3 || h.length === 4) {
+
+            r += parseInt(h[0] + h[0], 16); g += parseInt(h[1] + h[1], 16); b += parseInt(h[2] + h[2], 16); n++
+
+          } else if (h.length === 6 || h.length === 8) {
+
+            r += parseInt(h.slice(0, 2), 16); g += parseInt(h.slice(2, 4), 16); b += parseInt(h.slice(4, 6), 16); n++
+
+          }
+
+        }
+
+      }
+
+      if (n > 0) return 'rgb(' + Math.round(r / n) + ', ' + Math.round(g / n) + ', ' + Math.round(b / n) + ')'
+
+    }
 
     // 没有渐变（图片/视频壁纸）时，取玻璃层自己的 background-color
     const own = getComputedStyle(glass).backgroundColor || ''

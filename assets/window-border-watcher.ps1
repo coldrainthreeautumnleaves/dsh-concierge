@@ -78,6 +78,17 @@ function Read-DshColor {
   return -1
 }
 
+$global:LogFile = Join-Path (Split-Path $ColorFile -Parent) 'window-border-watcher.log'
+
+function Write-DshLog($message) {
+  try {
+    $line = (Get-Date).ToString('HH:mm:ss.fff') + ' ' + $message
+    Add-Content -LiteralPath $global:LogFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+  } catch {
+    # 日志写不进去不影响主流程
+  }
+}
+
 function Apply-DshBorder {
   if ($global:TargetHwnd -eq [IntPtr]::Zero) { $global:TargetHwnd = Get-DshWindow }
   if ($global:TargetHwnd -eq [IntPtr]::Zero) { return }
@@ -87,12 +98,14 @@ function Apply-DshBorder {
   }
   if ($global:BorderColor -eq -1) { return }
   $color = $global:BorderColor
-  [void][DshBorderWatcher]::DwmSetWindowAttribute($global:TargetHwnd, 34, [ref]$color, 4)
+  $hr = [DshBorderWatcher]::DwmSetWindowAttribute($global:TargetHwnd, 34, [ref]$color, 4)
+  Write-DshLog ("apply hwnd=" + $global:TargetHwnd + " color=0x" + $color.ToString('X6') + " hr=" + $hr)
 }
 
 # 前台窗口变化、焦点变化、窗口移动/尺寸变化都补一次
 $script:onEvent = [DshBorderWatcher+WinEventDelegate]{
   param($hHook, $eventType, $hwnd, $idObject, $idChild, $dwEventThread, $dwmsEventTime)
+  Write-DshLog ("event type=0x" + $eventType.ToString('X4') + " hwnd=" + $hwnd)
   Apply-DshBorder
 }
 

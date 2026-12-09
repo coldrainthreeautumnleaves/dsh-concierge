@@ -2328,20 +2328,27 @@ async function handleWindowCorners(request, response) {
     const square = body && body.square === true
     const borderless = body && body.borderless === true
     // 前端带上壁纸边缘的实测色；解析失败就用浅色默认配色的实测值。
-    const borderColor = dwmColorFromCss(body && body.edgeColor)
-    // 交给常驻 watcher：它会在窗口激活时把颜色补回去
-    writeWindowBorderColor(borderColor)
+    const fallbackColor = dwmColorFromCss(body && body.edgeColor)
 
     const result = await runPowerShellCommand(
-      WINDOW_CORNER_SCRIPT(square, borderless, borderColor),
+      WINDOW_CORNER_SCRIPT(square, borderless, fallbackColor),
       15000,
     )
+
+    // 脚本截屏取到的才是真实渲染色（CSS 字符串算不出光斑叠加后的结果）。
+    // 解析不到就退回前端给的值。
+    const measured = /color=0x([0-9A-Fa-f]{1,8})/.exec(result.output || '')
+    const appliedColor = measured ? parseInt(measured[1], 16) : fallbackColor
+
+    // 交给常驻 watcher：它会在窗口激活时把颜色补回去
+    writeWindowBorderColor(appliedColor)
     sendNodeJson(response, {
       ok: result.ok,
       square,
       borderless,
       output: result.output || '',
       error: result.error || '',
+      color: appliedColor,
     }, result.ok ? 200 : 500)
   } catch (error) {
     sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)

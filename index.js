@@ -2057,8 +2057,10 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch) => [
   'Apply-DshDwm',
   // 边框色单独再设一次。上面 attr 34 传的是 DWMWA_COLOR_DEFAULT（-1），
   // 那等于「跟随系统」——浅色主题下就是一条 #f3f3f3 的白线，露在客户区外侧。
-  // 这里覆盖成壁纸基色 #eef1f8（BGR 0x00F8F1EE），和背景同色，看不出接缝。
-  '$borderColor = [int]0x00F8F1EE',
+  // 这里覆盖成壁纸边缘的实测色 #e8e4f1（BGR 0x00F1E4E8）。
+  // 之前用 --dsh-canvas 的 #eef1f8 不行：那是灰蓝色，壁纸是粉紫色，
+  // 两者差 Δ(6,13,7)，肉眼仍然看得出那条边。
+  '$borderColor = [int]0x00F1E4E8',
   '$hrB = [DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
   "  Write-Output ('border=' + $hrB)",
   `$watch = ${watch}`,

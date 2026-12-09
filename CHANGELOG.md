@@ -4,6 +4,26 @@
 
 版本号规则：每段只到 x.y.9，然后进下一位（0.2.0 → … → 0.2.9 → 0.3.0）。
 
+## [1.2.2] - 2026-12-09
+
+> 文档和元数据补齐到六个标签，顺手修了几处历史遗留。
+
+### 变更
+
+- `docs/DETAIL.md` / `docs/DETAIL.zh.md`：标签页从五个改成六个，补上「生图」的条目和整节说明。这两份文档通过 `locale/*.json` 的 `meta.detail` 指向，也随包发布。
+- `locale/zh.json` / `locale/en.json`：标题从「更新中心 / Update center」改为「维护中心 / Maintenance centre」，简介重写为六标签版。
+- `screenshots.json`：改为 README 用的六张真实截图，原来指向三张设计预览图。
+
+### 修复
+
+- `CHANGELOG.md` 里六个控制字符（0x07 / 0x08 / 0x0B / 0x0C）把 video、auto、background、font-family、backgroundThrottling、applyWallpaper 的首字母吃掉了，已按上下文补回。
+
+### 其它
+
+- `publish.yml` 增加「版本已在 npm 上就跳过」的一步：tag 推送和 Release 发布都会触发这个工作流，重复的那次以前会失败并留下红色运行，现在会跳过。
+
+
+
 ## [1.2.1] - 2026-12-09
 
 > 发布信息补齐了：npm 页面终于和 GitHub 同步，按关键词扫描的插件市场也能扫到。

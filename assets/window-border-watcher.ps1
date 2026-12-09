@@ -37,6 +37,8 @@ public class DshBorderWatcher {
   [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG lpMsg);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr,
     ref int value, int size);
 
@@ -103,14 +105,44 @@ function Apply-DshBorder {
 }
 
 # 前台窗口变化、焦点变化、窗口移动/尺寸变化都补一次
+# 事件触发非常频繁：实测 2 秒内 105 次（焦点在控件间移动、别的窗口抢焦点都会发）。
+# 每设一次颜色 DWM 就要重画边框，中间会露出默认色 —— 表现就是「闪」。
+# 所以这里做两件事：
+#   1. 只处理 DSH 自己的窗口，别的窗口的焦点变化直接忽略
+#   2. 300ms 内只处理一次，避免连发
+$global:LastApply = [DateTime]::MinValue
+
 $script:onEvent = [DshBorderWatcher+WinEventDelegate]{
   param($hHook, $eventType, $hwnd, $idObject, $idChild, $dwEventThread, $dwmsEventTime)
-  Write-DshLog ("event type=0x" + $eventType.ToString('X4') + " hwnd=" + $hwnd)
+
+  # 前台窗口变化时，如果是别的程序抢了焦点，DSH 没被激活，不用管
+  if ($eventType -eq 0x0003 -and $hwnd -ne $global:TargetHwnd) { return }
+
+  # 焦点事件：只有 hwnd 属于 DSH 进程才可能影响边框。别的程序内部的焦点
+  # 变化（比如点一下浏览器）跟 DSH 的边框无关，忽略掉能少一大半重画。
+  if ($eventType -eq 0x8005) {
+    if ($hwnd -eq [IntPtr]::Zero) { return }
+    $owner = 0
+    [void][DshBorderWatcher]::GetWindowThreadProcessId($hwnd, [ref]$owner)
+    if ($owner -ne $global:DshPid) { return }
+  }
+
+  # 防抖：300ms 内只处理一次
+  if (((Get-Date) - $global:LastApply).TotalMilliseconds -lt 300) { return }
+  $global:LastApply = Get-Date
+
   Apply-DshBorder
 }
 
 $global:TargetHwnd = Get-DshWindow
 $global:BorderColor = Read-DshColor
+
+# 记下 DSH 的进程号，焦点事件靠它筛掉别的程序
+$global:DshPid = 0
+if ($global:TargetHwnd -ne [IntPtr]::Zero) {
+  [void][DshBorderWatcher]::GetWindowThreadProcessId($global:TargetHwnd, [ref]$global:DshPid)
+}
+
 Apply-DshBorder
 
 # EVENT_SYSTEM_FOREGROUND = 0x0003, EVENT_OBJECT_FOCUS = 0x8005

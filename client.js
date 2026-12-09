@@ -526,25 +526,20 @@ html[data-dsh-glass="1"] #dsh-concierge-glass {
 
    而壁纸层是 z-index: -1——**正好被 body 的背景盖住**。于是无论怎么改壁纸、
 
-   怎么调光斑，看到的永远是 body 那层白。玻璃皮肤必须把这一层让开。 */
-
-/* 应用在 boot 时给 body 写了不透明背景：
-
-     body{background-color:#fff}   （深色 #151517，见 bootThemeStyle）
-
-   而壁纸层是 z-index: -1——**正好被 body 的背景盖住**。于是无论怎么改壁纸、
-
    怎么调光斑，看到的永远是 body 那层白。玻璃皮肤必须把这一层让开。
 
-   html 也要一起透明：只让 body / #root 透明的话，窗口最外圈那 1-2px 会露出
+   **只让 body 和 #root 透明，html 必须不透明。** 这条是 0.7.0 定的，别改回去：
 
-   html 自己的背景色，形成一圈静态白边。曾按 docs/RESIZE-BAND.md 的结论把
+   html 一透明，整帧就被 Chromium 判定为非不透明，窗口尺寸跳变时它不肯拉伸
 
-   html 改成不透明（想修拖边框白带），结果左右各多一条白边 —— 那条结论讲的是
+   上一帧，只能等下一次提交 —— 拖边框白带、全屏闪白、缩放时边缘露色，
 
-   「拖边框时整帧露白」，和这里「窗口边缘一条静态白边」不是同一回事。 */
+   都是这一个机制。完整排查过程（15 条死路）见 docs/RESIZE-BAND.md。
 
-html[data-dsh-glass="1"],
+   排查这类问题的一个坑：CUA 截图会带上窗口外的桌面像素，按窗口 rect 用
+
+   CopyFromScreen 抓图也会。判断「边缘颜色」之前先确认抓到的确实是窗口内容。 */
+
 
 html[data-dsh-glass="1"] body,
 

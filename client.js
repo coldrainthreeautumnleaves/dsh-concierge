@@ -510,11 +510,7 @@ html[data-dsh-glass="1"] #dsh-concierge-glass {
 
   position: fixed;
 
-  /* 向外多伸 2px。视频壁纸在窗口边缘会露出一条浅色缝（图片壁纸不会），
-     说明这一层比窗口小不到一个像素，底下就露出来了。多伸 2px 让壁纸自己盖住，
-     不依赖任何兜底色。放大或缩小窗口时同理 —— 右侧和下侧最容易出缝。 */
-
-  inset: -2px;
+  inset: 0;
 
   z-index: -1;
 
@@ -540,17 +536,15 @@ html[data-dsh-glass="1"] #dsh-concierge-glass {
 
    怎么调光斑，看到的永远是 body 那层白。玻璃皮肤必须把这一层让开。
 
-   注意只让 body 和 #root 透明，**html 不能透明**：
+   html 也要一起透明：只让 body / #root 透明的话，窗口最外圈那 1-2px 会露出
 
-   html 一旦透明，整帧就被 Chromium 判定为非不透明，窗口尺寸跳变时它不肯拉伸
+   html 自己的背景色，形成一圈静态白边。曾按 docs/RESIZE-BAND.md 的结论把
 
-   上一帧，只能等下一次提交，那一两帧露出来的就是窗口表面色 —— 也就是拖边框
+   html 改成不透明（想修拖边框白带），结果左右各多一条白边 —— 那条结论讲的是
 
-   和全屏切换时的白带。详见 docs/RESIZE-BAND.md。
+   「拖边框时整帧露白」，和这里「窗口边缘一条静态白边」不是同一回事。 */
 
-   壁纸层是 position: fixed; z-index: -1，画在根背景之上，html 有背景也不会
-
-   挡住它。真正挡壁纸的是 body 那层，所以让开 body 就够了。 */
+html[data-dsh-glass="1"],
 
 html[data-dsh-glass="1"] body,
 
@@ -1354,14 +1348,13 @@ html[data-dsh-glass="1"] [data-windows-titlebar] [class*="_frame"]::before {
 
 html[data-dsh-glass="1"] #dsh-concierge-glass {
 
-  /* 在 inset: -2px 的基础上再往上多铺一个标题栏高度，2px 的外扩不能丢。 */
-  top: calc(-2px - var(--dsh-windows-titlebar-height, 0px));
+  top: calc(-1 * var(--dsh-windows-titlebar-height, 0px));
 
 }
 
 html[data-dsh-glass="1"][data-dsh-edge="1"] #dsh-concierge-glass {
 
-  top: calc(var(--dsh-edge) - 2px - var(--dsh-windows-titlebar-height, 0px));
+  top: calc(var(--dsh-edge) - var(--dsh-windows-titlebar-height, 0px));
 
 }
 

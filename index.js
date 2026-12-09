@@ -2018,6 +2018,9 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);',
   '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);',
   '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);',
+  '  public struct POINT { public int X; public int Y; }',
+  '  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);',
+  '  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);',
   '  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);',
   '}',
   '"@',
@@ -2058,14 +2061,35 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   "  Write-Output ('hr=' + $hr1 + ' border=' + $hr2)",
   '}',
   'Apply-DshDwm',
-  // 边框色单独再设一次。上面 attr 34 传的是 DWMWA_COLOR_DEFAULT（-1），
-  // 那等于「跟随系统」——浅色主题下就是一条 #f3f3f3 的白线，露在客户区外侧。
-  // 这里覆盖成壁纸边缘的实测色 #e8e4f1（BGR 0x00F1E4E8）。
-  // 之前用 --dsh-canvas 的 #eef1f8 不行：那是灰蓝色，壁纸是粉紫色，
-  // 两者差 Δ(6,13,7)，肉眼仍然看得出那条边。
-  `$borderColor = [int]${borderColor}`,
+  // 边框色：截屏取客户区边缘的真实像素。
+  //
+  // 前端只能读 CSS 字符串，算不出「渐变 + 光斑 + 纱帘」叠加后的颜色。
+  // 实测前端算 rgb(242,233,251)，实际渲染 rgb(246,231,232)，蓝分量差 19。
+  // 所以这里截真实像素：客户区左边内侧 3px、垂直中间那一点。
+  'Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue',
+  '$edgeColor = -1',
+  'try {',
+  '  $cr = New-Object DshDwmWindow+RECT',
+  '  $pt = New-Object DshDwmWindow+POINT',
+  '  [void][DshDwmWindow]::GetClientRect($w, [ref]$cr)',
+  '  [void][DshDwmWindow]::ClientToScreen($w, [ref]$pt)',
+  '  $sx = $pt.X + 3',
+  '  $sy = $pt.Y + [int]($cr.Bottom / 2)',
+  '  $bmp = New-Object System.Drawing.Bitmap(1, 1)',
+  '  $g = [System.Drawing.Graphics]::FromImage($bmp)',
+  '  $g.CopyFromScreen($sx, $sy, 0, 0, (New-Object System.Drawing.Size(1, 1)))',
+  '  $g.Dispose()',
+  '  $px = $bmp.GetPixel(0, 0)',
+  '  $bmp.Dispose()',
+  '  $edgeColor = [int](($px.B -shl 16) -bor ($px.G -shl 8) -bor $px.R)',
+  '} catch { $edgeColor = -1 }',
+  'if ($edgeColor -ne -1) {',
+  '  $borderColor = [int]$edgeColor',
+  '} else {',
+  `  $borderColor = [int]${borderColor}`,
+  '}',
   '$hrB = [DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
-  "  Write-Output ('border=' + $hrB)",
+  "  Write-Output ('border=' + $hrB + ' color=0x' + $borderColor.ToString('X6'))",
   `$watch = ${watch}`,
   'if ($watch -gt 0) {',
   '  $end = (Get-Date).AddSeconds($watch)',

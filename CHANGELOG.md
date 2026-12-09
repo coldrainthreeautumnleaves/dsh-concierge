@@ -4,6 +4,15 @@
 
 版本号规则：每段只到 x.y.9，然后进下一位（0.2.0 → … → 0.2.9 → 0.3.0）。
 
+## [1.2.1] - 2026-12-09
+
+> 发布信息补齐了：npm 页面终于和 GitHub 同步，按关键词扫描的插件市场也能扫到。
+
+### 变更
+
+- package.json 的 keywords 补上 `deepseek-harness`、`deepseek-harness-plugin`、`dsh-bundle`、`cordis-plugin`，description 改成中英双句。有的插件市场按这些关键词扫描 npm 包，缺词就搜不到。
+- README 末尾加上 [DSH Plugin](https://dsh-plugin.org/) 要求的收录声明，以及一句 star 引导。
+
 ## [1.2.0] - 2026-12-08
 
 > 可以自己画图了：在对话里说「画一张…」，模型直接出图；「提示词」页改名「记忆」，生图单独一页。
@@ -465,7 +474,8 @@ Wallpaper Engine 的 scene 壁纸以前只能拿工坊那张 160×160 的缩略�
 
 ### Fixed
 
-- 壁纸: **切壁纸时释放解码器**。原来只 ideo.remove()，解码器不立刻关闭，切几次就积起来 —— 这是「放一会儿卡一下、甚至停住」的元凶。现在 pause() + emoveAttribute('src') + load() 三件套再移除。
+- 壁纸: **切壁纸时释放解码器**。原来只 ideo.remove()，解码器不立刻关闭，切几次就积起来 —— 这是「放一会儿卡一下、甚至停住」的元凶。现在 pause() + 
+emoveAttribute('src') + load() 三件套再移除。
 - 壁纸: **加载兜底**。淡入只等 canplay，它不触发时元素永远停在 opacity: 0，看起来就是「一直加载」。现在 loadeddata / canplay / playing 任一触发即淡入，另有 3 秒兜底。
 - 壁纸: preload 从 uto 降到 metadata。本机源文件 236MB / 161MB，不该在首帧出现前全量预载。
 - 外观: **次级文字色的灰，源头在 token**。插件通过 ctx.theme.overrideTokens 注册 token，那一层才是真正画界面的，外面再写 CSS 变量压不过它。--dsw-alias-label-secondary 从 #5d6470 改为 #3f4652（深色 #9aa3b2 → #b8c0cc），hovercard 的同名 token 一并同步。

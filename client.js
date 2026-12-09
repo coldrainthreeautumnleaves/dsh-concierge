@@ -1371,6 +1371,24 @@ html[data-dsh-glass="1"] [class*="_bottomRow"] {
   transition: background-color 240ms ease, color 240ms ease;
 
 }
+/* 缩放窗口时关掉过渡。
+ *
+ * 拖窗口边缘是连续 resize，每一帧都触发一次背景色 / 文字的 240ms 过渡，
+ * 结果是动画永远追不上，看起来像在抖。关掉过渡让颜色直接跳到目标值。
+ *
+ * 两个属性都要管：
+ *   data-dsh-settle       窗口 resize 时无条件挂上（260ms）
+ *   data-dsh-edge-settle  只在开了边缘玻璃时挂上（200ms）
+ *
+ * 原来只写了 edge-settle，于是默认配置下（不开边缘玻璃）缩放动画根本没被抑制 ——
+ * markSettling 一直在设 settle 属性，但没有任何规则读它。
+ */
+
+html[data-dsh-settle="1"],
+
+html[data-dsh-settle="1"] body,
+
+html[data-dsh-settle="1"] #root,
 
 html[data-dsh-edge-settle="1"],
 
@@ -8304,11 +8322,19 @@ function applyLook() {
       autoMemoryLast: '上次运行：{at}　{result}',
       autoMemoryWhere: '原文归档在：{dir}',
       autoMemoryModelTitle: '蒸馏用哪个模型',
+      autoMemoryViaLlm: '用已经连上的模型（推荐）',
+      autoMemoryViaApi: '自己填一个接口',
+      autoMemoryPickModel: '模型',
       autoMemoryPickPlaceholder: '— 还没选 —',
       autoMemoryModelHint: '这里只列 DSH 已经连上的模型。想用别家的服务，先去 DSH 的模型设置里加，加完这里自动出现。',
       autoMemoryNoModels: '没列出任何模型。先去 DSH 的模型设置里配一个能对话的模型。',
       autoMemoryDiag: '为什么是空的：',
       autoMemoryRetryModels: '重新读取',
+      autoMemoryBaseUrl: '接口地址',
+      autoMemoryModelName: '模型名',
+      autoMemoryKey: '密钥',
+      autoMemoryKeySaved: '已保存（不显示）',
+      autoMemoryKeyHint: '密钥留空就沿用已存的那把。地址要填完整的对话地址，例如 .../v1/chat/completions。',
       autoMemorySave: '保存',
       autoMemorySaving: '保存中…',
       autoMemorySaved: '已保存',
@@ -14020,6 +14046,14 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [restarting, setRestarting] = React.useState(false)
 
+      // 「一键启用」正在跑的时候禁用按钮：连点会重复发 toggle 请求。
+      const [enableBusy, setEnableBusy] = React.useState(false)
+
+      // 清 Token、删来源也各一个：这两个都会发请求，连点会重复执行。
+      const [clearingToken, setClearingToken] = React.useState(false)
+
+      const [removingSource, setRemovingSource] = React.useState('')
+
       const [restartReady, setRestartReady] = React.useState(false)
 
       const [perfSnapshot, setPerfSnapshot] = React.useState({ ...perf })
@@ -14827,6 +14861,10 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const enablePending = React.useCallback(async () => {
 
+      if (enableBusy) return
+
+      setEnableBusy(true)
+
         const names = data && data.pending && Array.isArray(data.pending.disabled) ? data.pending.disabled : []
 
         for (const name of names) {
@@ -14853,7 +14891,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         await load(true)
 
-      }, [data, load])
+      setEnableBusy(false)
+    }, [data, load, enableBusy])
 
       const addSource = React.useCallback(async () => {
 
@@ -14905,6 +14944,10 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const removeSource = React.useCallback(async (repo) => {
 
+      if (removingSource) return
+
+      setRemovingSource(repo)
+
         try {
 
           await fetch(`${API}/sources`, {
@@ -14925,7 +14968,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         }
 
-      }, [load])
+      setRemovingSource('')
+    }, [load, removingSource])
 
       const loadGuide = React.useCallback(async (repo) => {
 
@@ -15135,6 +15179,10 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const clearToken = React.useCallback(async () => {
 
+      if (clearingToken) return
+
+      setClearingToken(true)
+
         setNotice(null)
 
         try {
@@ -15159,7 +15207,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         }
 
-      }, [])
+      setClearingToken(false)
+    }, [clearingToken])
 
       const installNpm = React.useCallback(async () => {
 
@@ -15709,7 +15758,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
               })),
 
-              h('button', { type: 'button', className: 'uc-btn', onClick: enablePending }, t('enableAll')),
+              h('button', { type: 'button', className: 'uc-btn', disabled: enableBusy, onClick: enablePending }, t('enableAll')),
 
             )
 
@@ -17176,7 +17225,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
                           className: 'uc-btn uc-btn-ghost',
 
-                          onClick: () => removeSource(item.repo),
+                          disabled: Boolean(removingSource), onClick: () => removeSource(item.repo),
 
                         }, t('sourceRemove')),
 
@@ -17204,7 +17253,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
                                 h('div', { className: 'uc-guide-actions' },
 
-                                  h('button', { type: 'button', className: 'uc-btn', onClick: restartNow }, t('restartApp')),
+                                  h('button', { type: 'button', className: 'uc-btn', disabled: restarting, onClick: restartNow }, t('restartApp')),
 
                                   h('a', {
 
@@ -17368,7 +17417,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
                 tokenState && tokenState.hasToken && !tokenState.fromEnv
 
-                  ? h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: clearToken }, t('tokenClear'))
+                  ? h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', disabled: clearingToken, onClick: clearToken }, t('tokenClear'))
 
                   : null,
 

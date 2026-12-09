@@ -143,6 +143,15 @@ if ($global:TargetHwnd -ne [IntPtr]::Zero) {
   [void][DshBorderWatcher]::GetWindowThreadProcessId($global:TargetHwnd, [ref]$global:DshPid)
 }
 
+# 启动时不要立刻设颜色。
+#
+# 这时候 DSH 窗口刚建好，Electron 还在 show / setBounds / 改状态，窗口一重排
+# 系统就把边框刷回默认色，我们再设、它再刷 —— 来回几次就是用户说的
+# 「刚启动会闪」。前端那边 applyWindowCorners 也在同一时间设，两边撞在一起。
+#
+# 等窗口稳定下来再设第一次。2 秒够 Electron 把窗口摆好。
+Start-Sleep -Milliseconds 2000
+$global:TargetHwnd = Get-DshWindow
 Apply-DshBorder
 
 # EVENT_SYSTEM_FOREGROUND = 0x0003, EVENT_OBJECT_FOCUS = 0x8005

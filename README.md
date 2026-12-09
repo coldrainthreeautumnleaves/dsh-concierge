@@ -260,3 +260,9 @@ dsh plugin --profile <profile> add link:<本仓库绝对路径>
 ## 许可
 
 MIT
+
+---
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+如果这个插件帮你省了事，点个 ⭐ 是最实在的支持——它也让更多 DSH 用户在插件市场里翻得到它。

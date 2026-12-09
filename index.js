@@ -2055,6 +2055,12 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch) => [
   "  Write-Output ('hr=' + $hr1 + ' border=' + $hr2)",
   '}',
   'Apply-DshDwm',
+  // 边框色单独再设一次。上面 attr 34 传的是 DWMWA_COLOR_DEFAULT（-1），
+  // 那等于「跟随系统」——浅色主题下就是一条 #f3f3f3 的白线，露在客户区外侧。
+  // 这里覆盖成壁纸基色 #eef1f8（BGR 0x00F8F1EE），和背景同色，看不出接缝。
+  '$borderColor = [int]0x00F8F1EE',
+  '$hrB = [DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
+  "  Write-Output ('border=' + $hrB)",
   `$watch = ${watch}`,
   'if ($watch -gt 0) {',
   '  $end = (Get-Date).AddSeconds($watch)',
@@ -2063,7 +2069,7 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch) => [
   '    $v = $corner',
   '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 33, [ref]$v, 4)',
   '    $b = $border',
-  '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$b, 4)',
+  '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
   '  }',
   '}',
 ].join('\n')

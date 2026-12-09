@@ -2046,7 +2046,10 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   "if ($w -eq [IntPtr]::Zero) { Write-Output 'no-window'; exit 0 }",
   `$corner = ${square ? 1 : 2}`,
   // 0xFFFFFFFE / 0xFFFFFFFF 超过 int 上限，用负的等价值（unchecked (int)）。
-  `$border = ${borderless ? -2 : -1}`,
+  // 之前 borderless 时传 -2（DWMWA_COLOR_NONE，不画边框），以为边框就消失了。
+  // 但 -2 只是让 DWM 不画那条线，露出来的是窗口自己的白色背景，白线还在。
+  // 所以两种模式都传具体颜色，后面再单独覆盖一次。
+  `$border = -1`,
   'function Apply-DshDwm {',
   '  $v = $corner',
   '  $hr1 = [DshDwmWindow]::DwmSetWindowAttribute($w, 33, [ref]$v, 4)',

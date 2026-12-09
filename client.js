@@ -6904,6 +6904,7 @@ function sampleWallEdgeColor() {
       // 拿不到就传空字符串，后端退回默认值。
       const edgeColor = sampleWallEdgeColor()
 
+
       fetch(`${API}/window-corners`, {
 
         method: 'POST',

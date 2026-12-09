@@ -2117,7 +2117,6 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   '    Start-Sleep -Milliseconds 1500',
   '    $v = $corner',
   '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 33, [ref]$v, 4)',
-  '    $b = $border',
   '    [void][DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
   '  }',
   '}',
@@ -2248,7 +2247,7 @@ async function handleWindowCorners(request, response) {
     // 盯多久（秒）。只让第一次调用带这个值：之后每次改设置再起一个 15 秒的
     // PowerShell 进程没有意义，还会叠起来。
     const rawWatch = body && Number(body.watch)
-    const watch = Number.isFinite(rawWatch) ? Math.max(0, Math.min(30, Math.round(rawWatch))) : 0
+    const watch = Number.isFinite(rawWatch) ? Math.max(0, Math.min(600, Math.round(rawWatch))) : 0
     // 前端带上壁纸边缘的实测色；解析失败就用浅色默认配色的实测值。
     const borderColor = dwmColorFromCss(body && body.edgeColor)
 

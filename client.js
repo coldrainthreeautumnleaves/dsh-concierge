@@ -6773,7 +6773,6 @@ window.addEventListener('resize', () => {
 
     // DWM 属性冲掉，需要盯一段时间；之后改设置再起一个 20 秒的进程只会叠起来。
 
-    let windowChromeWatched = false
 
     // 窗口被 Electron 重写样式之后 DWM 那两个属性会被冲掉：启动收尾的
 
@@ -6896,7 +6895,10 @@ function sampleWallEdgeColor() {
 
       appliedWindowChrome = key
 
-      const wantWatch = !windowChromeWatched
+      // 每次都传 watch，不只在第一次传。
+      // 原来用 windowChromeWatched 做了「只传一次」的限制，watcher 20 秒退出后
+      // 就没人维持边框色了 —— 表现就是点一下窗口内，边框立刻散掉。
+      const wantWatch = true
 
       wireWindowChromeReapply()
 
@@ -6918,7 +6920,9 @@ function sampleWallEdgeColor() {
 
           borderless: look.edgeGlass === true,
 
-          watch: wantWatch ? 20 : 0,
+          // 600 秒（10 分钟）。窗口一重绘边框就被系统覆盖，得有人一直维持；
+          // 换壁纸、改设置时都会重新调用这里，等于不断续期。
+          watch: 600,
       edgeColor,
 
 
@@ -6932,7 +6936,6 @@ function sampleWallEdgeColor() {
 
           if (!body || body.ok !== true) appliedWindowChrome = null
 
-          else if (wantWatch) windowChromeWatched = true
 
         })
 

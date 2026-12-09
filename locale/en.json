@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Update center",
-    "description": "Check DeepSeek Harness and installed plugin versions from the npm registry, configured plugin market indexes and GitHub, then update plugins in one click.",
+    "title": "Maintenance centre",
+    "description": "The DSH maintenance centre: app and plugin updates with rollback, plugin management, memory and knowledge base, image generation, performance tuning, and a glass skin with live wallpapers.",
     "detail": "docs/DETAIL.md"
   }
 }

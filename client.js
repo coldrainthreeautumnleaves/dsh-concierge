@@ -541,6 +541,8 @@ html[data-dsh-glass="1"] #dsh-concierge-glass {
    CopyFromScreen 抓图也会。判断「边缘颜色」之前先确认抓到的确实是窗口内容。 */
 
 
+html[data-dsh-glass="1"],
+
 html[data-dsh-glass="1"] body,
 
 html[data-dsh-glass="1"] #root {

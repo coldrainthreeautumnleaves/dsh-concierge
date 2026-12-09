@@ -6809,6 +6809,47 @@ window.addEventListener('resize', () => {
 
     }
 
+/* 采样壁纸层左边缘的颜色。
+ *
+ * 做法：读壁纸层第一层 div 的 computed background，把里面的颜色停靠点
+ * 解析出来，按渐变方向取最靠左的那个。比 canvas 轻，也不用等渲染。
+ *
+ * 为什么取最左：窗口边框贴在客户区左侧，取边缘色才和边框接得上。
+ */
+function sampleWallEdgeColor() {
+
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return ''
+
+  try {
+
+    const glass = document.getElementById('dsh-concierge-glass')
+
+    const media = glass && glass.firstElementChild
+
+    if (!media) return ''
+
+    // 壁纸是图片或视频时 background 为空，退回壁纸层自己的底色
+    const bg = getComputedStyle(media).backgroundImage || ''
+
+    const picks = bg.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g)
+
+    if (picks && picks.length) return picks[0]
+
+    // 没有渐变（图片/视频壁纸）时，取玻璃层自己的 background-color
+    const own = getComputedStyle(glass).backgroundColor || ''
+
+    if (own && own !== 'rgba(0, 0, 0, 0)' && own !== 'transparent') return own
+
+    return ''
+
+  } catch {
+
+    return ''
+
+  }
+
+}
+
     function applyWindowCorners(force = false) {
 
       if (typeof fetch !== 'function') return
@@ -6825,11 +6866,16 @@ window.addEventListener('resize', () => {
 
       wireWindowChromeReapply()
 
+      // 采样壁纸层边缘的实际颜色，交给后端当窗口边框色。
+      // 拿不到就传空字符串，后端退回默认值。
+      const edgeColor = sampleWallEdgeColor()
+
       fetch(`${API}/window-corners`, {
 
         method: 'POST',
 
         headers: { 'content-type': 'application/json' },
+
 
         body: JSON.stringify({
 
@@ -6838,6 +6884,8 @@ window.addEventListener('resize', () => {
           borderless: look.edgeGlass === true,
 
           watch: wantWatch ? 20 : 0,
+      edgeColor,
+
 
         }),
 

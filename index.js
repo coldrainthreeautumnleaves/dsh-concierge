@@ -2006,7 +2006,7 @@ async function handleStartupBoost(request, response) {
 //
 // watch：应用在启动收尾时还会 show / setBounds / 改状态，Electron 每次都会重写窗口
 // 样式，把这里设的 DWM 属性冲掉。所以第一次应用之后盯一段时间，每 1.5 秒重设一次。
-const WINDOW_CORNER_SCRIPT = (square, borderless, watch) => [
+const WINDOW_CORNER_SCRIPT = (square, borderless, watch, borderColor) => [
   "$ErrorActionPreference = 'Stop'",
   'Add-Type -TypeDefinition @"',
   'using System;',
@@ -2060,7 +2060,7 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch) => [
   // 这里覆盖成壁纸边缘的实测色 #e8e4f1（BGR 0x00F1E4E8）。
   // 之前用 --dsh-canvas 的 #eef1f8 不行：那是灰蓝色，壁纸是粉紫色，
   // 两者差 Δ(6,13,7)，肉眼仍然看得出那条边。
-  '$borderColor = [int]0x00F1E4E8',
+  `$borderColor = [int]${borderColor}`,
   '$hrB = [DshDwmWindow]::DwmSetWindowAttribute($w, 34, [ref]$borderColor, 4)',
   "  Write-Output ('border=' + $hrB)",
   `$watch = ${watch}`,
@@ -2075,6 +2075,74 @@ const WINDOW_CORNER_SCRIPT = (square, borderless, watch) => [
   '  }',
   '}',
 ].join('\n')
+
+/* 把 CSS 颜色串转成 DWM 的 BGR int（0x00BBGGRR）。
+ *
+ * DWMWA_BORDER_COLOR 收的是 COLORREF：低字节是红、其次是绿、再次是蓝，
+ * 也就是 0x00BBGGRR，不是常见的 0x00RRGGBB。顺序反了会变成另一个色相。
+ *
+ * 认 rgb() / rgba() / #rgb / #rrggbb / #rrggbbaa，其它一律退回默认值。
+ */
+const DEFAULT_BORDER_COLOR = 0x00f1e4e8 // #e8e4f1，浅色默认配色的壁纸边缘色
+
+function dwmColorFromCss(value) {
+
+  const text = String(value || '').trim()
+
+  if (!text) return DEFAULT_BORDER_COLOR
+
+  let r = -1
+
+  let g = -1
+
+  let b = -1
+
+  const rgb = text.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
+
+  if (rgb) {
+
+    r = Number(rgb[1])
+
+    g = Number(rgb[2])
+
+    b = Number(rgb[3])
+
+  } else {
+
+    const hex = text.match(/^#([0-9a-f]{3,8})$/i)
+
+    if (hex) {
+
+      const h = hex[1]
+
+      if (h.length === 3 || h.length === 4) {
+
+        r = parseInt(h[0] + h[0], 16)
+
+        g = parseInt(h[1] + h[1], 16)
+
+        b = parseInt(h[2] + h[2], 16)
+
+      } else if (h.length === 6 || h.length === 8) {
+
+        r = parseInt(h.slice(0, 2), 16)
+
+        g = parseInt(h.slice(2, 4), 16)
+
+        b = parseInt(h.slice(4, 6), 16)
+
+      }
+
+    }
+
+  }
+
+  if (![r, g, b].every((n) => Number.isFinite(n) && n >= 0 && n <= 255)) return DEFAULT_BORDER_COLOR
+
+  // COLORREF: 0x00BBGGRR
+  return ((b << 16) | (g << 8) | r) >>> 0
+
+}
 
 function runPowerShellCommand(script, timeoutMs = 8000) {
   return new Promise((resolve) => {
@@ -2134,8 +2202,11 @@ async function handleWindowCorners(request, response) {
     // PowerShell 进程没有意义，还会叠起来。
     const rawWatch = body && Number(body.watch)
     const watch = Number.isFinite(rawWatch) ? Math.max(0, Math.min(30, Math.round(rawWatch))) : 0
+    // 前端带上壁纸边缘的实测色；解析失败就用浅色默认配色的实测值。
+    const borderColor = dwmColorFromCss(body && body.edgeColor)
+
     const result = await runPowerShellCommand(
-      WINDOW_CORNER_SCRIPT(square, borderless, watch),
+      WINDOW_CORNER_SCRIPT(square, borderless, watch, borderColor),
       (watch + 8) * 1000,
     )
     sendNodeJson(response, {

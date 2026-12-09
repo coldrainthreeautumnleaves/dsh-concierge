@@ -1210,6 +1210,13 @@ export function apply(ctx) {
           if (win && win.webContents && typeof win.webContents.setBackgroundThrottling === 'function') {
             win.webContents.setBackgroundThrottling(false)
           }
+
+            // 窗口边框内侧那条 2px 白线（#f3f3f3）是 BrowserWindow 的默认底色。
+            // 页面根层是透明的（玻璃皮肤要求），这层就露出来了。
+            // 改成和 --dsh-canvas 同值，露出来也看不出接缝。
+            if (win && typeof win.setBackgroundColor === 'function') {
+              try { win.setBackgroundColor('#eef1f8') } catch { /* 旧版本没有这个方法就跳过 */ }
+            }
         }
       } catch {
         /* 非 Electron 环境（Web）没有这个能力，忽略 */

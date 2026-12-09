@@ -532,7 +532,25 @@ html[data-dsh-glass="1"] #dsh-concierge-glass {
 
    怎么调光斑，看到的永远是 body 那层白。玻璃皮肤必须把这一层让开。 */
 
-html[data-dsh-glass="1"],
+/* 应用在 boot 时给 body 写了不透明背景：
+
+     body{background-color:#fff}   （深色 #151517，见 bootThemeStyle）
+
+   而壁纸层是 z-index: -1——**正好被 body 的背景盖住**。于是无论怎么改壁纸、
+
+   怎么调光斑，看到的永远是 body 那层白。玻璃皮肤必须把这一层让开。
+
+   注意只让 body 和 #root 透明，**html 不能透明**：
+
+   html 一旦透明，整帧就被 Chromium 判定为非不透明，窗口尺寸跳变时它不肯拉伸
+
+   上一帧，只能等下一次提交，那一两帧露出来的就是窗口表面色 —— 也就是拖边框
+
+   和全屏切换时的白带。详见 docs/RESIZE-BAND.md。
+
+   壁纸层是 position: fixed; z-index: -1，画在根背景之上，html 有背景也不会
+
+   挡住它。真正挡壁纸的是 body 那层，所以让开 body 就够了。 */
 
 html[data-dsh-glass="1"] body,
 

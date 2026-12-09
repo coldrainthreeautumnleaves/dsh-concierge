@@ -6787,27 +6787,48 @@ window.addEventListener('resize', () => {
 
     let windowChromeTimer = 0
 
-    function wireWindowChromeReapply() {
+function wireWindowChromeReapply() {
 
-      if (windowChromeRewire || typeof window === 'undefined') return
+  if (windowChromeRewire || typeof window === 'undefined') return
 
-      windowChromeRewire = true
+  windowChromeRewire = true
 
-      // 这里原来挂了 resize 和 visibilitychange：窗口一改尺寸、或切出去再切回来，
+  // 窗口重新获得焦点时重设一次边框色。
+  //
+  // 不这么做的话：切换壁纸后颜色不对，得点一下桌面（窗口失焦）才恢复 ——
+  // 因为窗口有焦点时一重绘就被系统覆盖，失焦时 DWM 用的才是最后设的值。
+  //
+  // 这里早先挂过 visibilitychange，后来删了，理由是「重设要 1-3 秒会卡」。
+  // 实测没那么慢：powershell 启动 310ms，加 Add-Type 编译 609ms，多 300ms。
+  // 而且只在切窗口时触发，不轮询、不常驻进程。
+  let focusTimer = 0
 
-      // 就 force 重设一次窗口圆角。但重设要走宿主 → spawn powershell.exe →
+  const reapply = () => {
 
-      // Add-Type 现场编译 C#（DllImport dwmapi），在 Windows 上要 1–3 秒，
+    // 切窗口时 focus 可能连发几次，合并成一次
+    if (focusTimer) clearTimeout(focusTimer)
 
-      // 那几秒里主线程被占住，表现就是「整个界面卡一下，过几秒才好」。
+    focusTimer = setTimeout(() => {
 
-      //
+      focusTimer = 0
 
-      // 而宿主那边本来就有 20 秒的 watcher 在维持窗口样式，客户端这个重设是多余的。
+      applyWindowCorners(true)
 
-      // 所以只保留「设置真的变了」时的应用（applyLook 里那次），不再监听窗口事件。
+    }, 250)
 
-    }
+  }
+
+  // focus 在 Electron 里不一定触发，所以三个都挂上：
+  //   focus            切回来
+  //   visibilitychange 最小化/还原、切标签
+  //   blur             切走（DWM 在失焦时会重画，回来就得重设）
+  window.addEventListener('focus', reapply)
+
+  window.addEventListener('blur', reapply)
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reapply() })
+
+}
 
 /* 采样壁纸层左边缘的颜色。
  *

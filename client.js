@@ -9775,13 +9775,13 @@ function applyLook() {
 
   --uc-sep: var(--dsw-alias-border-l2);
 
-  display: flex; flex-direction: column; gap: var(--uc-sp-3);
+  display: flex; flex-direction: column; gap: 10px;
 
   /* 宽度交给 shell：设置面板的 .options 已经有 0 24px 24px 的内边距，
 
      再自己加 margin/padding 会白扔 56px 内容宽度、白加 28px 顶空。 */
 
-  width: 100%; max-width: 760px;
+  width: 100%; max-width: 960px;
 
   /* 面板自己不上色：这一页是嵌在应用的设置窗口里的，外面那层已经有底了。
 
@@ -9877,7 +9877,7 @@ function applyLook() {
 /* 顶部那张大卡。加一道极淡的顶部渐变：左上角亮一点，让「版本号 + 状态」
    读作一块有光源的玻璃，而不是一块纯色板。渐变只铺 120px 高，不压到下面的按钮行。 */
 
-.uc-hero { position: relative; overflow: hidden; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--uc-sp-4); flex-wrap: wrap; padding: 20px; border-radius: var(--uc-r-card); background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-settings-card-fill)) 0%, var(--dsw-alias-settings-card-fill) 120px); box-shadow: var(--uc-shadow-1), inset 0 1px 0 var(--uc-highlight); }
+.uc-hero { position: relative; overflow: hidden; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--uc-sp-4); flex-wrap: wrap; padding: 12px 20px; border-radius: var(--uc-r-card); background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-settings-card-fill)) 0%, var(--dsw-alias-settings-card-fill) 120px); box-shadow: var(--uc-shadow-1), inset 0 1px 0 var(--uc-highlight); }
 
 .uc-glow { display: none; }
 
@@ -10108,7 +10108,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 }
 
-.uc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; border-bottom: var(--uc-hairline) solid var(--uc-sep); flex-wrap: wrap; background: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, transparent); }
+.uc-card-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 20px; border-bottom: var(--uc-hairline) solid var(--uc-sep); flex-wrap: wrap; background: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, transparent); }
 
 .uc-card-actions { display: flex; align-items: center; gap: var(--uc-sp-2); }
 
@@ -10298,7 +10298,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
  * 另给一块极淡的内嵌底，让「这里本该有东西，现在没有」有个落点 ——
  * 以前只是几行居中的灰字飘在卡片里，和上面的说明文字同一层级，
  * 一眼分不清是空状态还是内容没加载出来。 */
-.uc-empty { margin: 12px 0; padding: 28px 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: var(--uc-r-card); background: var(--uc-inset); color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); text-align: center; }
+.uc-empty { margin: 12px 0; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: var(--uc-r-card); background: var(--uc-inset); color: var(--dsw-alias-label-secondary); font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); text-align: center; }
 .uc-empty .uc-muted { color: var(--dsw-alias-label-tertiary); }
 
 .uc-empty-icon { width: 32px; height: var(--uc-h-md); border-radius: var(--uc-r-control); background: color-mix(in srgb, var(--uc-accent) 8%, transparent); display: flex; align-items: center; justify-content: center; color: var(--uc-accent); }
@@ -10323,17 +10323,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 }
 .uc-feature-master[data-on="0"]::before { background: var(--dsw-alias-label-tertiary); opacity: .28; }
 /* 竖线缩进去了，标题和正文也要跟着让开，否则文字压在线上。
-   这里必须带上 .uc-card 提高权重：通用的 .uc-perf { padding: 4px 20px 18px }
-   写在后面，同权重会把它整个覆盖掉。 */
-/* 总开关卡片左侧那道强调竖条，靠内边距让开。
- *
- * 这里原来是 30px，而下面每一张折叠卡的头是 20px —— 同一列里第一张的
- * 标题从 30px 起、后面几张从 20px 起，差 10px，一眼就看出没对齐，
- * 整列读起来像「头一张是另一套控件」。
- *
- * 改成 20px：竖条不再靠额外内边距让位，而是直接画在 20px 这条内边距里面
- * （见上面 ::before 的 left: 6px），标题和折叠卡的标题落在同一条竖线上。 */
-.uc-feature-master.uc-card .uc-card-head { padding-left: 20px; }
+   这里必须带上 .uc-card 提高权重：通用的 .uc-perf { padding: 4px 20px 12px; }
 .uc-feature-master.uc-card .uc-perf { padding-left: 20px; }
 .uc-feature-master[data-on="0"] { background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--dsw-alias-label-primary)); }
 .uc-note-warn { color: var(--dsw-alias-state-warn-primary, #b45309); }
@@ -10710,7 +10700,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
  * 展开后的内容从 16 起，差 4px 一眼能看出错位。 */
 .uc-disclose { padding: 0 20px; }
 
-.uc-disclose-summary { display: flex; align-items: center; gap: var(--uc-sp-2); padding: 16px 0; cursor: pointer; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); list-style: none; }
+.uc-disclose-summary { display: flex; align-items: center; gap: var(--uc-sp-2); padding: 10px 20px; cursor: pointer; font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-label-primary); list-style: none; }
 
 .uc-disclose-summary::-webkit-details-marker { display: none; }
 
@@ -10870,7 +10860,7 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-pp-body { border-top: 0; }
 .uc-pp-body[hidden] { display: none; }
 
-.uc-prompt-foot { display: flex; gap: var(--uc-sp-2); padding: 12px 20px 18px; }
+.uc-prompt-foot { display: flex; gap: var(--uc-sp-2); padding: 10px 20px 12px; }
 
 /* 提示词面板的编辑器布局。
    之前这些类没有任何样式，所以两个字段直接叠在一起、输入框宽度不受限，

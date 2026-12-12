@@ -42,6 +42,20 @@ public class DshBorderWatcher {
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr,
     ref int value, int size);
 
+  // 进程句柄相关。用句柄而不是 PID 判断父进程死活：
+  // Get-Process -Id 在 PID 被复用时会把别人的进程当成父进程，检查就失效了。
+  // 句柄绑定的是进程对象本身，PID 复用不影响。
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern IntPtr CreateMutex(IntPtr attrs, bool initialOwner, string name);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern uint GetLastError();
+
   [StructLayout(LayoutKind.Sequential)]
   public struct MSG {
     public IntPtr hwnd;
@@ -56,6 +70,33 @@ public class DshBorderWatcher {
 "@
 
 [void][DshBorderWatcher]::SetProcessDPIAware()
+
+# ---- 互斥量：全局只能有一个 watcher ----
+#
+# DSH 是多进程的，插件在几个进程里加载就会各起一个 watcher，实测同时跑过两个。
+# 后端那个模块级变量各进程一份，挡不住。这里用操作系统的命名互斥量来保证：
+# 抢不到说明已经有人在跑，直接退出。
+#
+# 用 Local\ 前缀（当前登录会话内唯一），不用 Global\（需要管理员权限）。
+$global:Mutex = [DshBorderWatcher]::CreateMutex([IntPtr]::Zero, $false, 'Local\dsh-concierge-window-border-watcher')
+$ERROR_ALREADY_EXISTS = 183
+if ([DshBorderWatcher]::GetLastError() -eq $ERROR_ALREADY_EXISTS) {
+  # 已经有一个在跑，这次直接退出，不重复起
+  Write-Output 'already-running'
+  exit 0
+}
+
+# ---- 父进程句柄：父进程一退出就跟着退 ----
+#
+# 不用 Get-Process -Id 判断：DSH 退出后 PID 可能被别的进程复用，
+# 那个检查会误判成「父进程还在」，watcher 就变成孤儿一直占着。
+# 句柄绑定的是进程对象，PID 复用不影响。
+$PROCESS_SYNCHRONIZE = 0x00100000
+$global:ParentHandle = [DshBorderWatcher]::OpenProcess($PROCESS_SYNCHRONIZE, $false, [uint32]$ParentPid)
+if ($global:ParentHandle -eq [IntPtr]::Zero) {
+  # 父进程已经没了，没必要起
+  exit 0
+}
 
 $global:TargetHwnd = [IntPtr]::Zero
 $global:BorderColor = -1
@@ -162,8 +203,9 @@ $lastCheck = Get-Date
 $running = $true
 
 while ($running) {
-  # 宿主进程没了就退出，别留孤儿
-  if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
+  # 宿主进程没了就退出，别留孤儿。
+  # 用句柄等，超时 0 表示只探一下：返回 0 (WAIT_OBJECT_0) 就是已经退出。
+  if ([DshBorderWatcher]::WaitForSingleObject($global:ParentHandle, 0) -eq 0) { break }
 
   # 颜色文件变了就更新（每 2 秒看一次，文件很小，成本可忽略）
   $elapsed = ((Get-Date) - $lastCheck).TotalSeconds
@@ -195,3 +237,11 @@ while ($running) {
 
 if ($hookFg -ne [IntPtr]::Zero) { [void][DshBorderWatcher]::UnhookWinEvent($hookFg) }
 if ($hookFocus -ne [IntPtr]::Zero) { [void][DshBorderWatcher]::UnhookWinEvent($hookFocus) }
+
+# 句柄和互斥量要显式释放，不然下次起 watcher 时互斥量还占着
+if ($global:ParentHandle -and $global:ParentHandle -ne [IntPtr]::Zero) {
+  [void][DshBorderWatcher]::CloseHandle($global:ParentHandle)
+}
+if ($global:Mutex -and $global:Mutex -ne [IntPtr]::Zero) {
+  [void][DshBorderWatcher]::CloseHandle($global:Mutex)
+}

@@ -29,7 +29,7 @@
  * Updates go through pluginManager.updateBundle(), so pnpm, rollback on
  * failure and restart reporting stay owned by the plugin manager.
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
@@ -2222,19 +2222,41 @@ const WINDOW_BORDER_WATCHER = path.join(PLUGIN_DIR, 'assets', 'window-border-wat
 
 let windowBorderWatcher = null
 
+/* 杀掉整棵进程树，不只是 PowerShell 本身。
+ *
+ * child.kill() 在 Windows 上发的是 SIGTERM，PowerShell 不一定理会；
+ * 就算它退出了，拉起的子进程也会留下来。
+ * taskkill /T 把整棵树的子进程一起带走，/F 强制。
+ *
+ * 用 spawnSync 同步等它结束 —— 清理函数返回时进程必须已经没了，
+ * 否则调用方以为清干净了，实际还在。
+ */
 function stopWindowBorderWatcher() {
   if (!windowBorderWatcher) return
-  try {
-    windowBorderWatcher.kill()
-  } catch {
-    /* 已经没了 */
-  }
+  const pid = windowBorderWatcher.pid
   windowBorderWatcher = null
+  if (!pid) return
+  try {
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+  } catch {
+    /* 已经没了就算了 */
+  }
 }
 
+/* 起 watcher。
+ *
+ * 「只有一个」这件事交给操作系统：脚本开头抢一个全局命名互斥量
+ * （Local\dsh-concierge-window-border-watcher），抢不到就自己退出。
+ * 之前只有模块级变量挡着，那个变量各进程一份，DSH 多进程下挡不住 ——
+ * 实测同时跑过两个 watcher。
+ */
 function startWindowBorderWatcher(parentPid) {
   if (windowBorderWatcher) return
   if (!existsSync(WINDOW_BORDER_WATCHER)) return
+
   try {
     const child = spawn('powershell.exe', [
       '-NoProfile',
@@ -2250,12 +2272,14 @@ function startWindowBorderWatcher(parentPid) {
       '-ParentPid',
       String(parentPid),
     ], { stdio: 'ignore', windowsHide: true })
+
     child.on('exit', () => {
       if (windowBorderWatcher === child) windowBorderWatcher = null
     })
     child.on('error', () => {
       if (windowBorderWatcher === child) windowBorderWatcher = null
     })
+
     windowBorderWatcher = child
   } catch {
     windowBorderWatcher = null

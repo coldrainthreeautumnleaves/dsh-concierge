@@ -77,8 +77,17 @@ public class DshBorderWatcher {
 # 后端那个模块级变量各进程一份，挡不住。这里用操作系统的命名互斥量来保证：
 # 抢不到说明已经有人在跑，直接退出。
 #
-# 用 Local\ 前缀（当前登录会话内唯一），不用 Global\（需要管理员权限）。
-$global:Mutex = [DshBorderWatcher]::CreateMutex([IntPtr]::Zero, $false, 'Local\dsh-concierge-window-border-watcher')
+# 用 Local 前缀（当前登录会话内唯一），不用 Global（需要管理员权限）。
+#
+# 名字用拼接而不是字面量：'Local\' 在 PowerShell 里怎么写都可能被吃掉一个反斜杠，
+# 实测写成字面量时两个进程都报 already-running，说明互斥量名根本不是预期的那个。
+# 拆成 $scopePrefix + 'dsh-concierge-...' 就绕开了转义问题。
+$scopePrefix = 'Local' + [char]92
+
+# initialOwner 必须是 $true。
+# 传 $false 表示不请求所有权，这时候 GetLastError 的行为不可靠 ——
+# 实测第一次创建也返回 183，结果所有进程都以为自己不是第一个，全部退出。
+$global:Mutex = [DshBorderWatcher]::CreateMutex([IntPtr]::Zero, $true, ($scopePrefix + 'dsh-concierge-window-border-watcher'))
 $ERROR_ALREADY_EXISTS = 183
 if ([DshBorderWatcher]::GetLastError() -eq $ERROR_ALREADY_EXISTS) {
   # 已经有一个在跑，这次直接退出，不重复起

@@ -1,6 +1,6 @@
 {
   "name": "dsh-concierge",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "DSH 维护中心（DeepSeek Harness maintenance centre）：插件更新与回退、插件管理、记忆与知识库、生图、性能调优、玻璃皮肤与动态壁纸。",
   "type": "module",
   "main": "index.js",

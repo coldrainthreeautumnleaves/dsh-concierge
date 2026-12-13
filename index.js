@@ -29,7 +29,7 @@
  * Updates go through pluginManager.updateBundle(), so pnpm, rollback on
  * failure and restart reporting stay owned by the plugin manager.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
@@ -2225,24 +2225,38 @@ let windowBorderWatcher = null
 /* 杀掉整棵进程树，不只是 PowerShell 本身。
  *
  * child.kill() 在 Windows 上发的是 SIGTERM，PowerShell 不一定理会；
- * 就算它退出了，拉起的子进程也会留下来。
- * taskkill /T 把整棵树的子进程一起带走，/F 强制。
+ * 就算它退出了，拉起的子进程也会留下来。taskkill /T 把整棵树一起带走。
  *
- * 用 spawnSync 同步等它结束 —— 清理函数返回时进程必须已经没了，
- * 否则调用方以为清干净了，实际还在。
+ * 用异步 spawn，不等它结束。
+ *
+ * 之前用的是 spawnSync，结果 DSH 更新时报
+ *   Host did not complete graceful task teardown (graceful deadline exceeded)
+ * 因为这个函数跑在 ctx.effect 的清理函数里，也就是 DSH 的关闭流程中。
+ * spawnSync 一阻塞，关闭流程就卡住，更新器等不到「优雅退出完成」，
+ * 于是拒绝替换安装目录。
+ *
+ * 这里不需要等 taskkill 跑完 —— 目的只是让它开始死，进程最终会没。
+ * 清理函数立刻返回，关闭流程不被拖住。
  */
 function stopWindowBorderWatcher() {
   if (!windowBorderWatcher) return
-  const pid = windowBorderWatcher.pid
+  const child = windowBorderWatcher
+  const pid = child.pid
   windowBorderWatcher = null
   if (!pid) return
   try {
-    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       windowsHide: true,
-    })
+      detached: true,
+    }).unref()
   } catch {
-    /* 已经没了就算了 */
+    /* taskkill 起不来，退回直接 kill */
+    try {
+      child.kill()
+    } catch {
+      /* 已经没了 */
+    }
   }
 }
 

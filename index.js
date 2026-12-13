@@ -2330,10 +2330,20 @@ function runPowerShellCommand(script, timeoutMs = 8000) {
     let out = ''
     let err = ''
     const timer = setTimeout(() => {
+      // child.kill() 在 Windows 上发 SIGTERM，PowerShell 不一定理会；
+      // 超时后进程可能还活着，调几次就攒几个僵尸。用 taskkill 杀整棵树。
       try {
-        child.kill()
+        spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+          detached: true,
+        }).unref()
       } catch {
-        /* already gone */
+        try {
+          child.kill()
+        } catch {
+          /* already gone */
+        }
       }
       resolve({ ok: false, error: 'timeout' })
     }, timeoutMs)
@@ -5150,6 +5160,10 @@ async function requestAppRestart(ctx) {
     stdio: 'ignore',
     windowsHide: true,
   })
+
+  // 这里不用 detached：真正的重启动作交给 WMI（Invoke-CimMethod）创建的
+  // wscript 进程，它不继承父子关系，父进程死了它照常跑。
+  // 这个 powershell 只是发一下 WMI 调用，发完就退，短命。
   helper.on('error', () => {})
   return { ok: true, restarting: true, logPath: log }
 }

@@ -45,7 +45,7 @@ import { deflateSync, inflateSync } from 'node:zlib'
 //   否则 ctx.systemPrompt 是 undefined，注入会静默失效。
 // llm / agents / sessions：与 @local/dsh-basic-memory-bridge 的宿主声明保持一致；
 //   本插件目前不直接用它们，但系统提示词与每轮上下文都在这些服务的生命周期里。
-export const inject = ['webServer', 'llm', 'tools', 'agents', 'sessions', 'systemPrompt']
+export const inject = ['webServer', 'llm', 'tools', 'agents', 'sessions', 'systemPrompt', 'pluginManager', 'connection', 'attachments']
 
 const ROUTE = '/dsh-concierge'
 

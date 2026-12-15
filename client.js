@@ -13956,6 +13956,38 @@ function NpmInstallCard(props) {
 }
 
 
+/* 「文件夹」卡片 —— 三个按钮打开插件/配置/安全模式文件夹。
+ *
+ * 从 UpdateCenter 里抽出来的。只依赖 t 和 openFolder 两个 props。
+ */
+function FoldersCard(props) {
+  const { t, openFolder } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('foldersTitle')),
+    
+                  ),
+    
+                  h('div', { className: 'uc-folder-actions' },
+    
+                    h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: () => openFolder('plugins') }, t('openPlugins')),
+    
+                    h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: () => openFolder('config') }, t('openConfig')),
+    
+                    h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: () => openFolder('safe') }, t('openSafeFolder')),
+    
+                  ),
+    
+                  h('p', { className: 'uc-folder-hint' }, t('safeModeHint')),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17658,31 +17690,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        tab === 'plugins'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('foldersTitle')),
-
-              ),
-
-              h('div', { className: 'uc-folder-actions' },
-
-                h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: () => openFolder('plugins') }, t('openPlugins')),
-
-                h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: () => openFolder('config') }, t('openConfig')),
-
-                h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', onClick: () => openFolder('safe') }, t('openSafeFolder')),
-
-              ),
-
-              h('p', { className: 'uc-folder-hint' }, t('safeModeHint')),
-
-            )
-
-          : null,
+        tab === 'plugins' ? h(FoldersCard, { t, openFolder }) : null,
 
         // 总开关露在外面：包进 FeaturePage 的话，一关就把开关自己也藏了，再也打不开。
         tab === 'image' ? h(ImagePanel, { t, settingRow, switchControl }) : tab === 'perf'

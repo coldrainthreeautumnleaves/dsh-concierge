@@ -14503,6 +14503,28 @@ function PluginsListCard(props) {
 }
 
 
+/* 安全模式卡片 —— 启动失败时自动进入安全模式。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件。
+ */
+function SafeModeCard(props) {
+  const { t, tokenState, toggleSafeModeAuto } = props
+  return (
+              h('section', { className: 'uc-card' },
+                  h('div', { className: 'uc-card-head' },
+                    h('div', { className: 'uc-card-title' }, t('safetyTitle')),
+                  ),
+                  h('div', { className: 'uc-perf' },
+                    settingRow(t('safeModeAuto'), t('safeModeAutoHint'), switchControl(
+                      Boolean(tokenState && tokenState.safeModeAuto),
+                      toggleSafeModeAuto,
+                    )),
+                  ),
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -16739,19 +16761,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
           : null,
 
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
-        tab === 'update'
-          ? h('section', { className: 'uc-card' },
-              h('div', { className: 'uc-card-head' },
-                h('div', { className: 'uc-card-title' }, t('safetyTitle')),
-              ),
-              h('div', { className: 'uc-perf' },
-                settingRow(t('safeModeAuto'), t('safeModeAutoHint'), switchControl(
-                  Boolean(tokenState && tokenState.safeModeAuto),
-                  toggleSafeModeAuto,
-                )),
-              ),
-            )
-          : null,
+        tab === 'update' ? h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }) : null,
         tab === 'update'
 
           ? h('section', { className: 'uc-card' },

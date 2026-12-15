@@ -14304,6 +14304,205 @@ function SourcesCard(props) {
 }
 
 
+/* 插件列表卡片 —— 筛选/搜索/更新/回退/卸载插件。
+ *
+ * 从 UpdateCenter 里抽出来的最大一块（191 行）。
+ * 模块级直接可用的：renderRow, ignoreMap, setIgnore。
+ */
+function PluginsListCard(props) {
+  const { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('plugins')),
+    
+                    h('div', { className: 'uc-card-actions' },
+    
+                      h('div', { className: 'uc-segment' },
+    
+                        h('button', {
+    
+                          type: 'button',
+    
+                          className: filter === 'all' ? 'on' : undefined,
+    
+                          onClick: () => setFilter('all'),
+    
+                        }, `${t('filterAll')} ${rows.length}`),
+    
+                        h('button', {
+    
+                          type: 'button',
+    
+                          className: filter === 'updates' ? 'on' : undefined,
+    
+                          onClick: () => setFilter('updates'),
+    
+                        }, `${t('filterUpdates')} ${updatable}`),
+    
+                      ),
+    
+                    ),
+    
+                  ),
+    
+                  h('div', { className: 'uc-search' },
+    
+                    h('input', {
+    
+                      type: 'search',
+    
+                      value: query,
+    
+                      placeholder: t('searchPlugins'),
+    
+                      onChange: (event) => setQuery(event.target.value),
+    
+                    }),
+    
+                  ),
+    
+                  visible.length === 0
+    
+                    ? h('div', { className: 'uc-empty' },
+    
+                        h('span', { className: 'uc-empty-icon' },
+    
+                          h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': true },
+    
+                            h('path', { d: 'M20 6 9 17l-5-5' }),
+    
+                          ),
+    
+                        ),
+    
+                        h('span', null, rows.length === 0 ? t('noPlugins') : t('noUpdates')),
+    
+                      )
+    
+                    : h('div', { className: 'uc-rows' },
+    
+                        groups.map((group) => {
+    
+                          const hot = group.rows.filter((row) => row.updateAvailable).length
+    
+                          return h('div', { key: group.key, className: 'uc-group' },
+    
+                            h('div', { className: 'uc-group-head' },
+    
+                              h('span', { className: 'uc-group-label' }, group.label),
+    
+                              h('span', { className: hot > 0 ? 'uc-group-count uc-group-count-hot' : 'uc-group-count' }, hot > 0 ? `${hot}/${group.rows.length}` : String(group.rows.length)),
+    
+                            ),
+    
+                            group.rows.map((row) => [
+    
+                              renderRow(row, {
+    
+                                t,
+    
+                                active,
+    
+                                busy,
+    
+                                onUpdate: updateOne,
+    
+                                onRollback: openRollback,
+    
+                                onToggle: toggleRow,
+    
+                                onAskUninstall: (item) => setUninstallTarget(item),
+    
+                                extraOpen,
+    
+                                onToggleExtra: (name) => setExtraOpen(extraOpen === name ? null : name),
+    
+                                onUninstall: uninstallRow,
+    
+                                ignored: ignoreMap[row.name] === row.latest,
+    
+                                onIgnore: () => setIgnore(row.name, row.latest),
+    
+                                onUnignore: () => setIgnore(row.name, null),
+    
+                                openLog,
+    
+                                onToggleLog: (name) => setOpenLog(openLog === name ? null : name),
+    
+                              }),
+    
+                              rollbackName === row.name
+    
+                                ? h('div', { key: `${row.name}-versions`, className: 'uc-versions' },
+    
+                                    h('div', { className: 'uc-versions-head' },
+    
+                                      h('span', null, t('versionsTitle')),
+    
+                                      rollbackLoading ? h('span', { className: 'uc-muted' }, t('checking')) : null,
+    
+                                    ),
+    
+                                    rollbackError ? h('div', { className: 'uc-row-err' }, rollbackError) : null,
+    
+                                    rollbackData && Array.isArray(rollbackData.versions)
+    
+                                      ? h('div', { className: 'uc-versions-list' },
+    
+                                          rollbackData.versions.map((item) => h('div', { key: item.version, className: 'uc-version' },
+    
+                                            h('span', { className: 'uc-version-num' }, item.version),
+    
+                                            item.version === rollbackData.current ? h('span', { className: 'uc-tag' }, t('current')) : null,
+    
+                                            item.incompatible ? h('span', { className: 'uc-tag' }, t('incompatible')) : null,
+    
+                                            item.deprecated ? h('span', { className: 'uc-tag' }, t('deprecated')) : null,
+    
+                                            h('span', { className: 'uc-version-spacer' }),
+    
+                                            item.version === rollbackData.current
+    
+                                              ? null
+    
+                                              : h('button', {
+    
+                                                  type: 'button',
+    
+                                                  className: 'uc-btn uc-btn-accent',
+    
+                                                  disabled: busy !== null || item.incompatible,
+    
+                                                  onClick: () => installVersion(row, item.version, item.ref),
+    
+                                                }, t('installVersion')),
+    
+                                          )),
+    
+                                        )
+    
+                                      : null,
+    
+                                  )
+    
+                                : null,
+    
+                            ]),
+    
+                          )
+    
+                        }),
+    
+                      ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17508,197 +17707,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        data && tab === 'plugins'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('plugins')),
-
-                h('div', { className: 'uc-card-actions' },
-
-                  h('div', { className: 'uc-segment' },
-
-                    h('button', {
-
-                      type: 'button',
-
-                      className: filter === 'all' ? 'on' : undefined,
-
-                      onClick: () => setFilter('all'),
-
-                    }, `${t('filterAll')} ${rows.length}`),
-
-                    h('button', {
-
-                      type: 'button',
-
-                      className: filter === 'updates' ? 'on' : undefined,
-
-                      onClick: () => setFilter('updates'),
-
-                    }, `${t('filterUpdates')} ${updatable}`),
-
-                  ),
-
-                ),
-
-              ),
-
-              h('div', { className: 'uc-search' },
-
-                h('input', {
-
-                  type: 'search',
-
-                  value: query,
-
-                  placeholder: t('searchPlugins'),
-
-                  onChange: (event) => setQuery(event.target.value),
-
-                }),
-
-              ),
-
-              visible.length === 0
-
-                ? h('div', { className: 'uc-empty' },
-
-                    h('span', { className: 'uc-empty-icon' },
-
-                      h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': true },
-
-                        h('path', { d: 'M20 6 9 17l-5-5' }),
-
-                      ),
-
-                    ),
-
-                    h('span', null, rows.length === 0 ? t('noPlugins') : t('noUpdates')),
-
-                  )
-
-                : h('div', { className: 'uc-rows' },
-
-                    groups.map((group) => {
-
-                      const hot = group.rows.filter((row) => row.updateAvailable).length
-
-                      return h('div', { key: group.key, className: 'uc-group' },
-
-                        h('div', { className: 'uc-group-head' },
-
-                          h('span', { className: 'uc-group-label' }, group.label),
-
-                          h('span', { className: hot > 0 ? 'uc-group-count uc-group-count-hot' : 'uc-group-count' }, hot > 0 ? `${hot}/${group.rows.length}` : String(group.rows.length)),
-
-                        ),
-
-                        group.rows.map((row) => [
-
-                          renderRow(row, {
-
-                            t,
-
-                            active,
-
-                            busy,
-
-                            onUpdate: updateOne,
-
-                            onRollback: openRollback,
-
-                            onToggle: toggleRow,
-
-                            onAskUninstall: (item) => setUninstallTarget(item),
-
-                            extraOpen,
-
-                            onToggleExtra: (name) => setExtraOpen(extraOpen === name ? null : name),
-
-                            onUninstall: uninstallRow,
-
-                            ignored: ignoreMap[row.name] === row.latest,
-
-                            onIgnore: () => setIgnore(row.name, row.latest),
-
-                            onUnignore: () => setIgnore(row.name, null),
-
-                            openLog,
-
-                            onToggleLog: (name) => setOpenLog(openLog === name ? null : name),
-
-                          }),
-
-                          rollbackName === row.name
-
-                            ? h('div', { key: `${row.name}-versions`, className: 'uc-versions' },
-
-                                h('div', { className: 'uc-versions-head' },
-
-                                  h('span', null, t('versionsTitle')),
-
-                                  rollbackLoading ? h('span', { className: 'uc-muted' }, t('checking')) : null,
-
-                                ),
-
-                                rollbackError ? h('div', { className: 'uc-row-err' }, rollbackError) : null,
-
-                                rollbackData && Array.isArray(rollbackData.versions)
-
-                                  ? h('div', { className: 'uc-versions-list' },
-
-                                      rollbackData.versions.map((item) => h('div', { key: item.version, className: 'uc-version' },
-
-                                        h('span', { className: 'uc-version-num' }, item.version),
-
-                                        item.version === rollbackData.current ? h('span', { className: 'uc-tag' }, t('current')) : null,
-
-                                        item.incompatible ? h('span', { className: 'uc-tag' }, t('incompatible')) : null,
-
-                                        item.deprecated ? h('span', { className: 'uc-tag' }, t('deprecated')) : null,
-
-                                        h('span', { className: 'uc-version-spacer' }),
-
-                                        item.version === rollbackData.current
-
-                                          ? null
-
-                                          : h('button', {
-
-                                              type: 'button',
-
-                                              className: 'uc-btn uc-btn-accent',
-
-                                              disabled: busy !== null || item.incompatible,
-
-                                              onClick: () => installVersion(row, item.version, item.ref),
-
-                                            }, t('installVersion')),
-
-                                      )),
-
-                                    )
-
-                                  : null,
-
-                              )
-
-                            : null,
-
-                        ]),
-
-                      )
-
-                    }),
-
-                  ),
-
-            )
-
-          : null,
+        data && tab === 'plugins' ? h(PluginsListCard, { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion }) : null,
 
         data && tab === 'plugins' ? h(SourcesCard, { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow }) : null,
 

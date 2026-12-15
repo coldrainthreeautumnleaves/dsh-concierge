@@ -7763,7 +7763,39 @@ function applyLook() {
 
       }
 
-      return map[code] || null
+      const known = map[code]
+      if (known) return known
+      // 认不出的错误码，再按文本特征认一遍常见情况。
+      // pnpm 的原始输出是一大段英文，直接显示给用户看不懂。
+      const text = String(code)
+      if (/ERR_PNPM_FETCH_404|404 Not Found|is not in the npm registry/i.test(text)) {
+        return 'npm 上没有这个包。检查包名是否写对（注意有没有多余的横线），或者换成 GitHub 地址安装。'
+      }
+      if (/ERR_PNPM_FETCH_401|ERR_PNPM_FETCH_403|401 Unauthorized|403 Forbidden/i.test(text)) {
+        return '没有权限下载这个包。如果是私有包，先在插件页配置 GitHub Token。'
+      }
+      if (/ERR_PNPM_NO_MATCHING_VERSION|No matching version/i.test(text)) {
+        return '这个包没有你要的版本。换一个版本号，或者不写版本号装最新版。'
+      }
+      if (/ERR_PNPM_PEER_DEP_ISSUES|unmet peer/i.test(text)) {
+        return '这个插件依赖的其它包版本对不上，装上可能出问题。建议换一个兼容版本。'
+      }
+      if (/ERR_PNPM_NETWORK|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/i.test(text)) {
+        return '网络连不上 npm 源。检查网络，或者稍后重试。'
+      }
+      if (/ERR_PNPM_TARBALL_INTEGRITY|integrity check/i.test(text)) {
+        return '下载的文件校验不通过，可能是网络传输出错。重试一次。'
+      }
+      if (/ERR_PNPM_UNEXPECTED_STORE|store.*corrupt/i.test(text)) {
+        return '本地包缓存坏了。清一下缓存再重试。'
+      }
+      if (/approve-builds|build scripts/i.test(text)) {
+        return '这个插件需要执行构建脚本，pnpm 默认拦截。到插件页点「允许构建脚本并重试」。'
+      }
+      if (/No authorization header/i.test(text)) {
+        return '缺少授权信息。如果是私有包，先在插件页配置 GitHub Token。'
+      }
+      return null
 
     }
 

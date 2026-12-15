@@ -13988,6 +13988,138 @@ function FoldersCard(props) {
 }
 
 
+/* GitHub Token 卡片 —— 配置/清除 GitHub Token。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件。
+ */
+function TokenCard(props) {
+  const { t, tokenState, tokenInput, setTokenInput, saveToken, clearingToken, clearToken } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('tokenTitle')),
+    
+                    tokenState
+    
+                      ? h('span', {
+    
+                          className: tokenState.hasToken ? 'uc-chip uc-chip-ok' : 'uc-chip',
+    
+                        }, tokenState.fromEnv
+    
+                          ? t('tokenFromEnvChip')
+    
+                          : tokenState.hasToken
+    
+                            ? t('tokenConfigured')
+    
+                            : t('tokenMissing'))
+    
+                      : null,
+    
+                  ),
+    
+                  tokenState && tokenState.hasToken
+    
+                    ? h('div', { className: 'uc-token-current' },
+    
+                        h('span', { className: 'uc-token-mono' }, tokenState.masked || '****'),
+    
+                        h('span', { className: 'uc-token-current-hint' },
+    
+                          tokenState.fromEnv ? t('tokenFromEnv') : t('tokenSavedHint')),
+    
+                      )
+    
+                    : null,
+    
+                  h('div', { className: 'uc-install' },
+    
+                    h('input', {
+    
+                      type: 'password',
+    
+                      value: tokenInput,
+    
+                      placeholder: tokenState && tokenState.hasToken ? t('tokenReplacePlaceholder') : t('tokenPlaceholder'),
+    
+                      onChange: (event) => setTokenInput(event.target.value),
+    
+                      onKeyDown: (event) => {
+    
+                        if (event.key === 'Enter') saveToken()
+    
+                      },
+    
+                    }),
+    
+                    h('button', {
+    
+                      type: 'button',
+    
+                      className: 'uc-btn uc-btn-accent',
+    
+                      disabled: tokenInput.trim() === '',
+    
+                      onClick: saveToken,
+    
+                    }, t('tokenSave')),
+    
+                    tokenState && tokenState.hasToken && !tokenState.fromEnv
+    
+                      ? h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', disabled: clearingToken, onClick: clearToken }, t('tokenClear'))
+    
+                      : null,
+    
+                  ),
+    
+                  h('div', { className: 'uc-token-doc' },
+    
+                    h('p', null, tokenState && tokenState.fromEnv ? t('tokenFromEnv') : t('tokenDocWhy')),
+    
+                    h('p', null, t('tokenDocHow')),
+    
+                    h('div', { className: 'uc-token-links' },
+    
+                      h('a', {
+    
+                        className: 'uc-token-link',
+    
+                        href: 'https://github.com/settings/personal-access-tokens/new',
+    
+                        target: '_blank',
+    
+                        rel: 'noreferrer',
+    
+                      }, t('tokenLinkFine')),
+    
+                      h('a', {
+    
+                        className: 'uc-token-link',
+    
+                        href: 'https://github.com/settings/tokens',
+    
+                        target: '_blank',
+    
+                        rel: 'noreferrer',
+    
+                      }, t('tokenLinkClassic')),
+    
+                    ),
+    
+                    h('p', null, t('tokenDocHow2')),
+    
+                    h('p', null, t('tokenDocWhere')),
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17564,131 +17696,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         tab === 'plugins' ? h(NpmInstallCard, { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow }) : null,
 
-        data && tab === 'plugins'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('tokenTitle')),
-
-                tokenState
-
-                  ? h('span', {
-
-                      className: tokenState.hasToken ? 'uc-chip uc-chip-ok' : 'uc-chip',
-
-                    }, tokenState.fromEnv
-
-                      ? t('tokenFromEnvChip')
-
-                      : tokenState.hasToken
-
-                        ? t('tokenConfigured')
-
-                        : t('tokenMissing'))
-
-                  : null,
-
-              ),
-
-              tokenState && tokenState.hasToken
-
-                ? h('div', { className: 'uc-token-current' },
-
-                    h('span', { className: 'uc-token-mono' }, tokenState.masked || '****'),
-
-                    h('span', { className: 'uc-token-current-hint' },
-
-                      tokenState.fromEnv ? t('tokenFromEnv') : t('tokenSavedHint')),
-
-                  )
-
-                : null,
-
-              h('div', { className: 'uc-install' },
-
-                h('input', {
-
-                  type: 'password',
-
-                  value: tokenInput,
-
-                  placeholder: tokenState && tokenState.hasToken ? t('tokenReplacePlaceholder') : t('tokenPlaceholder'),
-
-                  onChange: (event) => setTokenInput(event.target.value),
-
-                  onKeyDown: (event) => {
-
-                    if (event.key === 'Enter') saveToken()
-
-                  },
-
-                }),
-
-                h('button', {
-
-                  type: 'button',
-
-                  className: 'uc-btn uc-btn-accent',
-
-                  disabled: tokenInput.trim() === '',
-
-                  onClick: saveToken,
-
-                }, t('tokenSave')),
-
-                tokenState && tokenState.hasToken && !tokenState.fromEnv
-
-                  ? h('button', { type: 'button', className: 'uc-btn uc-btn-ghost', disabled: clearingToken, onClick: clearToken }, t('tokenClear'))
-
-                  : null,
-
-              ),
-
-              h('div', { className: 'uc-token-doc' },
-
-                h('p', null, tokenState && tokenState.fromEnv ? t('tokenFromEnv') : t('tokenDocWhy')),
-
-                h('p', null, t('tokenDocHow')),
-
-                h('div', { className: 'uc-token-links' },
-
-                  h('a', {
-
-                    className: 'uc-token-link',
-
-                    href: 'https://github.com/settings/personal-access-tokens/new',
-
-                    target: '_blank',
-
-                    rel: 'noreferrer',
-
-                  }, t('tokenLinkFine')),
-
-                  h('a', {
-
-                    className: 'uc-token-link',
-
-                    href: 'https://github.com/settings/tokens',
-
-                    target: '_blank',
-
-                    rel: 'noreferrer',
-
-                  }, t('tokenLinkClassic')),
-
-                ),
-
-                h('p', null, t('tokenDocHow2')),
-
-                h('p', null, t('tokenDocWhere')),
-
-              ),
-
-            )
-
-          : null,
+        data && tab === 'plugins' ? h(TokenCard, { t, tokenState, tokenInput, setTokenInput, saveToken, clearingToken, clearToken }) : null,
 
         tab === 'plugins' ? h(FoldersCard, { t, openFolder }) : null,
 

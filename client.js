@@ -14525,6 +14525,56 @@ function SafeModeCard(props) {
 }
 
 
+/* 更新设置卡片 —— 自动更新开关、更新通道切换。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件。
+ */
+function UpdateSettingsCard(props) {
+  const { t, autoUpdate, toggleAutoUpdate, channelState, changeChannel } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('updateSettings')),
+    
+                  ),
+    
+                  h('div', { className: 'uc-perf' },
+    
+                    settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate, toggleAutoUpdate)),
+    
+                    // 正式版 / 开发版官方设置里已经有了，这里只补它没有的那一个：
+                    // 开 = 去内部测试版查，关 = 回到官方默认。同一件事不摆两个入口。
+                    settingRow(t('updateChannel'), t('updateChannelHint'), switchControl(
+    
+                      channelState.value === 'develop',
+    
+                      () => changeChannel(channelState.value === 'develop' ? 'auto' : 'develop'),
+    
+                      channelState.busy,
+    
+                    )),
+    
+                    channelState.error
+    
+                      ? h('p', { className: 'uc-note uc-note-warn' }, channelState.error)
+    
+                      : null,
+    
+                    channelState.value === 'develop'
+    
+                      ? h('p', { className: 'uc-note uc-note-warn' }, t('updateChannelDevelopWarn'))
+    
+                      : null,
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -16762,49 +16812,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
         tab === 'update' ? h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }) : null,
-        tab === 'update'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('updateSettings')),
-
-              ),
-
-              h('div', { className: 'uc-perf' },
-
-                settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate, toggleAutoUpdate)),
-
-                // 正式版 / 开发版官方设置里已经有了，这里只补它没有的那一个：
-                // 开 = 去内部测试版查，关 = 回到官方默认。同一件事不摆两个入口。
-                settingRow(t('updateChannel'), t('updateChannelHint'), switchControl(
-
-                  channelState.value === 'develop',
-
-                  () => changeChannel(channelState.value === 'develop' ? 'auto' : 'develop'),
-
-                  channelState.busy,
-
-                )),
-
-                channelState.error
-
-                  ? h('p', { className: 'uc-note uc-note-warn' }, channelState.error)
-
-                  : null,
-
-                channelState.value === 'develop'
-
-                  ? h('p', { className: 'uc-note uc-note-warn' }, t('updateChannelDevelopWarn'))
-
-                  : null,
-
-              ),
-
-            )
-
-          : null,
+        tab === 'update' ? h(UpdateSettingsCard, { t, autoUpdate, toggleAutoUpdate, channelState, changeChannel }) : null,
 
         tab === 'prompts' ? h(PromptsPanel, { t, locale: loc, settingRow, switchControl }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
 

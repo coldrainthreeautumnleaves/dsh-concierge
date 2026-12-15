@@ -15621,6 +15621,8 @@ function PendingUpdatesCard(props) {
 
               restart: result.application === 'restart-required',
 
+              error: result.ok ? undefined : result.error,
+
             })
 
             if (!result.ok) failed += 1
@@ -18491,11 +18493,13 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
       const failed = isUpdate ? 0 : state.items.filter((item) => !item.ok).length
 
+      // 失败时把原因带上，否则只看到「1 个失败」不知道错在哪
+      const failedReason = state.items.filter((item) => !item.ok && item.error).map((item) => item.error).join('；')
       const detail = isUpdate
 
         ? (state.detail || '')
 
-        : state.items.map((item) => `${item.name} ${item.from}${item.to ? ` → ${item.to}` : ''}`).join(' · ')
+        : state.items.map((item) => `${item.name} ${item.from}${item.to ? ` → ${item.to}` : ''}`).join(' · ') + (failedReason ? ` — ${failedReason}` : '')
 
       const title = isUpdate
 

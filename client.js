@@ -13904,6 +13904,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [npmSpec, setNpmSpec] = React.useState('')
 
       const [installingNpm, setInstallingNpm] = React.useState(false)
+  // npm 安装专用提示。跟页面共用的 notice 分开，否则 GitHub 的错误会串到这张卡片下面。
+  const [npmNotice, setNpmNotice] = React.useState(null)
 
       // 卸载走确认弹窗：原地两步既没说清会丢什么，也没有取消路径
 
@@ -15346,7 +15348,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         setInstallingNpm(true)
 
-        setNotice(null)
+        setNpmNotice(null)
 
         try {
 
@@ -15366,11 +15368,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
             const hint = diagnose(body && body.error)
 
-            setNotice({ kind: 'err', text: hint || (body && body.error) || `HTTP ${response.status}` })
+            setNpmNotice({ kind: 'err', text: hint || (body && body.error) || `HTTP ${response.status}` })
 
           } else {
 
-            setNotice({ kind: 'ok', text: t('installedNpm', { spec: body.spec || spec }) })
+            setNpmNotice({ kind: 'ok', text: t('installedNpm', { spec: body.spec || spec }) })
 
             setNpmSpec('')
 
@@ -15380,7 +15382,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         } catch (error) {
 
-          setNotice({ kind: 'err', text: error && error.message ? error.message : String(error) })
+          setNpmNotice({ kind: 'err', text: error && error.message ? error.message : String(error) })
 
         } finally {
 
@@ -17464,6 +17466,24 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
                 }, installingNpm ? t('installingNpm') : t('installNpm')),
 
               ),
+
+                // 就地结果提示：用户点完按钮就盯着这块，结果必须出现在这里
+                npmNotice
+                  ? h('div', {
+                      className: npmNotice.kind === 'ok' ? 'uc-notice uc-notice-ok uc-notice-inline' : 'uc-notice uc-notice-err uc-notice-inline',
+                      role: npmNotice.kind === 'ok' ? 'status' : 'alert',
+                    },
+                      h('span', null, npmNotice.text),
+                      npmNotice.restart
+                        ? h('button', {
+                            type: 'button',
+                            className: 'uc-btn uc-btn-ghost',
+                            disabled: restarting,
+                            onClick: restartNow,
+                          }, restarting ? t('restarting') : t('restartNow'))
+                        : null,
+                    )
+                  : null,
 
             )
 

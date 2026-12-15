@@ -14575,6 +14575,52 @@ function UpdateSettingsCard(props) {
 }
 
 
+/* 维护卡片 —— 刷新界面 / 重启应用，收在折叠区里。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件。
+ */
+function MaintenanceCard(props) {
+  const { t, reloadUi, restarting, restartNow } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('details', { className: 'uc-disclose' },
+    
+                    h('summary', { className: 'uc-disclose-summary' }, t('maintenanceTitle')),
+    
+                    h('div', { className: 'uc-disclose-body' },
+    
+                      settingRow(t('reloadUi'), t('reloadHint'), h('button', {
+    
+                        type: 'button',
+    
+                        className: 'uc-btn',
+    
+                        onClick: reloadUi,
+    
+                      }, t('reloadUi'))),
+    
+                      settingRow(t('restartApp'), t('restartHint'), h('button', {
+    
+                        type: 'button',
+    
+                        className: 'uc-btn',
+    
+                        disabled: restarting,
+    
+                        onClick: restartNow,
+    
+                      }, restarting ? t('restartingApp') : t('restartApp'))),
+    
+                    ),
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -16858,45 +16904,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 用原生 details/summary：自带展开语义和键盘操作，不用自己写状态。
 
-        tab === 'update'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('details', { className: 'uc-disclose' },
-
-                h('summary', { className: 'uc-disclose-summary' }, t('maintenanceTitle')),
-
-                h('div', { className: 'uc-disclose-body' },
-
-                  settingRow(t('reloadUi'), t('reloadHint'), h('button', {
-
-                    type: 'button',
-
-                    className: 'uc-btn',
-
-                    onClick: reloadUi,
-
-                  }, t('reloadUi'))),
-
-                  settingRow(t('restartApp'), t('restartHint'), h('button', {
-
-                    type: 'button',
-
-                    className: 'uc-btn',
-
-                    disabled: restarting,
-
-                    onClick: restartNow,
-
-                  }, restarting ? t('restartingApp') : t('restartApp'))),
-
-                ),
-
-              ),
-
-            )
-
-          : null,
+        tab === 'update' ? h(MaintenanceCard, { t, reloadUi, restarting, restartNow }) : null,
 
         // 「更新」页只列有更新的那几行；全量列表在「插件」页。
 

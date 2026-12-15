@@ -14,7 +14,7 @@ const lines = src.split("\n");
 
 const components = [
   "NpmInstallCard", "FoldersCard", "TokenCard", "SourcesCard", "PluginsListCard",
-  "SafeModeCard", "UpdateSettingsCard",
+  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard",
 ];
 
 // 模块级 / 全局内置的名字：这些不是 props 也不需要声明

@@ -13881,6 +13881,81 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       ]
     }
 
+/* 「从 npm 安装」卡片。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件 —— 那块巨型函数有 4300 多行、97 个 hooks，
+ * 改任何一处都要在一整个函数里找。
+ *
+ * 它没有自己的状态，全靠 props。这样拆出来可以单独改、单独想。
+ */
+function NpmInstallCard(props) {
+  const { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('installNpm')),
+    
+                  ),
+    
+                  h('div', { className: 'uc-install' },
+    
+                    h('input', {
+    
+                      type: 'text',
+    
+                      value: npmSpec,
+    
+                      placeholder: t('installNpmPlaceholder'),
+    
+                      onChange: (event) => setNpmSpec(event.target.value),
+    
+                      onKeyDown: (event) => {
+    
+                        if (event.key === 'Enter') installNpm()
+    
+                      },
+    
+                    }),
+    
+                    h('button', {
+    
+                      type: 'button',
+    
+                      className: 'uc-btn uc-btn-accent',
+    
+                      disabled: installingNpm || npmSpec.trim() === '',
+    
+                      onClick: installNpm,
+    
+                    }, installingNpm ? t('installingNpm') : t('installNpm')),
+    
+                  ),
+    
+                    // 就地结果提示：用户点完按钮就盯着这块，结果必须出现在这里
+                    npmNotice
+                      ? h('div', {
+                          className: npmNotice.kind === 'ok' ? 'uc-notice uc-notice-ok uc-notice-inline' : 'uc-notice uc-notice-err uc-notice-inline',
+                          role: npmNotice.kind === 'ok' ? 'status' : 'alert',
+                        },
+                          h('span', null, npmNotice.text),
+                          npmNotice.restart
+                            ? h('button', {
+                                type: 'button',
+                                className: 'uc-btn uc-btn-ghost',
+                                disabled: restarting,
+                                onClick: restartNow,
+                              }, restarting ? t('restarting') : t('restartNow'))
+                            : null,
+                        )
+                      : null,
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17455,71 +17530,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        tab === 'plugins'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('installNpm')),
-
-              ),
-
-              h('div', { className: 'uc-install' },
-
-                h('input', {
-
-                  type: 'text',
-
-                  value: npmSpec,
-
-                  placeholder: t('installNpmPlaceholder'),
-
-                  onChange: (event) => setNpmSpec(event.target.value),
-
-                  onKeyDown: (event) => {
-
-                    if (event.key === 'Enter') installNpm()
-
-                  },
-
-                }),
-
-                h('button', {
-
-                  type: 'button',
-
-                  className: 'uc-btn uc-btn-accent',
-
-                  disabled: installingNpm || npmSpec.trim() === '',
-
-                  onClick: installNpm,
-
-                }, installingNpm ? t('installingNpm') : t('installNpm')),
-
-              ),
-
-                // 就地结果提示：用户点完按钮就盯着这块，结果必须出现在这里
-                npmNotice
-                  ? h('div', {
-                      className: npmNotice.kind === 'ok' ? 'uc-notice uc-notice-ok uc-notice-inline' : 'uc-notice uc-notice-err uc-notice-inline',
-                      role: npmNotice.kind === 'ok' ? 'status' : 'alert',
-                    },
-                      h('span', null, npmNotice.text),
-                      npmNotice.restart
-                        ? h('button', {
-                            type: 'button',
-                            className: 'uc-btn uc-btn-ghost',
-                            disabled: restarting,
-                            onClick: restartNow,
-                          }, restarting ? t('restarting') : t('restartNow'))
-                        : null,
-                    )
-                  : null,
-
-            )
-
-          : null,
+        tab === 'plugins' ? h(NpmInstallCard, { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow }) : null,
 
         data && tab === 'plugins'
 

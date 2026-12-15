@@ -14621,6 +14621,70 @@ function MaintenanceCard(props) {
 }
 
 
+/* 待更新列表卡片 —— 更新页只列有更新的那几行。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件。全量列表在「插件」页。
+ */
+function PendingUpdatesCard(props) {
+  const { t, rows, updatable, active, busy, updateOne } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('pendingTitle')),
+    
+                    h('span', { className: 'uc-about-license' }, String(updatable)),
+    
+                  ),
+    
+                  h('div', { className: 'uc-rows' },
+    
+                    rows.filter((row) => row.updateAvailable).map((row) =>
+    
+                      h('div', { key: row.name, className: 'uc-row' },
+    
+                        h('div', { className: 'uc-row-main' },
+    
+                          h('div', { className: 'uc-row-name' }, localizedText(row.title, active) || row.name),
+    
+                          h('div', { className: 'uc-row-pkg' }, row.name),
+    
+                        ),
+    
+                        h('div', { className: 'uc-vers' },
+    
+                          h('span', null, row.version),
+    
+                          h('span', null, '→'),
+    
+                          h('span', { className: 'uc-vers-new' }, row.latest),
+    
+                        ),
+    
+                        h('button', {
+    
+                          type: 'button',
+    
+                          className: 'uc-btn uc-btn-accent',
+    
+                          disabled: busy !== null,
+    
+                          onClick: () => updateOne(row),
+    
+                        }, busy === row.name ? t('updating') : t('update')),
+    
+                      ),
+    
+                    ),
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -16908,63 +16972,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 「更新」页只列有更新的那几行；全量列表在「插件」页。
 
-        data && tab === 'update' && updatable > 0
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('pendingTitle')),
-
-                h('span', { className: 'uc-about-license' }, String(updatable)),
-
-              ),
-
-              h('div', { className: 'uc-rows' },
-
-                rows.filter((row) => row.updateAvailable).map((row) =>
-
-                  h('div', { key: row.name, className: 'uc-row' },
-
-                    h('div', { className: 'uc-row-main' },
-
-                      h('div', { className: 'uc-row-name' }, localizedText(row.title, active) || row.name),
-
-                      h('div', { className: 'uc-row-pkg' }, row.name),
-
-                    ),
-
-                    h('div', { className: 'uc-vers' },
-
-                      h('span', null, row.version),
-
-                      h('span', null, '→'),
-
-                      h('span', { className: 'uc-vers-new' }, row.latest),
-
-                    ),
-
-                    h('button', {
-
-                      type: 'button',
-
-                      className: 'uc-btn uc-btn-accent',
-
-                      disabled: busy !== null,
-
-                      onClick: () => updateOne(row),
-
-                    }, busy === row.name ? t('updating') : t('update')),
-
-                  ),
-
-                ),
-
-              ),
-
-            )
-
-          : null,
+        data && tab === 'update' && updatable > 0 ? h(PendingUpdatesCard, { t, rows, updatable, active, busy, updateOne }) : null,
 
         tab === 'look'
 

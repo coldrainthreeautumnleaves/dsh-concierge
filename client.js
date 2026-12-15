@@ -14120,6 +14120,190 @@ function TokenCard(props) {
 }
 
 
+/* GitHub 来源卡片 —— 添加 GitHub 仓库来源、查看已加来源、安装/移除。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件（177 行）。
+ */
+function SourcesCard(props) {
+  const { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow } = props
+  return (
+              h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('sourcesTitle')),
+    
+                  ),
+    
+                  h('div', { className: 'uc-install' },
+    
+                    h('input', {
+    
+                      type: 'text',
+    
+                      value: gitUrl,
+    
+                      placeholder: t('sourcePlaceholder'),
+    
+                      onChange: (event) => setGitUrl(event.target.value),
+    
+                      onKeyDown: (event) => {
+    
+                        if (event.key === 'Enter') addSource()
+    
+                      },
+    
+                    }),
+    
+                    h('button', {
+    
+                      type: 'button',
+    
+                      className: 'uc-btn uc-btn-accent',
+    
+                      disabled: addingSource || gitUrl.trim() === '',
+    
+                      onClick: addSource,
+    
+                    }, addingSource ? t('adding') : t('addSource')),
+    
+                  ),
+    
+                  Array.isArray(data.sources) && data.sources.length > 0
+    
+                    ? h('div', { className: 'uc-sources' },
+    
+                        data.sources.map((item) => [
+    
+                          h('div', { key: item.repo, className: 'uc-source' },
+    
+                          h('div', { className: 'uc-source-main' },
+    
+                            h('a', {
+    
+                              className: 'uc-source-repo',
+    
+                              href: item.url,
+    
+                              target: '_blank',
+    
+                              rel: 'noreferrer',
+    
+                            }, item.repo),
+    
+                            h('div', { className: 'uc-source-meta' },
+    
+                              item.latest ? `${t('sourceLatest')} ${item.latest}` : t('sourceNoRelease'),
+    
+                              item.installed ? ` · ${t('sourceInstalled')} ${item.installedVersion}` : ` · ${t('sourceNotInstalled')}`,
+    
+                              item.updateAvailable ? h('span', { className: 'uc-tag uc-tag-hot' }, t('sourceHasUpdate')) : null,
+    
+                              item.error ? h('span', { className: 'uc-tag' }, item.error) : null,
+    
+                            ),
+    
+                          ),
+    
+                          h('div', { className: 'uc-source-actions' },
+    
+                            h('button', {
+    
+                              type: 'button',
+    
+                              className: 'uc-btn uc-btn-ghost',
+    
+                              disabled: sourceBusy !== null,
+    
+                              onClick: () => installSource(item),
+    
+                            }, sourceBusy === item.repo ? t('installing') : item.installed ? t('sourceReinstall') : t('sourceInstall')),
+    
+                            h('button', {
+    
+                              type: 'button',
+    
+                              className: 'uc-btn uc-btn-ghost',
+    
+                              onClick: () => loadGuide(item.repo),
+    
+                            }, t('guideButton')),
+    
+                            h('button', {
+    
+                              type: 'button',
+    
+                              className: 'uc-btn uc-btn-ghost',
+    
+                              disabled: Boolean(removingSource), onClick: () => removeSource(item.repo),
+    
+                            }, t('sourceRemove')),
+    
+                          ),
+    
+                        ),
+    
+                        guideRepo === item.repo
+    
+                          ? h('div', { key: `${item.repo}-guide`, className: 'uc-guide' },
+    
+                              guideLoading ? h('div', { className: 'uc-muted' }, t('guideLoading')) : null,
+    
+                              !guideLoading && guideData && guideData.ok && Array.isArray(guideData.steps) && guideData.steps.length > 0
+    
+                                ? h('div', null,
+    
+                                    h('div', { className: 'uc-guide-title' }, t('guideTitle')),
+    
+                                    h('ol', { className: 'uc-guide-steps' },
+    
+                                      guideData.steps.map((step, index) => h('li', { key: index }, step)),
+    
+                                    ),
+    
+                                    h('div', { className: 'uc-guide-actions' },
+    
+                                      h('button', { type: 'button', className: 'uc-btn', disabled: restarting, onClick: restartNow }, t('restartApp')),
+    
+                                      h('a', {
+    
+                                        className: 'uc-btn uc-btn-ghost',
+    
+                                        href: guideData.url,
+    
+                                        target: '_blank',
+    
+                                        rel: 'noreferrer',
+    
+                                      }, t('guideReadme')),
+    
+                                    ),
+    
+                                  )
+    
+                                : null,
+    
+                              !guideLoading && guideData && (!guideData.ok || !Array.isArray(guideData.steps) || guideData.steps.length === 0)
+    
+                                ? h('div', { className: 'uc-muted' }, t('guideEmpty'))
+    
+                                : null,
+    
+                            )
+    
+                          : null,
+    
+                        ]),
+    
+                      )
+    
+                    : h('div', { className: 'uc-muted', style: { padding: '4px 18px 14px' } }, t('sourceEmpty')),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17516,183 +17700,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        data && tab === 'plugins'
-
-          ? h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('sourcesTitle')),
-
-              ),
-
-              h('div', { className: 'uc-install' },
-
-                h('input', {
-
-                  type: 'text',
-
-                  value: gitUrl,
-
-                  placeholder: t('sourcePlaceholder'),
-
-                  onChange: (event) => setGitUrl(event.target.value),
-
-                  onKeyDown: (event) => {
-
-                    if (event.key === 'Enter') addSource()
-
-                  },
-
-                }),
-
-                h('button', {
-
-                  type: 'button',
-
-                  className: 'uc-btn uc-btn-accent',
-
-                  disabled: addingSource || gitUrl.trim() === '',
-
-                  onClick: addSource,
-
-                }, addingSource ? t('adding') : t('addSource')),
-
-              ),
-
-              Array.isArray(data.sources) && data.sources.length > 0
-
-                ? h('div', { className: 'uc-sources' },
-
-                    data.sources.map((item) => [
-
-                      h('div', { key: item.repo, className: 'uc-source' },
-
-                      h('div', { className: 'uc-source-main' },
-
-                        h('a', {
-
-                          className: 'uc-source-repo',
-
-                          href: item.url,
-
-                          target: '_blank',
-
-                          rel: 'noreferrer',
-
-                        }, item.repo),
-
-                        h('div', { className: 'uc-source-meta' },
-
-                          item.latest ? `${t('sourceLatest')} ${item.latest}` : t('sourceNoRelease'),
-
-                          item.installed ? ` · ${t('sourceInstalled')} ${item.installedVersion}` : ` · ${t('sourceNotInstalled')}`,
-
-                          item.updateAvailable ? h('span', { className: 'uc-tag uc-tag-hot' }, t('sourceHasUpdate')) : null,
-
-                          item.error ? h('span', { className: 'uc-tag' }, item.error) : null,
-
-                        ),
-
-                      ),
-
-                      h('div', { className: 'uc-source-actions' },
-
-                        h('button', {
-
-                          type: 'button',
-
-                          className: 'uc-btn uc-btn-ghost',
-
-                          disabled: sourceBusy !== null,
-
-                          onClick: () => installSource(item),
-
-                        }, sourceBusy === item.repo ? t('installing') : item.installed ? t('sourceReinstall') : t('sourceInstall')),
-
-                        h('button', {
-
-                          type: 'button',
-
-                          className: 'uc-btn uc-btn-ghost',
-
-                          onClick: () => loadGuide(item.repo),
-
-                        }, t('guideButton')),
-
-                        h('button', {
-
-                          type: 'button',
-
-                          className: 'uc-btn uc-btn-ghost',
-
-                          disabled: Boolean(removingSource), onClick: () => removeSource(item.repo),
-
-                        }, t('sourceRemove')),
-
-                      ),
-
-                    ),
-
-                    guideRepo === item.repo
-
-                      ? h('div', { key: `${item.repo}-guide`, className: 'uc-guide' },
-
-                          guideLoading ? h('div', { className: 'uc-muted' }, t('guideLoading')) : null,
-
-                          !guideLoading && guideData && guideData.ok && Array.isArray(guideData.steps) && guideData.steps.length > 0
-
-                            ? h('div', null,
-
-                                h('div', { className: 'uc-guide-title' }, t('guideTitle')),
-
-                                h('ol', { className: 'uc-guide-steps' },
-
-                                  guideData.steps.map((step, index) => h('li', { key: index }, step)),
-
-                                ),
-
-                                h('div', { className: 'uc-guide-actions' },
-
-                                  h('button', { type: 'button', className: 'uc-btn', disabled: restarting, onClick: restartNow }, t('restartApp')),
-
-                                  h('a', {
-
-                                    className: 'uc-btn uc-btn-ghost',
-
-                                    href: guideData.url,
-
-                                    target: '_blank',
-
-                                    rel: 'noreferrer',
-
-                                  }, t('guideReadme')),
-
-                                ),
-
-                              )
-
-                            : null,
-
-                          !guideLoading && guideData && (!guideData.ok || !Array.isArray(guideData.steps) || guideData.steps.length === 0)
-
-                            ? h('div', { className: 'uc-muted' }, t('guideEmpty'))
-
-                            : null,
-
-                        )
-
-                      : null,
-
-                    ]),
-
-                  )
-
-                : h('div', { className: 'uc-muted', style: { padding: '4px 18px 14px' } }, t('sourceEmpty')),
-
-            )
-
-          : null,
+        data && tab === 'plugins' ? h(SourcesCard, { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow }) : null,
 
         tab === 'plugins' ? h(NpmInstallCard, { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow }) : null,
 

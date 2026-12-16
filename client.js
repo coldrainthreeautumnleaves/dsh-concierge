@@ -12057,6 +12057,42 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
   min-width: max-content;
   justify-content: center;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   对齐 + 真对称：
+   1) 标签栏之前 width:100% 还带 6px 内边距，总宽比上下卡片多出 12px，只往右溢出 → 左右不齐；
+      改成 border-box，左右边缘与标题卡、内容卡对齐。
+   2) 顶部柔光左右用同一种品牌蓝、同强度；中间只留一层很淡的紫，不再左紫右蓝一轻一重。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.uc-root .uc-tabs {
+  box-sizing: border-box;
+  background:
+    linear-gradient(90deg,
+      color-mix(in srgb, var(--uc-brand) 10%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, #8b5cf6 6%, var(--dsw-alias-settings-card-fill)) 28%,
+      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 50%,
+      color-mix(in srgb, #8b5cf6 6%, var(--dsw-alias-settings-card-fill)) 72%,
+      color-mix(in srgb, var(--uc-brand) 10%, var(--dsw-alias-settings-card-fill)) 100%);
+}
+
+.uc-root .uc-head {
+  background:
+    radial-gradient(65% 170% at 0% 0%, color-mix(in srgb, var(--uc-brand) 15%, transparent) 0%, transparent 60%),
+    radial-gradient(65% 170% at 100% 0%, color-mix(in srgb, var(--uc-brand) 15%, transparent) 0%, transparent 60%),
+    radial-gradient(70% 120% at 50% 0%, color-mix(in srgb, #8b5cf6 7%, transparent) 0%, transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 95%, var(--uc-brand) 5%) 0%, var(--dsw-alias-settings-card-fill) 100%);
+}
+
+.uc-root .uc-hero {
+  background:
+    radial-gradient(55% 150% at 0% 0%, color-mix(in srgb, var(--uc-brand) 10%, transparent) 0%, transparent 62%),
+    radial-gradient(55% 150% at 100% 0%, color-mix(in srgb, var(--uc-brand) 10%, transparent) 0%, transparent 62%),
+    linear-gradient(90deg,
+      color-mix(in srgb, var(--uc-brand) 8%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, #8b5cf6 3%, var(--dsw-alias-settings-card-fill)) 50%,
+      color-mix(in srgb, var(--uc-brand) 8%, var(--dsw-alias-settings-card-fill)) 100%);
+}
 `
 
     // A corner toast, not a centered bar: the centered version covered the

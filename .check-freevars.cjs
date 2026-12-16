@@ -14,7 +14,7 @@ const lines = src.split("\n");
 
 const components = [
   "NpmInstallCard", "FoldersCard", "TokenCard", "SourcesCard", "PluginsListCard",
-  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard", "PendingUpdatesCard", "PaletteCard", "WallpaperEnginePanel",
+  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard", "PendingUpdatesCard", "PaletteCard", "WallpaperEnginePanel", "TyperPanel",
 ];
 
 // 模块级 / 全局内置的名字：这些不是 props 也不需要声明
@@ -30,7 +30,7 @@ const globals = new Set([
   "CSS", "getComputedStyle", "matchMedia", "Intl", "RegExp", "Symbol", "Proxy", "Reflect",
   // 模块级函数（client.js 顶层定义的）
   "settingRow", "switchControl", "renderRow", "ignoreMap", "setIgnore",
-  "relativeTime", "messageOf", "error", "showToast", "t", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate", "dynamicWallpapersAllowed",
+  "relativeTime", "messageOf", "error", "showToast", "t", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate", "dynamicWallpapersAllowed", "typer", "saveTyperPrefs", "typerUpdate",
   "features", "featureOn", "featureUpdate", "featureListeners", "loadFeatures",
   "EXT_TABS", "BASE_TABS", "API", "NS", "CSS", "STYLE",
   // 常见属性名

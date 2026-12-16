@@ -14943,6 +14943,116 @@ function WallpaperEnginePanel(props) {
 }
 
 
+/* 打字机面板 —— 打字机效果开关、节流、速度。
+ *
+ * 从 UpdateCenter 里抽出来的最后一块（98 行）。
+ * 模块级直接用：typer, saveTyperPrefs, typerUpdate, settingRow, switchControl
+ */
+function TyperPanel(props) {
+  const { t, typerSnapshot, setTyperSnapshot, typerSpeedRef, typerSettleTimer } = props
+  return (
+            h('section', { className: 'uc-card' },
+    
+              h('div', { className: 'uc-card-head' },
+    
+                h('div', { className: 'uc-card-title' }, t('typerTitle')),
+    
+              ),
+    
+              h('div', { className: 'uc-perf' },
+    
+                settingRow(t('typerEnabled'), t('typerEnabledHint'), switchControl(typerSnapshot.enabled, () => {
+    
+                  typer.enabled = !typer.enabled
+    
+                  saveTyperPrefs()
+    
+                  typerUpdate()
+    
+                })),
+    
+                settingRow(t('typerThrottle'), t('typerThrottleHint'), switchControl(typerSnapshot.throttle, () => {
+    
+                  typer.throttle = !typer.throttle
+    
+                  saveTyperPrefs()
+    
+                  typerUpdate()
+    
+                })),
+    
+                settingRow(t('typerSpeed'), null,
+    
+                  h('div', { className: 'uc-typer' },
+    
+                    h('input', {
+    
+                    type: 'range',
+    
+                    min: 10,
+    
+                    max: 240,
+    
+                    step: 5,
+    
+                    // 不受控，理由同上面两个滑块：受控的 value 会把圆点按回旧位置，
+                    // 而 key 绑快照值会在拖动中途重建节点、把拖动掐断。
+                    defaultValue: typerSnapshot.speed,
+    
+                    ref: typerSpeedRef,
+    
+                    disabled: !typerSnapshot.enabled,
+    
+                    onChange: (event) => {
+    
+                      const value = Number(event.target.value)
+    
+                      if (!Number.isFinite(value)) return
+    
+                      typer.speed = Math.max(10, Math.min(240, Math.round(value)))
+    
+                      // 数字直接写 DOM，不走 React —— 和另外两个滑块同一个理由：
+                      // setTyperSnapshot 会让 UpdateCenter 整体重算，拖动时一帧一次。
+                      const label = event.currentTarget.parentNode
+                        && event.currentTarget.parentNode.querySelector('.uc-typer-value')
+    
+                      if (label) label.textContent = String(typer.speed)
+    
+                      saveTyperPrefs()
+    
+                      // typerUpdate 只是把新速度推给打字机模块，不碰 React。
+                      typerUpdate()
+    
+                      // 停下来之后再同步 React 快照，让开关等其它依赖 typer 的地方对齐。
+                      if (typerSettleTimer.current !== null) clearTimeout(typerSettleTimer.current)
+    
+                      typerSettleTimer.current = setTimeout(() => {
+    
+                        typerSettleTimer.current = null
+    
+                        setTyperSnapshot({ ...typer })
+    
+                      }, 320)
+    
+                    },
+    
+                  }),
+    
+                    h('span', { className: 'uc-typer-value' }, String(typerSnapshot.speed)),
+    
+                  ),
+    
+                ),
+    
+                h('p', { className: 'uc-perf-hint' }, t('typerHint')),
+    
+              ),
+    
+            )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17794,104 +17904,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
 
 
-        tab === 'look' ? h(FeaturePage, { t, featureKey: 'look', key: 'look-typer' }, h('section', { className: 'uc-card' },
-
-          h('div', { className: 'uc-card-head' },
-
-            h('div', { className: 'uc-card-title' }, t('typerTitle')),
-
-          ),
-
-          h('div', { className: 'uc-perf' },
-
-            settingRow(t('typerEnabled'), t('typerEnabledHint'), switchControl(typerSnapshot.enabled, () => {
-
-              typer.enabled = !typer.enabled
-
-              saveTyperPrefs()
-
-              typerUpdate()
-
-            })),
-
-            settingRow(t('typerThrottle'), t('typerThrottleHint'), switchControl(typerSnapshot.throttle, () => {
-
-              typer.throttle = !typer.throttle
-
-              saveTyperPrefs()
-
-              typerUpdate()
-
-            })),
-
-            settingRow(t('typerSpeed'), null,
-
-              h('div', { className: 'uc-typer' },
-
-                h('input', {
-
-                type: 'range',
-
-                min: 10,
-
-                max: 240,
-
-                step: 5,
-
-                // 不受控，理由同上面两个滑块：受控的 value 会把圆点按回旧位置，
-                // 而 key 绑快照值会在拖动中途重建节点、把拖动掐断。
-                defaultValue: typerSnapshot.speed,
-
-                ref: typerSpeedRef,
-
-                disabled: !typerSnapshot.enabled,
-
-                onChange: (event) => {
-
-                  const value = Number(event.target.value)
-
-                  if (!Number.isFinite(value)) return
-
-                  typer.speed = Math.max(10, Math.min(240, Math.round(value)))
-
-                  // 数字直接写 DOM，不走 React —— 和另外两个滑块同一个理由：
-                  // setTyperSnapshot 会让 UpdateCenter 整体重算，拖动时一帧一次。
-                  const label = event.currentTarget.parentNode
-                    && event.currentTarget.parentNode.querySelector('.uc-typer-value')
-
-                  if (label) label.textContent = String(typer.speed)
-
-                  saveTyperPrefs()
-
-                  // typerUpdate 只是把新速度推给打字机模块，不碰 React。
-                  typerUpdate()
-
-                  // 停下来之后再同步 React 快照，让开关等其它依赖 typer 的地方对齐。
-                  if (typerSettleTimer.current !== null) clearTimeout(typerSettleTimer.current)
-
-                  typerSettleTimer.current = setTimeout(() => {
-
-                    typerSettleTimer.current = null
-
-                    setTyperSnapshot({ ...typer })
-
-                  }, 320)
-
-                },
-
-              }),
-
-                h('span', { className: 'uc-typer-value' }, String(typerSnapshot.speed)),
-
-              ),
-
-            ),
-
-            h('p', { className: 'uc-perf-hint' }, t('typerHint')),
-
-          ),
-
-        )) : null,
+        tab === 'look' ? h(FeaturePage, { t, featureKey: 'look', key: 'look-typer' }, h(TyperPanel, { t, typerSnapshot, setTyperSnapshot, typerSpeedRef, typerSettleTimer })) : null,
 
 
 

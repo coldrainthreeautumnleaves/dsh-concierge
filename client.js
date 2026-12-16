@@ -15738,6 +15738,86 @@ function UpdateHero(props) {
 }
 
 
+/* 卸载确认弹窗 —— 不可逆操作，说清会丢什么，默认焦点在「取消」。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件（71 行）。
+ */
+function UninstallDialog(props) {
+  const { t, uninstallTarget, setUninstallTarget, cancelRef, busy, uninstallRow } = props
+  return (
+              h('div', {
+    
+                  className: 'uc-modal-mask',
+    
+                  onClick: (event) => {
+    
+                    if (event.target === event.currentTarget) setUninstallTarget(null)
+    
+                  },
+    
+                },
+    
+                  h('div', {
+    
+                    className: 'uc-modal',
+    
+                    role: 'alertdialog',
+    
+                    'aria-modal': 'true',
+    
+                    'aria-labelledby': 'uc-uninstall-title',
+    
+                    'aria-describedby': 'uc-uninstall-body',
+    
+                    onKeyDown: (event) => {
+    
+                      if (event.key === 'Escape') setUninstallTarget(null)
+    
+                    },
+    
+                  },
+    
+                    h('div', { className: 'uc-modal-title', id: 'uc-uninstall-title' },
+    
+                      t('uninstallTitle', { name: uninstallTarget.name })),
+    
+                    h('div', { className: 'uc-modal-body', id: 'uc-uninstall-body' }, t('uninstallBody')),
+    
+                    h('div', { className: 'uc-modal-actions' },
+    
+                      h('button', {
+    
+                        type: 'button',
+    
+                        className: 'uc-btn',
+    
+                        ref: cancelRef,
+    
+                        onClick: () => setUninstallTarget(null),
+    
+                      }, t('cancel')),
+    
+                      h('button', {
+    
+                        type: 'button',
+    
+                        className: 'uc-btn uc-btn-danger-solid',
+    
+                        disabled: busy !== null,
+    
+                        onClick: () => uninstallRow(uninstallTarget),
+    
+                      }, t('uninstallConfirm')),
+    
+                    ),
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17953,79 +18033,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 之前是原地两步（点一下变「确认卸载？」），既没说明后果，也没有取消路径。
 
-        uninstallTarget
-
-          ? h('div', {
-
-              className: 'uc-modal-mask',
-
-              onClick: (event) => {
-
-                if (event.target === event.currentTarget) setUninstallTarget(null)
-
-              },
-
-            },
-
-              h('div', {
-
-                className: 'uc-modal',
-
-                role: 'alertdialog',
-
-                'aria-modal': 'true',
-
-                'aria-labelledby': 'uc-uninstall-title',
-
-                'aria-describedby': 'uc-uninstall-body',
-
-                onKeyDown: (event) => {
-
-                  if (event.key === 'Escape') setUninstallTarget(null)
-
-                },
-
-              },
-
-                h('div', { className: 'uc-modal-title', id: 'uc-uninstall-title' },
-
-                  t('uninstallTitle', { name: uninstallTarget.name })),
-
-                h('div', { className: 'uc-modal-body', id: 'uc-uninstall-body' }, t('uninstallBody')),
-
-                h('div', { className: 'uc-modal-actions' },
-
-                  h('button', {
-
-                    type: 'button',
-
-                    className: 'uc-btn',
-
-                    ref: cancelRef,
-
-                    onClick: () => setUninstallTarget(null),
-
-                  }, t('cancel')),
-
-                  h('button', {
-
-                    type: 'button',
-
-                    className: 'uc-btn uc-btn-danger-solid',
-
-                    disabled: busy !== null,
-
-                    onClick: () => uninstallRow(uninstallTarget),
-
-                  }, t('uninstallConfirm')),
-
-                ),
-
-              ),
-
-            )
-
-          : null,
+        uninstallTarget ? h(UninstallDialog, { t, uninstallTarget, setUninstallTarget, cancelRef, busy, uninstallRow }) : null,
 
         // 恢复全部默认设置：破坏性但可重建，说明里只列会被清掉的项
 

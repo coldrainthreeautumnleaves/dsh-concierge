@@ -15053,6 +15053,538 @@ function TyperPanel(props) {
 }
 
 
+/* 外观面板 —— 整个 look 标签页的内容（516 行）。
+ *
+ * 从 UpdateCenter 里抽出来的最大一块：外观偏好、皮肤、品牌、调色板、
+ * 字体、玻璃设置、壁纸、透明度、窗口。
+ *
+ * 18 个 props 都是从 UpdateCenter 里传进来的状态。
+ * 模块级直接用：settingRow, switchControl, look, saveLookPrefs, applyLook,
+ *   lookUpdate, applyGrain, scheduleLookSave, scheduleFullLookApply, brand,
+ *   palette, PaletteCard, LOOK_FONT_STEPS, isGlassSkin, transparency,
+ *   applyTransparencyOnly, squareWindow, applyWindowCorners, edgeGlass, wall,
+ *   wallDynamic, applyWallpaper, WallpaperEnginePanel
+ */
+function LookPanel(props) {
+  const { t, lookSnapshot, grainRef, colorRefs, transparencyRef, wallDraft, setWallDraft, applyWallDraft, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, applyWe, fmtBytes } = props
+  return (
+              h(FeaturePage, { t, featureKey: 'look', key: 'look-page' }, h('section', { className: 'uc-card' },
+    
+                  h('div', { className: 'uc-card-head' },
+    
+                    h('div', { className: 'uc-card-title' }, t('lookTitle')),
+    
+                  ),
+    
+                  h('div', { className: 'uc-perf' },
+    
+                    // 这一行原来还有一个「外观」开关，和页面顶部那个总开关是同一件事的
+    
+                    // 两个入口，状态还会分叉。现在只留顶部那一个，见 syncLookEnabled()。
+    
+                    settingRow(t('lookPreference'), null,
+    
+                      h('select', {
+    
+                        className: 'uc-select',
+    
+                        value: lookSnapshot.preference,
+    
+                        disabled: !lookSnapshot.enabled,
+    
+                        onChange: (event) => {
+    
+                          look.preference = event.target.value
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        },
+    
+                      },
+    
+                        h('option', { value: 'system' }, t('lookPreferenceSystem')),
+    
+                        h('option', { value: 'light' }, t('lookPreferenceLight')),
+    
+                        h('option', { value: 'dark' }, t('lookPreferenceDark')),
+    
+                      )),
+    
+                    settingRow(t('lookSkin'), null,
+    
+                      h('select', {
+    
+                        className: 'uc-select',
+    
+                        value: lookSnapshot.skin,
+    
+                        disabled: !lookSnapshot.enabled,
+    
+                        onChange: (event) => {
+    
+                          look.skin = event.target.value
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        },
+    
+                      },
+    
+                        h('option', { value: 'glass' }, t('lookSkinGlass')),
+    
+                        h('option', { value: 'native' }, t('lookSkinNative')),
+    
+                      )),
+    
+                    lookSnapshot.skin === 'glass'
+    
+                      ? settingRow(t('lookGrain'), null,
+    
+                          h('div', { className: 'uc-typer' },
+    
+                            h('input', {
+    
+                              type: 'range',
+    
+                              min: 0,
+    
+                              max: 60,
+    
+                              step: 1,
+    
+                              // 不受控，理由同透明度那条：受控的 value 会把圆点按回旧位置，
+                              // 而 key 绑快照值会在拖动中途重建节点、把拖动掐断。
+                              defaultValue: Math.round((lookSnapshot.grain || 0) * 100),
+    
+                              ref: grainRef,
+    
+                              disabled: !lookSnapshot.enabled,
+    
+                              onChange: (event) => {
+    
+                                const value = Number(event.target.value)
+    
+                                if (!Number.isFinite(value)) return
+    
+                                applyGrain(Math.round(value) / 100)
+    
+                                // 数字直接写 DOM，理由同透明度那条：setLookSnapshot 会让
+                                // UpdateCenter 那四千多行整体重算，一帧一次就是拖动卡顿。
+                                const label = event.currentTarget.parentNode
+                                  && event.currentTarget.parentNode.querySelector('.uc-typer-value')
+    
+                                if (label) label.textContent = `${Math.round(look.grain * 100)}%`
+    
+                                scheduleLookSave()
+    
+                                // 停下来之后补一次完整应用并同步 React。
+                                scheduleFullLookApply()
+    
+                              },
+    
+                            }),
+    
+                            h('span', { className: 'uc-typer-value' }, `${Math.round((lookSnapshot.grain || 0) * 100)}%`),
+    
+                          ))
+    
+                      : null,
+    
+                    settingRow(t('lookBrand'), null,
+    
+                      h('select', {
+    
+                        className: 'uc-select',
+    
+                        value: lookSnapshot.brand,
+    
+                        disabled: !lookSnapshot.enabled,
+    
+                        onChange: (event) => {
+    
+                          look.brand = event.target.value
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        },
+    
+                      },
+    
+                        h('option', { value: 'default' }, t('lookBrandDefault')),
+    
+                        h('option', { value: 'indigo' }, t('lookBrandIndigo')),
+    
+                        h('option', { value: 'violet' }, t('lookBrandViolet')),
+    
+                        h('option', { value: 'green' }, t('lookBrandGreen')),
+    
+                        h('option', { value: 'amber' }, t('lookBrandAmber')),
+    
+                      )),
+    
+                    settingRow(t('lookPalette'), t('lookPaletteHint'),
+    
+                      h('select', {
+    
+                        className: 'uc-select',
+    
+                        value: lookSnapshot.palette,
+    
+                        disabled: !lookSnapshot.enabled,
+    
+                        onChange: (event) => {
+    
+                          look.palette = event.target.value
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        },
+    
+                      },
+    
+                        h('option', { value: 'default' }, t('lookPaletteDefault')),
+    
+                        h('option', { value: 'sunset' }, t('lookPaletteSunset')),
+    
+                        h('option', { value: 'custom' }, t('lookPaletteCustom')),
+    
+                      )),
+    
+                    h(PaletteCard, { t, look, lookSnapshot, colorRefs }),
+    
+                    settingRow(t('lookFont'), null,
+    
+                      h('select', {
+    
+                        className: 'uc-select',
+    
+                        value: String(lookSnapshot.fontStep),
+    
+                        disabled: !lookSnapshot.enabled,
+    
+                        onChange: (event) => {
+    
+                          const value = Number(event.target.value)
+    
+                          if (!LOOK_FONT_STEPS.includes(value)) return
+    
+                          look.fontStep = value
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        },
+    
+                      },
+    
+                        h('option', { value: '-1' }, t('lookFontSmall')),
+    
+                        h('option', { value: '0' }, t('lookFontStandard')),
+    
+                        h('option', { value: '1' }, t('lookFontLarge')),
+    
+                      )),
+    
+                    settingRow(t('lookCodeFont'), null,
+    
+                      h('select', {
+    
+                        className: 'uc-select',
+    
+                        value: lookSnapshot.codeFont,
+    
+                        disabled: !lookSnapshot.enabled,
+    
+                        onChange: (event) => {
+    
+                          look.codeFont = event.target.value
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        },
+    
+                      },
+    
+                        h('option', { value: 'default' }, t('lookCodeFontDefault')),
+    
+                        h('option', { value: 'consolas' }, 'Cascadia / Consolas'),
+    
+                        h('option', { value: 'jetbrains' }, 'JetBrains Mono'),
+    
+                        h('option', { value: 'fira' }, 'Fira Code'),
+    
+                      )),
+    
+                    isGlassSkin(lookSnapshot.skin)
+    
+                      ? settingRow(t('lookTransparency'), null,
+    
+                          h('div', { className: 'uc-typer' },
+    
+                            h('input', {
+    
+                              type: 'range',
+    
+                              min: 0,
+    
+                              max: 100,
+    
+                              step: 1,
+    
+                              // 不受控：defaultValue 只在挂载时读一次，之后由浏览器自己管。
+                              //
+                              // 受控的 value 每次渲染都会把圆点按回旧快照（拖动时我们不更新
+                              // React 状态），所以必须是 defaultValue。
+                              //
+                              // 但**不能**再给 key 绑快照值：key 一变 React 就销毁重建这个
+                              // input，拖动正进行到一半被掐断 —— 表现就是「只能往一侧拉」。
+                              // 外部改动（载入存档、恢复默认）改由下面的 useEffect 用 ref
+                              // 直接写 .value 同步，不重建节点。
+                              defaultValue: lookSnapshot.transparency,
+    
+                              ref: transparencyRef,
+    
+                              disabled: !lookSnapshot.enabled,
+    
+                              onChange: (event) => {
+    
+                                const value = Number(event.target.value)
+    
+                                if (!Number.isFinite(value)) return
+    
+                                look.transparency = Math.max(0, Math.min(100, Math.round(value)))
+    
+                                // 拖动中只改「透明度」真正影响的那两个值，不跑 applyLook。
+                                //
+                                // applyLook 里有 overrideTokens、applyThemePreference、
+                                // applyFontStep、applyCodeFont、重建壁纸层 —— 一帧跑一遍
+                                // 就是拖动卡顿的来源。而透明度其实只影响：
+                                //   ① --dsh-solid-alpha 这个 CSS 变量
+                                //   ② glassTokens() 算出来的那组半透明 token
+                                // 下面这个轻量函数只做这两件事。
+                                applyTransparencyOnly()
+    
+                                // 数字直接写 DOM，不走 React。
+                                //
+                                // 这是拖动卡顿的真正原因：UpdateCenter 一个函数有四千多行，
+                                // 五个页签的 JSX 全写在里面。任何一次 setLookSnapshot 都会
+                                // 让整棵子树重算 —— 哪怕当前只显示外观页，插件页、提示词页、
+                                // 性能页的节点也都在重新构建。一帧一次，拖一下就卡一下。
+                                //
+                                // 拖动期间只改这个 <span> 的文字，React 完全不介入；
+                                // 停下来之后 scheduleFullLookApply 会跑一次完整应用，
+                                // 那时 setLookSnapshot 才同步一次，React 和 DOM 重新对齐。
+                                const label = event.currentTarget.parentNode
+                                  && event.currentTarget.parentNode.querySelector('.uc-typer-value')
+    
+                                if (label) label.textContent = `${look.transparency}%`
+    
+                                scheduleLookSave()
+    
+                                // 兜底收尾：拖动停下来 320ms 后跑一次完整 applyLook。
+                                //
+                                // 不能只靠 onPointerUp —— 鼠标拖出滑块范围再松手时那个事件
+                                // 不一定会到，漏掉就一直是「轻量版」的状态：token 对了，
+                                // 但壁纸、字号、边角玻璃没跟上。
+                                scheduleFullLookApply()
+    
+                              },
+    
+                            }),
+    
+                            h('span', { className: 'uc-typer-value' }, `${lookSnapshot.transparency}%`),
+    
+                          ))
+    
+                      : null,
+    
+                    isGlassSkin(lookSnapshot.skin)
+    
+                      ? settingRow(t('lookSquareWindow'), t('lookSquareWindowHint'), switchControl(lookSnapshot.squareWindow, () => {
+    
+                          // 总开关关着时这一行是灰的，但点下去仍然会走到这里 —— 直接不动。
+    
+                          if (!look.enabled) return
+    
+                          look.squareWindow = !look.squareWindow
+    
+                          saveLookPrefs()
+    
+                          applyWindowCorners(true)
+    
+                          lookUpdate()
+    
+                        }, !lookSnapshot.enabled))
+    
+                      : null,
+    
+                    lookSnapshot.skin === 'glass'
+    
+                      ? settingRow(t('lookEdgeGlass'), t('lookEdgeGlassHint'), switchControl(lookSnapshot.edgeGlass, () => {
+    
+                          if (!look.enabled) return
+    
+                          look.edgeGlass = !look.edgeGlass
+    
+                          saveLookPrefs()
+    
+                          applyLook()
+    
+                          lookUpdate()
+    
+                        }, !lookSnapshot.enabled))
+    
+                      : null,
+    
+                    lookSnapshot.skin === 'glass'
+    
+                      ? settingRow(t('lookWall'), lookSnapshot.wall.mode === 'video' ? t('lookWallVideoHint') : lookSnapshot.wall.mode === 'scene' ? t('lookWallSceneHint') : null,
+    
+                          h('select', {
+    
+                            className: 'uc-select',
+    
+                            value: lookSnapshot.wall.mode,
+    
+                            disabled: !lookSnapshot.enabled,
+    
+                            onChange: (event) => {
+    
+                              look.wall = { ...look.wall, mode: event.target.value }
+    
+                              saveLookPrefs()
+    
+                              applyLook()
+    
+                              lookUpdate()
+    
+                            },
+    
+                          },
+    
+                            h('option', { value: 'preset' }, t('lookWallPreset')),
+    
+                            h('option', { value: 'image' }, t('lookWallImage')),
+    
+                            h('option', { value: 'video' }, t('lookWallVideo')),
+    
+                            lookSnapshot.wall.mode === 'scene' ? h('option', { value: 'scene' }, t('lookWallScene')) : null,
+    
+                          ))
+    
+                      : null,
+    
+                    lookSnapshot.skin === 'glass'
+    
+                      ? settingRow(t('lookWallDynamic'), t('lookWallDynamicHint'),
+    
+                          h('select', {
+    
+                            className: 'uc-select',
+    
+                            value: lookSnapshot.wallDynamic || 'auto',
+    
+                            disabled: !lookSnapshot.enabled,
+    
+                            onChange: (event) => {
+    
+                              look.wallDynamic = event.target.value
+    
+                              saveLookPrefs()
+    
+                              applyLook()
+    
+                              applyWallpaper()
+    
+                              lookUpdate()
+    
+                            },
+    
+                          },
+    
+                            h('option', { value: 'auto' }, t('lookWallDynamicAuto')),
+    
+                            h('option', { value: 'on' }, t('lookWallDynamicOn')),
+    
+                            h('option', { value: 'off' }, t('lookWallDynamicOff')),
+    
+                          ))
+    
+                      : null,
+    
+                    lookSnapshot.skin === 'glass' && lookSnapshot.wall.mode !== 'preset'
+    
+                      ? h('div', { className: 'uc-install' },
+    
+                          h('input', {
+    
+                            type: 'text',
+    
+                            value: wallDraft,
+    
+                            placeholder: t('lookWallPlaceholder'),
+    
+                            onChange: (event) => setWallDraft(event.target.value),
+    
+                            // 失去焦点就生效，不用再点按钮。
+                            // 「应用背景」那颗按钮是多余的：输入框回车、或者选完文件，
+                            // 路径本来就已经确定，再让人点一次只是多一步。
+                            onBlur: () => {
+                              if (wallDraft.trim() && wallDraft.trim() !== String((look.wall && look.wall.src) || '')) applyWallDraft()
+                            },
+    
+                            onKeyDown: (event) => {
+    
+                              if (event.key === 'Enter') {
+                                event.preventDefault()
+                                applyWallDraft()
+                                event.currentTarget.blur()
+                              }
+    
+                            },
+    
+                          }),
+    
+                        )
+    
+                      : null,
+    
+                    // Wallpaper Engine：只在玻璃皮肤下有意义，和上面同一条条件
+    
+                    lookSnapshot.skin === 'glass' ? h(WallpaperEnginePanel, { t, look, lookSnapshot, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, wallDraft, setWallDraft, applyWallDraft, applyWe, fmtBytes }) : null,
+    
+                    h('p', { className: 'uc-perf-hint' }, t('lookHint')),
+    
+                  ),
+    
+                ))
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17355,523 +17887,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        tab === 'look'
-
-          ? h(FeaturePage, { t, featureKey: 'look', key: 'look-page' }, h('section', { className: 'uc-card' },
-
-              h('div', { className: 'uc-card-head' },
-
-                h('div', { className: 'uc-card-title' }, t('lookTitle')),
-
-              ),
-
-              h('div', { className: 'uc-perf' },
-
-                // 这一行原来还有一个「外观」开关，和页面顶部那个总开关是同一件事的
-
-                // 两个入口，状态还会分叉。现在只留顶部那一个，见 syncLookEnabled()。
-
-                settingRow(t('lookPreference'), null,
-
-                  h('select', {
-
-                    className: 'uc-select',
-
-                    value: lookSnapshot.preference,
-
-                    disabled: !lookSnapshot.enabled,
-
-                    onChange: (event) => {
-
-                      look.preference = event.target.value
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    },
-
-                  },
-
-                    h('option', { value: 'system' }, t('lookPreferenceSystem')),
-
-                    h('option', { value: 'light' }, t('lookPreferenceLight')),
-
-                    h('option', { value: 'dark' }, t('lookPreferenceDark')),
-
-                  )),
-
-                settingRow(t('lookSkin'), null,
-
-                  h('select', {
-
-                    className: 'uc-select',
-
-                    value: lookSnapshot.skin,
-
-                    disabled: !lookSnapshot.enabled,
-
-                    onChange: (event) => {
-
-                      look.skin = event.target.value
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    },
-
-                  },
-
-                    h('option', { value: 'glass' }, t('lookSkinGlass')),
-
-                    h('option', { value: 'native' }, t('lookSkinNative')),
-
-                  )),
-
-                lookSnapshot.skin === 'glass'
-
-                  ? settingRow(t('lookGrain'), null,
-
-                      h('div', { className: 'uc-typer' },
-
-                        h('input', {
-
-                          type: 'range',
-
-                          min: 0,
-
-                          max: 60,
-
-                          step: 1,
-
-                          // 不受控，理由同透明度那条：受控的 value 会把圆点按回旧位置，
-                          // 而 key 绑快照值会在拖动中途重建节点、把拖动掐断。
-                          defaultValue: Math.round((lookSnapshot.grain || 0) * 100),
-
-                          ref: grainRef,
-
-                          disabled: !lookSnapshot.enabled,
-
-                          onChange: (event) => {
-
-                            const value = Number(event.target.value)
-
-                            if (!Number.isFinite(value)) return
-
-                            applyGrain(Math.round(value) / 100)
-
-                            // 数字直接写 DOM，理由同透明度那条：setLookSnapshot 会让
-                            // UpdateCenter 那四千多行整体重算，一帧一次就是拖动卡顿。
-                            const label = event.currentTarget.parentNode
-                              && event.currentTarget.parentNode.querySelector('.uc-typer-value')
-
-                            if (label) label.textContent = `${Math.round(look.grain * 100)}%`
-
-                            scheduleLookSave()
-
-                            // 停下来之后补一次完整应用并同步 React。
-                            scheduleFullLookApply()
-
-                          },
-
-                        }),
-
-                        h('span', { className: 'uc-typer-value' }, `${Math.round((lookSnapshot.grain || 0) * 100)}%`),
-
-                      ))
-
-                  : null,
-
-                settingRow(t('lookBrand'), null,
-
-                  h('select', {
-
-                    className: 'uc-select',
-
-                    value: lookSnapshot.brand,
-
-                    disabled: !lookSnapshot.enabled,
-
-                    onChange: (event) => {
-
-                      look.brand = event.target.value
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    },
-
-                  },
-
-                    h('option', { value: 'default' }, t('lookBrandDefault')),
-
-                    h('option', { value: 'indigo' }, t('lookBrandIndigo')),
-
-                    h('option', { value: 'violet' }, t('lookBrandViolet')),
-
-                    h('option', { value: 'green' }, t('lookBrandGreen')),
-
-                    h('option', { value: 'amber' }, t('lookBrandAmber')),
-
-                  )),
-
-                settingRow(t('lookPalette'), t('lookPaletteHint'),
-
-                  h('select', {
-
-                    className: 'uc-select',
-
-                    value: lookSnapshot.palette,
-
-                    disabled: !lookSnapshot.enabled,
-
-                    onChange: (event) => {
-
-                      look.palette = event.target.value
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    },
-
-                  },
-
-                    h('option', { value: 'default' }, t('lookPaletteDefault')),
-
-                    h('option', { value: 'sunset' }, t('lookPaletteSunset')),
-
-                    h('option', { value: 'custom' }, t('lookPaletteCustom')),
-
-                  )),
-
-                h(PaletteCard, { t, look, lookSnapshot, colorRefs }),
-
-                settingRow(t('lookFont'), null,
-
-                  h('select', {
-
-                    className: 'uc-select',
-
-                    value: String(lookSnapshot.fontStep),
-
-                    disabled: !lookSnapshot.enabled,
-
-                    onChange: (event) => {
-
-                      const value = Number(event.target.value)
-
-                      if (!LOOK_FONT_STEPS.includes(value)) return
-
-                      look.fontStep = value
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    },
-
-                  },
-
-                    h('option', { value: '-1' }, t('lookFontSmall')),
-
-                    h('option', { value: '0' }, t('lookFontStandard')),
-
-                    h('option', { value: '1' }, t('lookFontLarge')),
-
-                  )),
-
-                settingRow(t('lookCodeFont'), null,
-
-                  h('select', {
-
-                    className: 'uc-select',
-
-                    value: lookSnapshot.codeFont,
-
-                    disabled: !lookSnapshot.enabled,
-
-                    onChange: (event) => {
-
-                      look.codeFont = event.target.value
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    },
-
-                  },
-
-                    h('option', { value: 'default' }, t('lookCodeFontDefault')),
-
-                    h('option', { value: 'consolas' }, 'Cascadia / Consolas'),
-
-                    h('option', { value: 'jetbrains' }, 'JetBrains Mono'),
-
-                    h('option', { value: 'fira' }, 'Fira Code'),
-
-                  )),
-
-                isGlassSkin(lookSnapshot.skin)
-
-                  ? settingRow(t('lookTransparency'), null,
-
-                      h('div', { className: 'uc-typer' },
-
-                        h('input', {
-
-                          type: 'range',
-
-                          min: 0,
-
-                          max: 100,
-
-                          step: 1,
-
-                          // 不受控：defaultValue 只在挂载时读一次，之后由浏览器自己管。
-                          //
-                          // 受控的 value 每次渲染都会把圆点按回旧快照（拖动时我们不更新
-                          // React 状态），所以必须是 defaultValue。
-                          //
-                          // 但**不能**再给 key 绑快照值：key 一变 React 就销毁重建这个
-                          // input，拖动正进行到一半被掐断 —— 表现就是「只能往一侧拉」。
-                          // 外部改动（载入存档、恢复默认）改由下面的 useEffect 用 ref
-                          // 直接写 .value 同步，不重建节点。
-                          defaultValue: lookSnapshot.transparency,
-
-                          ref: transparencyRef,
-
-                          disabled: !lookSnapshot.enabled,
-
-                          onChange: (event) => {
-
-                            const value = Number(event.target.value)
-
-                            if (!Number.isFinite(value)) return
-
-                            look.transparency = Math.max(0, Math.min(100, Math.round(value)))
-
-                            // 拖动中只改「透明度」真正影响的那两个值，不跑 applyLook。
-                            //
-                            // applyLook 里有 overrideTokens、applyThemePreference、
-                            // applyFontStep、applyCodeFont、重建壁纸层 —— 一帧跑一遍
-                            // 就是拖动卡顿的来源。而透明度其实只影响：
-                            //   ① --dsh-solid-alpha 这个 CSS 变量
-                            //   ② glassTokens() 算出来的那组半透明 token
-                            // 下面这个轻量函数只做这两件事。
-                            applyTransparencyOnly()
-
-                            // 数字直接写 DOM，不走 React。
-                            //
-                            // 这是拖动卡顿的真正原因：UpdateCenter 一个函数有四千多行，
-                            // 五个页签的 JSX 全写在里面。任何一次 setLookSnapshot 都会
-                            // 让整棵子树重算 —— 哪怕当前只显示外观页，插件页、提示词页、
-                            // 性能页的节点也都在重新构建。一帧一次，拖一下就卡一下。
-                            //
-                            // 拖动期间只改这个 <span> 的文字，React 完全不介入；
-                            // 停下来之后 scheduleFullLookApply 会跑一次完整应用，
-                            // 那时 setLookSnapshot 才同步一次，React 和 DOM 重新对齐。
-                            const label = event.currentTarget.parentNode
-                              && event.currentTarget.parentNode.querySelector('.uc-typer-value')
-
-                            if (label) label.textContent = `${look.transparency}%`
-
-                            scheduleLookSave()
-
-                            // 兜底收尾：拖动停下来 320ms 后跑一次完整 applyLook。
-                            //
-                            // 不能只靠 onPointerUp —— 鼠标拖出滑块范围再松手时那个事件
-                            // 不一定会到，漏掉就一直是「轻量版」的状态：token 对了，
-                            // 但壁纸、字号、边角玻璃没跟上。
-                            scheduleFullLookApply()
-
-                          },
-
-                        }),
-
-                        h('span', { className: 'uc-typer-value' }, `${lookSnapshot.transparency}%`),
-
-                      ))
-
-                  : null,
-
-                isGlassSkin(lookSnapshot.skin)
-
-                  ? settingRow(t('lookSquareWindow'), t('lookSquareWindowHint'), switchControl(lookSnapshot.squareWindow, () => {
-
-                      // 总开关关着时这一行是灰的，但点下去仍然会走到这里 —— 直接不动。
-
-                      if (!look.enabled) return
-
-                      look.squareWindow = !look.squareWindow
-
-                      saveLookPrefs()
-
-                      applyWindowCorners(true)
-
-                      lookUpdate()
-
-                    }, !lookSnapshot.enabled))
-
-                  : null,
-
-                lookSnapshot.skin === 'glass'
-
-                  ? settingRow(t('lookEdgeGlass'), t('lookEdgeGlassHint'), switchControl(lookSnapshot.edgeGlass, () => {
-
-                      if (!look.enabled) return
-
-                      look.edgeGlass = !look.edgeGlass
-
-                      saveLookPrefs()
-
-                      applyLook()
-
-                      lookUpdate()
-
-                    }, !lookSnapshot.enabled))
-
-                  : null,
-
-                lookSnapshot.skin === 'glass'
-
-                  ? settingRow(t('lookWall'), lookSnapshot.wall.mode === 'video' ? t('lookWallVideoHint') : lookSnapshot.wall.mode === 'scene' ? t('lookWallSceneHint') : null,
-
-                      h('select', {
-
-                        className: 'uc-select',
-
-                        value: lookSnapshot.wall.mode,
-
-                        disabled: !lookSnapshot.enabled,
-
-                        onChange: (event) => {
-
-                          look.wall = { ...look.wall, mode: event.target.value }
-
-                          saveLookPrefs()
-
-                          applyLook()
-
-                          lookUpdate()
-
-                        },
-
-                      },
-
-                        h('option', { value: 'preset' }, t('lookWallPreset')),
-
-                        h('option', { value: 'image' }, t('lookWallImage')),
-
-                        h('option', { value: 'video' }, t('lookWallVideo')),
-
-                        lookSnapshot.wall.mode === 'scene' ? h('option', { value: 'scene' }, t('lookWallScene')) : null,
-
-                      ))
-
-                  : null,
-
-                lookSnapshot.skin === 'glass'
-
-                  ? settingRow(t('lookWallDynamic'), t('lookWallDynamicHint'),
-
-                      h('select', {
-
-                        className: 'uc-select',
-
-                        value: lookSnapshot.wallDynamic || 'auto',
-
-                        disabled: !lookSnapshot.enabled,
-
-                        onChange: (event) => {
-
-                          look.wallDynamic = event.target.value
-
-                          saveLookPrefs()
-
-                          applyLook()
-
-                          applyWallpaper()
-
-                          lookUpdate()
-
-                        },
-
-                      },
-
-                        h('option', { value: 'auto' }, t('lookWallDynamicAuto')),
-
-                        h('option', { value: 'on' }, t('lookWallDynamicOn')),
-
-                        h('option', { value: 'off' }, t('lookWallDynamicOff')),
-
-                      ))
-
-                  : null,
-
-                lookSnapshot.skin === 'glass' && lookSnapshot.wall.mode !== 'preset'
-
-                  ? h('div', { className: 'uc-install' },
-
-                      h('input', {
-
-                        type: 'text',
-
-                        value: wallDraft,
-
-                        placeholder: t('lookWallPlaceholder'),
-
-                        onChange: (event) => setWallDraft(event.target.value),
-
-                        // 失去焦点就生效，不用再点按钮。
-                        // 「应用背景」那颗按钮是多余的：输入框回车、或者选完文件，
-                        // 路径本来就已经确定，再让人点一次只是多一步。
-                        onBlur: () => {
-                          if (wallDraft.trim() && wallDraft.trim() !== String((look.wall && look.wall.src) || '')) applyWallDraft()
-                        },
-
-                        onKeyDown: (event) => {
-
-                          if (event.key === 'Enter') {
-                            event.preventDefault()
-                            applyWallDraft()
-                            event.currentTarget.blur()
-                          }
-
-                        },
-
-                      }),
-
-                    )
-
-                  : null,
-
-                // Wallpaper Engine：只在玻璃皮肤下有意义，和上面同一条条件
-
-                lookSnapshot.skin === 'glass' ? h(WallpaperEnginePanel, { t, look, lookSnapshot, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, wallDraft, setWallDraft, applyWallDraft, applyWe, fmtBytes }) : null,
-
-                h('p', { className: 'uc-perf-hint' }, t('lookHint')),
-
-              ),
-
-            ))
-
-          : null,
+        tab === 'look' ? h(LookPanel, { t, lookSnapshot, grainRef, colorRefs, transparencyRef, wallDraft, setWallDraft, applyWallDraft, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, applyWe, fmtBytes }) : null,
 
         data && tab === 'plugins' ? h(PluginsListCard, { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion }) : null,
 

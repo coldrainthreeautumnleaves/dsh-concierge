@@ -11125,6 +11125,418 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
 .uc-group-head h3 { margin: 0; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); font-weight: 500; color: var(--dsw-alias-label-primary); }
 
+
+/* ═══════════════════════════════════════════════════════════════════
+   排版美化 v2 —— 统一视觉语言
+   只覆盖外观：圆角、层次、间距、标签栏、卡片头、按钮、表单、空状态与历史画廊。
+   主题色全部走 DSH 官方 token；品牌强调用 state-business-primary（玻璃皮肤下
+   brand-primary 可能是中性色，按钮会失去蓝色）。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.uc-root {
+  --uc-brand: var(--dsw-alias-state-business-primary, #4f46e5);
+  --uc-brand-soft: color-mix(in srgb, var(--uc-brand) 12%, transparent);
+  --uc-brand-softer: color-mix(in srgb, var(--uc-brand) 6%, transparent);
+  --uc-elevate-1: 0 1px 2px rgba(15, 23, 42, .05), 0 10px 28px -18px rgba(15, 23, 42, .24);
+  --uc-elevate-2: 0 1px 2px rgba(15, 23, 42, .06), 0 22px 48px -24px rgba(15, 23, 42, .34);
+  --uc-h-sm: 30px;
+  --uc-h-md: 36px;
+  --uc-h-lg: 42px;
+  --uc-row-py: 13px;
+  --uc-row-px: 22px;
+  gap: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ── 顶部标题卡 ─────────────────────────────────────────────── */
+
+.uc-head {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: block;
+  padding: 24px 26px 23px;
+  border-radius: 22px;
+  background:
+    radial-gradient(115% 165% at 100% 0%, color-mix(in srgb, var(--uc-brand) 20%, transparent) 0%, transparent 58%),
+    radial-gradient(90% 140% at 0% 100%, color-mix(in srgb, #8b5cf6 12%, transparent) 0%, transparent 62%),
+    linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--uc-brand) 8%) 0%, var(--dsw-alias-settings-card-fill) 64%);
+  box-shadow: 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-settings-card-stroke) 88%, var(--uc-brand) 12%), var(--uc-elevate-2), inset 0 1px 0 var(--uc-highlight);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+}
+
+.uc-head::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: -48px;
+  top: -72px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--uc-brand) 28%, transparent), transparent 66%);
+  pointer-events: none;
+}
+
+.uc-head-inner { position: relative; z-index: 1; display: flex; align-items: center; gap: 16px; min-width: 0; }
+
+.uc-head-mark {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--uc-brand) 82%, #ffffff) 0%, var(--uc-brand) 46%, color-mix(in srgb, var(--uc-brand) 78%, #000000) 100%);
+  box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--uc-brand) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .38);
+}
+
+.uc-head-mark svg { display: block; }
+.uc-head-copy { min-width: 0; }
+
+.uc-kicker {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  margin: 0 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 22px;
+  letter-spacing: .06em;
+  font-weight: 600;
+  color: var(--uc-brand);
+  background: color-mix(in srgb, var(--uc-brand) 11%, transparent);
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 24%, transparent);
+}
+
+.uc-title { margin: 0 0 4px; font-size: 28px; line-height: 36px; font-weight: 700; letter-spacing: -.025em; }
+.uc-sub { color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
+
+/* ── 标签栏：悬浮胶囊轨 ─────────────────────────────────────── */
+
+.uc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  margin: 0;
+  width: 100%;
+  max-width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 0;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 84%, var(--dsw-alias-label-primary) 16%);
+  box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), 0 1px 2px rgba(15, 23, 42, .04);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.uc-tabs::-webkit-scrollbar { display: none; }
+
+.uc-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: none;
+  padding: 8px 13px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  transition: color var(--uc-dur-fast) var(--uc-ease-std), background-color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-tab::after { display: none !important; content: none; }
+.uc-tab:hover { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent); }
+.uc-tab:active { background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.uc-tab[data-active="true"] {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  background: var(--uc-surface-1);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .10), 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+}
+.uc-tab-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; color: var(--dsw-alias-label-tertiary); transition: color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-tab-icon svg { display: block; }
+.uc-tab:hover .uc-tab-icon { color: var(--dsw-alias-label-secondary); }
+.uc-tab[data-active="true"] .uc-tab-icon { color: var(--uc-brand); }
+.uc-tab-label { white-space: nowrap; }
+.uc-tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--uc-brand); color: #ffffff; font-size: 10.5px; line-height: 18px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--uc-brand) 60%, transparent); }
+
+/* ── 卡片与卡片头 ──────────────────────────────────────────── */
+
+.uc-stack { gap: 14px; }
+
+.uc-card {
+  border-radius: 18px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 94%, var(--dsw-alias-label-primary) 6%) 0%, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 97%, var(--dsw-alias-label-primary) 3%) 140px, var(--dsw-alias-settings-card-fill) 100%);
+  box-shadow: 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-settings-card-stroke) 92%, transparent), var(--uc-elevate-1), inset 0 1px 0 var(--uc-highlight);
+  backdrop-filter: blur(16px) saturate(1.16);
+  -webkit-backdrop-filter: blur(16px) saturate(1.16);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .uc-card:hover {
+    box-shadow: 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-settings-card-stroke) 62%, var(--uc-brand) 16%), var(--uc-elevate-2), inset 0 1px 0 var(--uc-highlight);
+  }
+}
+
+.uc-card-head {
+  padding: 14px 22px;
+  gap: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 3.4%, transparent), color-mix(in srgb, var(--dsw-alias-label-primary) .8%, transparent));
+}
+
+.uc-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 0;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.uc-card-title::before {
+  position: static;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--uc-brand);
+  box-shadow: 0 0 0 3px var(--uc-brand-soft);
+}
+.uc-feature-master .uc-card-title::before { display: none; }
+
+.uc-group-head { padding: 10px 22px; gap: 8px; }
+.uc-group-label, .uc-group-head h3 { font-weight: 600; letter-spacing: .01em; }
+.uc-group-count { min-width: 24px; height: 20px; padding: 0 8px; font-weight: 600; }
+
+/* ── 按钮与开关 ────────────────────────────────────────────── */
+
+.uc-btn { border-radius: 11px; padding: 0 14px; font-size: 13.5px; font-weight: 500; }
+.uc-icon-btn { width: 30px; border-radius: 9px; }
+.uc-btn-ghost { padding: 0 10px; }
+
+.uc-btn-accent {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--uc-brand) 86%, #ffffff) 0%, var(--uc-brand) 46%, color-mix(in srgb, var(--uc-brand) 84%, #000000) 100%);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .12), 0 8px 18px -10px color-mix(in srgb, var(--uc-brand) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+.uc-btn-accent:hover:not(:disabled) { background: linear-gradient(135deg, color-mix(in srgb, var(--uc-brand) 78%, #ffffff) 0%, color-mix(in srgb, var(--uc-brand) 92%, #000000) 100%); border-color: transparent; filter: none; }
+.uc-btn-accent:disabled { background: color-mix(in srgb, var(--uc-brand) 38%, var(--dsw-alias-settings-card-fill)); color: rgba(255, 255, 255, .92); box-shadow: none; }
+
+.uc-chip { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; letter-spacing: .01em; }
+.uc-tag { height: 22px; padding: 0 9px; border-radius: 999px; font-weight: 600; }
+
+/* ── 表单 ──────────────────────────────────────────────────── */
+
+.uc-field { gap: 7px; }
+.uc-field-label { font-size: 12.5px; line-height: 18px; font-weight: 550; letter-spacing: .01em; color: var(--dsw-alias-label-secondary); }
+
+.uc-field input,
+.uc-field textarea,
+.uc-field select,
+.uc-select {
+  border-radius: 11px;
+  border-color: color-mix(in srgb, var(--uc-stroke) 80%, transparent);
+  background-color: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, var(--dsw-alias-label-primary) 4%);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, .03);
+}
+
+.uc-field input,
+.uc-field select { height: 36px; }
+.uc-field input,
+.uc-field textarea { padding: 8px 12px; }
+.uc-field select { padding: 0 32px 0 12px; }
+.uc-field input::placeholder,
+.uc-field textarea::placeholder { color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 80%, transparent); }
+
+.uc-field input:hover:not(:disabled),
+.uc-field textarea:hover:not(:disabled),
+.uc-field select:hover:not(:disabled),
+.uc-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--uc-brand) 35%, var(--uc-stroke)); }
+
+.uc-field input:focus-visible,
+.uc-field textarea:focus-visible,
+.uc-field select:focus-visible {
+  outline: none;
+  border-color: var(--uc-brand);
+  box-shadow: 0 0 0 3px var(--uc-brand-soft);
+}
+
+.uc-field-row { gap: 14px; }
+.uc-field-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.uc-prompt-editor { gap: 14px; padding: 16px 22px 18px; border-top-color: var(--uc-sep); }
+.uc-prompt-editor-flat { margin-top: 0; padding-top: 18px; }
+
+.uc-prompt-foot, .uc-prompt-editor-foot { gap: 10px; align-items: center; }
+
+/* ── 间距节奏：统一横向 22px ───────────────────────────────── */
+
+.uc-note { padding: 12px 22px 0; }
+.uc-perf { padding: 4px 22px 18px; }
+.uc-feature-master.uc-card .uc-perf { padding-left: 22px; }
+.uc-prompt-foot { padding: 12px 22px 14px; }
+.uc-pp-head { padding: 15px 22px; gap: 10px; background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 3.4%, transparent), color-mix(in srgb, var(--dsw-alias-label-primary) .8%, transparent)); }
+.uc-pp-head:hover { background: color-mix(in srgb, var(--uc-brand) 5%, color-mix(in srgb, var(--dsw-alias-label-primary) 3.4%, transparent)); }
+.uc-pp-head:active { background: color-mix(in srgb, var(--uc-brand) 8%, color-mix(in srgb, var(--dsw-alias-label-primary) 3.4%, transparent)); }
+.uc-pp-title { font-size: 15px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; }
+.uc-pp-chev { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--uc-surface-2); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep); font-size: 14px; }
+.uc-pp-card[data-open="1"] .uc-pp-chev { color: var(--uc-brand); background: var(--uc-brand-soft); box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 24%, transparent); }
+
+.uc-disclose { padding: 0 22px; }
+.uc-disclose-summary { margin: 0 -22px; padding: 15px 22px; }
+.uc-source { padding: 13px 22px; }
+.uc-guide { margin: 0 22px 18px; padding: 16px 18px; }
+.uc-img-preview { padding: 0 22px 14px; gap: 10px; }
+.uc-img-preview > img { border-radius: 14px; max-height: 360px; box-shadow: 0 0 0 var(--uc-hairline) var(--uc-sep), 0 14px 30px -18px rgba(15, 23, 42, .35); }
+.uc-notice-inline { margin: 0 22px 12px; }
+.uc-empty { margin: 14px 22px; padding: 22px; border-radius: 14px; }
+.uc-install, .uc-search { padding-left: 22px; padding-right: 22px; }
+.uc-install { padding-top: 12px; padding-bottom: 6px; }
+.uc-folder-actions { padding-left: 22px; padding-right: 22px; }
+.uc-folder-hint { padding-left: 22px; padding-right: 22px; }
+.uc-toolbar { padding: 0 2px; }
+.uc-foot { padding: 4px 4px 0; font-size: 12px; }
+
+.uc-install input, .uc-search input {
+  height: 36px;
+  border-radius: 11px;
+  border-color: color-mix(in srgb, var(--uc-stroke) 80%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, var(--dsw-alias-label-primary) 4%);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, .03);
+}
+.uc-install input:focus, .uc-search input:focus { border-color: var(--uc-brand); box-shadow: 0 0 0 3px var(--uc-brand-soft); }
+
+/* ── 统计卡 / 性能页 ───────────────────────────────────────── */
+
+.uc-stats { gap: 12px; }
+.uc-stat { padding: 18px 20px; border-radius: 18px; }
+.uc-stat-value { font-size: 24px; line-height: 30px; }
+
+.uc-perf-stats { gap: 12px; }
+.uc-perf-stat {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--uc-brand) 7%, var(--dsw-alias-settings-card-fill)) 0%, var(--dsw-alias-settings-card-fill) 72%);
+  box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), 0 1px 2px rgba(15, 23, 42, .04);
+}
+.uc-perf-value { font-size: 22px; line-height: 28px; font-weight: 650; letter-spacing: -.02em; }
+.uc-perf-label { margin-top: 2px; font-size: 12px; }
+
+/* ── 生图页 ────────────────────────────────────────────────── */
+
+.uc-img-foot {
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 22px 16px;
+  border-top: var(--uc-hairline) solid var(--uc-sep);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 1.4%, transparent);
+}
+.uc-img-foot-right { display: flex; align-items: center; gap: 12px; margin-left: auto; flex-wrap: wrap; }
+.uc-img-foot .uc-img-gif-toggle { margin-left: 0; }
+.uc-img-gif-toggle { font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+.uc-img-gif-toggle input { width: auto; height: auto; margin: 0; accent-color: var(--uc-brand); }
+.uc-img-clear-option input { accent-color: var(--uc-brand); }
+.uc-img-loading { padding: 6px 22px 14px; }
+.uc-img-history-clear { margin-left: auto; border-radius: 999px; padding: 0 12px; }
+
+.uc-img-history { gap: 12px; padding: 14px 22px 20px; }
+.uc-img-history-grid { gap: 14px; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); }
+.uc-img-history-item {
+  gap: 6px;
+  padding: 8px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--dsw-alias-label-primary) 8%);
+  box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep), 0 1px 2px rgba(15, 23, 42, .04);
+  transition: transform 180ms var(--uc-ease-std), box-shadow 180ms var(--uc-ease-std);
+}
+@media (hover: hover) and (pointer: fine) {
+  .uc-img-history-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 22px -14px rgba(15, 23, 42, .35), inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 26%, var(--uc-sep));
+  }
+}
+.uc-img-history-thumb { border-radius: 11px; overflow: hidden; background: var(--uc-inset); }
+.uc-img-history-item img { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 11px; box-shadow: none; background: var(--uc-inset); }
+.uc-img-history-prompt { padding: 2px 2px 0; min-height: 36px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); }
+.uc-img-history-meta { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 2px; font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.uc-img-history-meta-item { display: inline-flex; align-items: center; max-width: 100%; padding: 1px 6px; border-radius: 6px; background: var(--uc-surface-2); color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uc-img-history-gif { left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; line-height: 16px; font-weight: 600; letter-spacing: .04em; background: rgba(15, 23, 42, .72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.uc-img-history-empty { margin: 16px 22px 20px; padding: 22px; border-radius: 14px; background: var(--uc-inset); box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-inset-stroke); text-align: center; font-size: 13px; color: var(--dsw-alias-label-tertiary); }
+.uc-img-history-notice { padding: 12px 22px 0; }
+.uc-img-history-notice .uc-note { padding: 0; }
+.uc-img-history .uc-note { padding: 0; }
+
+/* ── 弹窗 ──────────────────────────────────────────────────── */
+
+.uc-modal-mask { backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); background: color-mix(in srgb, var(--dsw-alias-bg-mask-2, rgba(0, 0, 0, .32)) 86%, #000000 14%); }
+.uc-modal {
+  width: min(456px, 100%);
+  gap: 14px;
+  padding: 24px;
+  border-radius: 20px;
+  border: var(--uc-hairline) solid color-mix(in srgb, var(--uc-stroke) 80%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 94%, var(--dsw-alias-label-primary) 6%) 0%, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 97%, var(--dsw-alias-label-primary) 3%) 100%);
+  box-shadow: 0 32px 64px -24px rgba(15, 23, 42, .45), 0 2px 6px rgba(15, 23, 42, .08), inset 0 1px 0 var(--uc-highlight);
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+}
+.uc-modal-title { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; }
+.uc-modal-body { font-size: 14px; line-height: 22px; }
+.uc-modal-actions { gap: 10px; margin-top: 6px; }
+
+/* ── 响应式 ────────────────────────────────────────────────── */
+
+@media (max-width: 720px) {
+  .uc-head { padding: 20px; border-radius: 18px; }
+  .uc-title { font-size: 24px; line-height: 32px; }
+  .uc-tabs { gap: 2px; padding: 5px; border-radius: 14px; }
+  .uc-tab { padding: 8px 11px; gap: 6px; }
+  .uc-perf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .uc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .uc-head-mark { width: 42px; height: 42px; border-radius: 13px; }
+  .uc-field-row-2 { grid-template-columns: 1fr; }
+  .uc-img-foot { flex-direction: column; align-items: stretch; }
+  .uc-img-foot-right { margin-left: 0; justify-content: space-between; }
+  .uc-img-history-grid { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 10px; }
+}
+
+/* ── 更新页顶部应用卡：和全站卡片同一套圆角、层次与字号 ── */
+.uc-hero {
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  border-radius: 18px;
+  background:
+    radial-gradient(85% 150% at 100% 0%, color-mix(in srgb, var(--uc-brand) 15%, transparent) 0%, transparent 60%),
+    linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 94%, var(--uc-brand) 6%) 0%, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 97%, var(--dsw-alias-label-primary) 3%) 100%);
+  box-shadow: 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-settings-card-stroke) 90%, transparent), var(--uc-elevate-1), inset 0 1px 0 var(--uc-highlight);
+  backdrop-filter: blur(16px) saturate(1.16);
+  -webkit-backdrop-filter: blur(16px) saturate(1.16);
+}
+.uc-glow { display: block; position: absolute; z-index: 0; right: -46px; top: -64px; width: 200px; height: 200px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--uc-brand) 26%, transparent), transparent 68%); pointer-events: none; }
+.uc-hero-body { position: relative; z-index: 1; }
+.uc-hero-actions { position: relative; z-index: 1; gap: 10px; }
+.uc-hero-kicker { font-size: 12.5px; line-height: 18px; color: var(--dsw-alias-label-tertiary); margin-bottom: 6px; }
+.uc-hero-version, .uc-hero-next { font-size: 22px; line-height: 28px; font-weight: 650; letter-spacing: -.02em; }
+.uc-hero-arrow { font-size: 16px; }
+.uc-hero-meta { margin-top: 10px; gap: 8px; }
 `
 
     // A corner toast, not a centered bar: the centered version covered the
@@ -13697,24 +14109,28 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
             field(t('imgKey'), 'key', { password: true, placeholder: config && config.hasKey ? t('idxKeySaved') : t('imgKeyPlaceholder') }),
 
-            field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
+            h('div', { className: 'uc-field-row uc-field-row-2' },
 
-            // 画质：auto 就不传，交给模型默认。
-            h('label', { className: 'uc-field' },
-              h('span', { className: 'uc-field-label' }, t('imgQuality')),
-              h('select', {
-                className: 'uc-select',
-                value: draft.quality || 'auto',
-                onChange: (event) => {
-                  const value = event.target.value
-                  setDraft((prev) => ({ ...prev, quality: value }))
+              field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
+
+              // 画质：auto 就不传，交给模型默认。
+              h('label', { className: 'uc-field' },
+                h('span', { className: 'uc-field-label' }, t('imgQuality')),
+                h('select', {
+                  className: 'uc-select',
+                  value: draft.quality || 'auto',
+                  onChange: (event) => {
+                    const value = event.target.value
+                    setDraft((prev) => ({ ...prev, quality: value }))
+                  },
                 },
-              },
-                h('option', { value: 'auto' }, t('imgQualityAuto')),
-                h('option', { value: 'low' }, t('imgQualityLow')),
-                h('option', { value: 'medium' }, t('imgQualityMedium')),
-                h('option', { value: 'high' }, t('imgQualityHigh')),
+                  h('option', { value: 'auto' }, t('imgQualityAuto')),
+                  h('option', { value: 'low' }, t('imgQualityLow')),
+                  h('option', { value: 'medium' }, t('imgQualityMedium')),
+                  h('option', { value: 'high' }, t('imgQualityHigh')),
+                ),
               ),
+
             ),
 
             // 存图目录：留空就用默认的（下面把默认路径显示出来，用户知道去哪找）。
@@ -13724,25 +14140,29 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           ),
 
-          h('div', { className: 'uc-prompt-foot' },
+          h('div', { className: 'uc-prompt-foot uc-img-foot' },
 
             h('button', { type: 'button', className: 'uc-btn uc-btn-accent', disabled: Boolean(busy), onClick: save },
 
               busy === 'save' ? t('promptsSaving') : t('promptsSave')),
 
-            h('label', { className: 'uc-img-gif-toggle' },
-              h('input', {
-                type: 'checkbox',
-                checked: testGif,
-                disabled: Boolean(busy),
-                onChange: (event) => setTestGif(event.target.checked),
-              }),
-              h('span', null, t('imgTestGif')),
+            h('div', { className: 'uc-img-foot-right' },
+
+              h('label', { className: 'uc-img-gif-toggle' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: testGif,
+                  disabled: Boolean(busy),
+                  onChange: (event) => setTestGif(event.target.checked),
+                }),
+                h('span', null, t('imgTestGif')),
+              ),
+
+              h('button', { type: 'button', className: 'uc-btn', disabled: Boolean(busy) || !configured, onClick: test },
+
+                busy === 'test' ? t('imgTesting') : t('imgTest')),
+
             ),
-
-            h('button', { type: 'button', className: 'uc-btn', disabled: Boolean(busy) || !configured, onClick: test },
-
-              busy === 'test' ? t('imgTesting') : t('imgTest')),
 
           ),
 
@@ -13792,7 +14212,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               : null,
           ),
           historyNotice
-            ? h('div', { className: 'uc-img-history' },
+            ? h('div', { className: 'uc-img-history-notice' },
                 h('p', { className: 'uc-note', role: historyNotice.kind === 'err' ? 'alert' : 'status' }, historyNotice.text),
               )
             : null,
@@ -13807,8 +14227,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                     ),
                     h('div', { className: 'uc-img-history-prompt', title: item.prompt }, item.prompt),
                     h('div', { className: 'uc-img-history-meta' },
-                      [item.model, item.size, item.quality && item.quality !== 'auto' ? item.quality : '', item.gif ? t('imgGifBadge') : '', item.refs ? t('imgHistoryRefs', { n: String(item.refs) }) : '']
-                        .filter(Boolean).join(' · ')),
+                      [item.model, item.size, item.quality && item.quality !== 'auto' ? item.quality : '', item.refs ? t('imgHistoryRefs', { n: String(item.refs) }) : '']
+                        .filter(Boolean).map((part, idx) => h('span', { key: idx, className: 'uc-img-history-meta-item', title: String(part) }, part))),
                   )),
                 ),
                 history.length > historyLimit
@@ -18080,6 +18500,17 @@ function ResetDialog(props) {
       // 它的渲染代码（4 个 tab === 'about' 分支）也已经删掉。
 const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
+      // 标签页图标（16px 线性图标）。直接写 path，不依赖图标库。
+      const TAB_ICON_PATHS = {
+        update: ['M12 4v10', 'M8 10l4 4 4-4', 'M5 19h14'],
+        plugins: ['M4 4h7v7H4z', 'M13 4h7v7h-7z', 'M4 13h7v7H4z', 'M13 13h7v7h-7z'],
+        look: ['M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z', 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z'],
+        prompts: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+        image: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 9h.01', 'M21 15l-5-5L5 20'],
+        perf: ['M3.34 19a10 10 0 1 1 17.32 0', 'M12 14l4-4'],
+        external: ['M21 8l-9-5-9 5 9 5 9-5z', 'M3 8v8l9 5 9-5V8', 'M12 13v8'],
+      }
+
       // 外部插件注册进来的标签。没注册就是空数组，界面上不多任何东西。
       const extTabs = [...EXT_TABS.values()].sort((a, b) => a.order - b.order)
 
@@ -18131,7 +18562,15 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         },
 
-      }, label)
+      }, h('span', { className: 'uc-tab-icon', 'aria-hidden': 'true' },
+
+        h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+
+          ...(TAB_ICON_PATHS[key] || TAB_ICON_PATHS.external).map((d, i) => h('path', { key: i, d })),
+
+        ),
+
+      ), h('span', { className: 'uc-tab-label' }, label), key === 'update' && updatable > 0 ? h('span', { className: 'uc-tab-badge' }, String(updatable)) : null)
 
       return h('div', { className: 'uc-root', ref: rootRef, 'data-enter': entering ? '' : undefined },
 
@@ -18139,13 +18578,37 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         h('header', { className: 'uc-head' },
 
-          h('div', null,
+          h('div', { className: 'uc-head-inner' },
 
-            h('div', { className: 'uc-kicker' }, t('kicker')),
+            h('div', { className: 'uc-head-mark', 'aria-hidden': 'true' },
 
-            h('h2', { className: 'uc-title' }, t('title')),
+              h('svg', { viewBox: '0 0 24 24', width: 24, height: 24, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
 
-            h('p', { className: 'uc-sub' }, t('subtitle')),
+                h('path', { d: 'M4 8h8' }),
+
+                h('circle', { cx: 15, cy: 8, r: 2.6 }),
+
+                h('path', { d: 'M18 8h2' }),
+
+                h('path', { d: 'M3 16h1' }),
+
+                h('circle', { cx: 7, cy: 16, r: 2.6 }),
+
+                h('path', { d: 'M10 16h11' }),
+
+              ),
+
+            ),
+
+            h('div', { className: 'uc-head-copy' },
+
+              h('div', { className: 'uc-kicker' }, t('kicker')),
+
+              h('h2', { className: 'uc-title' }, t('title')),
+
+              h('p', { className: 'uc-sub' }, t('subtitle')),
+
+            ),
 
           ),
 

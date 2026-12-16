@@ -11014,13 +11014,21 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
   min-width: 0;
   font: inherit;
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-settings-card-fill);
+  background-color: var(--dsw-alias-settings-card-fill);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--uc-r-control);
   height: var(--uc-h-md);
   transition: border-color var(--uc-dur-fast) var(--uc-ease-std);
+}
+
+.uc-field input,
+.uc-field textarea {
   padding: 9px 12px;
-      height: var(--uc-h-md);
+}
+
+/* select 用 32px 高 + 上下 0 内边距，文字才不会被裁；右侧留出箭头的位置。 */
+.uc-field select {
+  padding: 0 30px 0 12px;
 }
 
     /* 悬停只提边框，不动底色 —— 底色一动，整页又回到「灰块叠灰块」的样子。 */

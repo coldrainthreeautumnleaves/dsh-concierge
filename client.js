@@ -15585,6 +15585,159 @@ function LookPanel(props) {
 }
 
 
+/* 更新页顶部 hero —— 版本号、更新状态、下载进度、操作按钮。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件（143 行）。
+ * 模块级直接用：DESKTOP_UPDATES, phaseLabel
+ */
+function UpdateHero(props) {
+  const { t, app, appNew, appNext, desktopPhase, appDismissed, setAppDismissed } = props
+  return (
+              h('section', { className: 'uc-hero' },
+    
+                  h('div', { className: 'uc-glow' }),
+    
+                  h('div', { className: 'uc-hero-body' },
+    
+                    h('div', { className: 'uc-hero-kicker' }, `${app.packageName || 'DeepSeek Harness'} · ${app.mode === 'desktop' ? t('kicker') : 'Web'}`),
+    
+                    h('div', { className: 'uc-hero-line' },
+    
+                      h('span', { className: 'uc-hero-version' }, app.current || '—'),
+    
+                      appNew && appNext
+    
+                        ? h('span', { className: 'uc-hero-arrow' }, '→')
+    
+                        : null,
+    
+                      appNew && appNext
+    
+                        ? h('span', { className: 'uc-hero-next' }, appNext)
+    
+                        : null,
+    
+                    ),
+    
+                    h('div', { className: 'uc-hero-meta' },
+    
+                      app.channel ? h('span', { className: 'uc-chip' }, app.channel) : null,
+    
+                      appNew
+    
+                        ? h('span', { className: 'uc-chip uc-chip-warn' }, t('phase_available'))
+    
+                        : h('span', { className: 'uc-chip uc-chip-ok' }, t('upToDate')),
+    
+                      desktopPhase
+    
+                        ? h('span', { className: 'uc-chip' }, t('desktopPhase', {
+    
+                            phase: phaseLabel(desktopPhase.phase, t),
+    
+                            percent: typeof desktopPhase.percent === 'number' ? ` ${desktopPhase.percent}%` : '',
+    
+                          }))
+    
+                        : null,
+    
+                    ),
+    
+                    app.error ? h('div', { className: 'uc-row-err' }, app.error) : null,
+    
+                  ),
+    
+                  h('div', { className: 'uc-hero-actions' },
+    
+                    // 官方更新入口只在「没选非默认通道」时才出：选了内部测试版，它装不了
+              // 那个包，下面另给一个「去下载」，两个都摆出来会让人不知道点哪个。
+              appNew && !appDismissed && DESKTOP_UPDATES && !app.channelOverride
+    
+                      ? [
+    
+                          h('button', {
+    
+                            key: 'update',
+    
+                            type: 'button',
+    
+                            className: 'uc-btn uc-btn-accent',
+    
+                            onClick: () => {
+    
+                              try {
+    
+                                DESKTOP_UPDATES.open()
+    
+                              } catch {
+    
+                                /* bridge unavailable */
+    
+                              }
+    
+                            },
+    
+                          }, t('desktopUpdate')),
+    
+                          h('button', {
+    
+                            key: 'cancel',
+    
+                            type: 'button',
+    
+                            className: 'uc-btn',
+    
+                            onClick: () => setAppDismissed(true),
+    
+                          }, t('cancel')),
+    
+                        ]
+    
+                      : null,
+    
+                    appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && (app.packageUrl || app.downloadUrl))) && app.downloadUrl
+    
+                      ? h('a', {
+    
+                          key: 'download',
+    
+                          className: 'uc-btn uc-btn-accent',
+    
+                          href: app.packageUrl || app.downloadUrl,
+    
+                          target: '_blank',
+    
+                          rel: 'noreferrer',
+    
+                        }, t('desktopDownload'))
+    
+                      : null,
+    
+                    app.githubUrl
+    
+                      ? h('a', {
+    
+                          key: 'github',
+    
+                          className: 'uc-btn',
+    
+                          href: app.githubUrl,
+    
+                          target: '_blank',
+    
+                          rel: 'noreferrer',
+    
+                        }, t('githubReleases'))
+    
+                      : null,
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17673,151 +17826,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        app && tab === 'update'
-
-          ? h('section', { className: 'uc-hero' },
-
-              h('div', { className: 'uc-glow' }),
-
-              h('div', { className: 'uc-hero-body' },
-
-                h('div', { className: 'uc-hero-kicker' }, `${app.packageName || 'DeepSeek Harness'} · ${app.mode === 'desktop' ? t('kicker') : 'Web'}`),
-
-                h('div', { className: 'uc-hero-line' },
-
-                  h('span', { className: 'uc-hero-version' }, app.current || '—'),
-
-                  appNew && appNext
-
-                    ? h('span', { className: 'uc-hero-arrow' }, '→')
-
-                    : null,
-
-                  appNew && appNext
-
-                    ? h('span', { className: 'uc-hero-next' }, appNext)
-
-                    : null,
-
-                ),
-
-                h('div', { className: 'uc-hero-meta' },
-
-                  app.channel ? h('span', { className: 'uc-chip' }, app.channel) : null,
-
-                  appNew
-
-                    ? h('span', { className: 'uc-chip uc-chip-warn' }, t('phase_available'))
-
-                    : h('span', { className: 'uc-chip uc-chip-ok' }, t('upToDate')),
-
-                  desktopPhase
-
-                    ? h('span', { className: 'uc-chip' }, t('desktopPhase', {
-
-                        phase: phaseLabel(desktopPhase.phase, t),
-
-                        percent: typeof desktopPhase.percent === 'number' ? ` ${desktopPhase.percent}%` : '',
-
-                      }))
-
-                    : null,
-
-                ),
-
-                app.error ? h('div', { className: 'uc-row-err' }, app.error) : null,
-
-              ),
-
-              h('div', { className: 'uc-hero-actions' },
-
-                // 官方更新入口只在「没选非默认通道」时才出：选了内部测试版，它装不了
-          // 那个包，下面另给一个「去下载」，两个都摆出来会让人不知道点哪个。
-          appNew && !appDismissed && DESKTOP_UPDATES && !app.channelOverride
-
-                  ? [
-
-                      h('button', {
-
-                        key: 'update',
-
-                        type: 'button',
-
-                        className: 'uc-btn uc-btn-accent',
-
-                        onClick: () => {
-
-                          try {
-
-                            DESKTOP_UPDATES.open()
-
-                          } catch {
-
-                            /* bridge unavailable */
-
-                          }
-
-                        },
-
-                      }, t('desktopUpdate')),
-
-                      h('button', {
-
-                        key: 'cancel',
-
-                        type: 'button',
-
-                        className: 'uc-btn',
-
-                        onClick: () => setAppDismissed(true),
-
-                      }, t('cancel')),
-
-                    ]
-
-                  : null,
-
-                appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && (app.packageUrl || app.downloadUrl))) && app.downloadUrl
-
-                  ? h('a', {
-
-                      key: 'download',
-
-                      className: 'uc-btn uc-btn-accent',
-
-                      href: app.packageUrl || app.downloadUrl,
-
-                      target: '_blank',
-
-                      rel: 'noreferrer',
-
-                    }, t('desktopDownload'))
-
-                  : null,
-
-                app.githubUrl
-
-                  ? h('a', {
-
-                      key: 'github',
-
-                      className: 'uc-btn',
-
-                      href: app.githubUrl,
-
-                      target: '_blank',
-
-                      rel: 'noreferrer',
-
-                    }, t('githubReleases'))
-
-                  : null,
-
-              ),
-
-            )
-
-          : null,
+        app && tab === 'update' ? h(UpdateHero, { t, app, appNew, appNext, desktopPhase, appDismissed, setAppDismissed }) : null,
 
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
         tab === 'update' ? h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }) : null,

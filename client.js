@@ -11750,6 +11750,117 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, transparent);
   box-shadow: none;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   折叠箭头与下拉箭头统一成线性 SVG，不再用 > / v / ⌄ 文本字符和渐变拼出来的箭头
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* 记忆页折叠卡：圆按钮里的向下箭头，收起时旋转成向右 */
+.uc-root .uc-pp-chev {
+  box-sizing: border-box;
+  border-radius: 50%;
+  line-height: 0;
+}
+.uc-pp-chev svg { display: block; width: 14px; height: 14px; }
+
+/* 原生 details：停用 ::after 文字箭头，改用真实 SVG 元素 */
+.uc-root .uc-disclose-summary::after {
+  content: none !important;
+  display: none !important;
+}
+
+.uc-root .uc-disclose-chev,
+.uc-root .uc-group-chev {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--uc-surface-2);
+  box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep);
+  color: var(--dsw-alias-label-tertiary);
+  line-height: 0;
+  transform: rotate(-90deg);
+  transition: transform var(--uc-dur-base) var(--uc-ease-std), background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-root .uc-disclose-chev svg,
+.uc-root .uc-group-chev svg { display: block; width: 14px; height: 14px; }
+.uc-root .uc-disclose-chev { margin-left: auto; }
+.uc-root .uc-disclose-meta + .uc-disclose-chev { margin-left: 0; }
+
+.uc-root .uc-disclose-summary:hover .uc-disclose-chev,
+.uc-root summary.uc-group-head:hover .uc-group-chev {
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--uc-surface-2));
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 14%, var(--uc-sep));
+}
+.uc-root .uc-disclose[open] > .uc-disclose-summary .uc-disclose-chev,
+.uc-root .uc-group[open] > summary.uc-group-head .uc-group-chev {
+  transform: rotate(0deg);
+  color: var(--uc-brand);
+  background: var(--uc-brand-soft);
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 26%, transparent);
+}
+.uc-root .uc-disclose[open] > .uc-disclose-summary:hover .uc-disclose-chev,
+.uc-root .uc-group[open] > summary.uc-group-head:hover .uc-group-chev {
+  color: var(--uc-brand);
+  background: color-mix(in srgb, var(--uc-brand) 16%, transparent);
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 32%, transparent);
+}
+
+/* 「注入预览」那个 details.uc-group 的 summary：隐藏原生三角，改成同样的圆按钮箭头 */
+.uc-root summary.uc-group-head {
+  list-style: none;
+  cursor: pointer;
+  border-bottom-color: transparent;
+  transition: background-color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-root summary.uc-group-head::-webkit-details-marker { display: none; }
+.uc-root summary.uc-group-head::marker { content: ''; }
+.uc-root summary.uc-group-head:hover { background: color-mix(in srgb, var(--uc-brand) 5%, transparent); }
+.uc-root summary.uc-group-head:active { background: color-mix(in srgb, var(--uc-brand) 8%, transparent); }
+.uc-root summary.uc-group-head:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.uc-root .uc-group[open] > summary.uc-group-head {
+  border-bottom-color: var(--uc-sep);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--uc-brand) 4%, transparent), transparent);
+}
+.uc-root summary.uc-group-head .uc-group-chev { margin-left: auto; }
+
+/* 注入预览的正文块 */
+.uc-root .uc-inject-pre {
+  margin: 12px 22px 16px;
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  background: var(--uc-inset);
+  box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-inset-stroke);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+/* 所有下拉框（含没有 uc-select 类的字段）：干净的单根线性箭头，set 在右侧居中 */
+.uc-root select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='24'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%236f7684'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M6%209l6%206%206-6'/%3E%3C/svg%3E");
+  background-position: calc(100% - 12px) 50%;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+  padding-right: 34px;
+}
+html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='24'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23a6adbb'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M6%209l6%206%206-6'/%3E%3C/svg%3E");
+}
 `
 
     // A corner toast, not a centered bar: the centered version covered the
@@ -12235,7 +12346,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             'aria-controls': 'uc-pp-body-' + id,
             onClick: () => toggleCard(id),
           },
-            h('span', { className: 'uc-pp-chev', 'aria-hidden': 'true' }, '⌄'),
+            h('span', { className: 'uc-pp-chev', 'aria-hidden': 'true' },
+              h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+                h('path', { d: 'M6 9l6 6 6-6' }),
+              ),
+            ),
             h('span', { className: 'uc-pp-title' }, title),
             meta ? h('span', { className: 'uc-pp-meta' }, meta) : null,
           ),
@@ -13667,10 +13782,15 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             : null,
           inject && inject.text
             ? h('details', { className: 'uc-group' },
-                h('summary', { className: 'uc-group-head' }, h('h3', null, t('injectPreviewShow'))),
-                h('pre', {
-                  style: { whiteSpace: 'pre-wrap', maxHeight: '320px', overflow: 'auto', margin: '0' },
-                }, inject.text))
+                h('summary', { className: 'uc-group-head' },
+                  h('h3', null, t('injectPreviewShow')),
+                  h('span', { className: 'uc-group-chev', 'aria-hidden': 'true' },
+                    h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+                      h('path', { d: 'M6 9l6 6 6-6' }),
+                    ),
+                  ),
+                ),
+                h('pre', { className: 'uc-inject-pre' }, inject.text))
             : (inject ? h('p', { className: 'uc-note uc-muted' }, t('injectEmpty')) : null),
           h('div', { className: 'uc-prompt-foot' },
             h('button', {
@@ -14618,6 +14738,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                         h('span', { className: 'uc-disclose-meta' },
         
                           `${perfSnapshot.fps} fps · ${t('perfLongTasks')} ${perfSnapshot.longTasks}`),
+
+                        h('span', { className: 'uc-disclose-chev', 'aria-hidden': 'true' },
+                          h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+                            h('path', { d: 'M6 9l6 6 6-6' }),
+                          ),
+                        ),
         
                       ),
         
@@ -15582,7 +15708,13 @@ function MaintenanceCard(props) {
     
                   h('details', { className: 'uc-disclose' },
     
-                    h('summary', { className: 'uc-disclose-summary' }, t('maintenanceTitle')),
+                    h('summary', { className: 'uc-disclose-summary' }, t('maintenanceTitle'),
+                      h('span', { className: 'uc-disclose-chev', 'aria-hidden': 'true' },
+                        h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+                          h('path', { d: 'M6 9l6 6 6-6' }),
+                        ),
+                      ),
+                    ),
     
                     h('div', { className: 'uc-disclose-body' },
     

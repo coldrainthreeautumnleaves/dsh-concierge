@@ -15818,6 +15818,80 @@ function UninstallDialog(props) {
 }
 
 
+/* 恢复默认设置弹窗 —— 确认对话框。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件（65 行）。
+ */
+function ResetDialog(props) {
+  const { t, resetOpen, setResetOpen, resetAllPrefs } = props
+  return (
+              h('div', {
+    
+                  className: 'uc-modal-mask',
+    
+                  onClick: (event) => {
+    
+                    if (event.target === event.currentTarget) setResetOpen(false)
+    
+                  },
+    
+                },
+    
+                  h('div', {
+    
+                    className: 'uc-modal',
+    
+                    role: 'alertdialog',
+    
+                    'aria-modal': 'true',
+    
+                    'aria-labelledby': 'uc-reset-title',
+    
+                    'aria-describedby': 'uc-reset-body',
+    
+                    onKeyDown: (event) => {
+    
+                      if (event.key === 'Escape') setResetOpen(false)
+    
+                    },
+    
+                  },
+    
+                    h('div', { className: 'uc-modal-title', id: 'uc-reset-title' }, t('resetTitle')),
+    
+                    h('div', { className: 'uc-modal-body', id: 'uc-reset-body' }, t('resetBody')),
+    
+                    h('div', { className: 'uc-modal-actions' },
+    
+                      h('button', {
+    
+                        type: 'button',
+    
+                        className: 'uc-btn',
+    
+                        onClick: () => setResetOpen(false),
+    
+                      }, t('cancel')),
+    
+                      h('button', {
+    
+                        type: 'button',
+    
+                        className: 'uc-btn uc-btn-danger-solid',
+    
+                        onClick: resetAllPrefs,
+    
+                      }, t('resetConfirm')),
+    
+                    ),
+    
+                  ),
+    
+                )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -18037,73 +18111,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 恢复全部默认设置：破坏性但可重建，说明里只列会被清掉的项
 
-        resetOpen
-
-          ? h('div', {
-
-              className: 'uc-modal-mask',
-
-              onClick: (event) => {
-
-                if (event.target === event.currentTarget) setResetOpen(false)
-
-              },
-
-            },
-
-              h('div', {
-
-                className: 'uc-modal',
-
-                role: 'alertdialog',
-
-                'aria-modal': 'true',
-
-                'aria-labelledby': 'uc-reset-title',
-
-                'aria-describedby': 'uc-reset-body',
-
-                onKeyDown: (event) => {
-
-                  if (event.key === 'Escape') setResetOpen(false)
-
-                },
-
-              },
-
-                h('div', { className: 'uc-modal-title', id: 'uc-reset-title' }, t('resetTitle')),
-
-                h('div', { className: 'uc-modal-body', id: 'uc-reset-body' }, t('resetBody')),
-
-                h('div', { className: 'uc-modal-actions' },
-
-                  h('button', {
-
-                    type: 'button',
-
-                    className: 'uc-btn',
-
-                    onClick: () => setResetOpen(false),
-
-                  }, t('cancel')),
-
-                  h('button', {
-
-                    type: 'button',
-
-                    className: 'uc-btn uc-btn-danger-solid',
-
-                    onClick: resetAllPrefs,
-
-                  }, t('resetConfirm')),
-
-                ),
-
-              ),
-
-            )
-
-          : null,
+        resetOpen ? h(ResetDialog, { t, resetOpen, setResetOpen, resetAllPrefs }) : null,
 
       )
 

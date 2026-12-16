@@ -10068,7 +10068,38 @@ async function handleImageTest(request, response, ctx) {
   }
 }
 
-// 生图历史：GET 回最近的记录（新的在前），POST { action: 'clear' } 清空记录。
+// 清空记录时可选「同时删除本地图片文件」：只删记录指向的、文件名符合本插件落盘格式的普通文件。
+// 历史文件里的 path 万一是被改过的，也不能让清空操作变成删任意文件。
+function isGeneratedImageFile(file) {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.(?:png|jpe?g|webp|gif)$/i.test(path.basename(file))
+}
+
+async function deleteHistoryImageFiles(items) {
+  let removed = 0
+  let failed = 0
+  const seen = new Set()
+  for (const item of items) {
+    const raw = item && typeof item.path === 'string' ? item.path.trim() : ''
+    if (!raw) continue
+    const file = path.resolve(raw)
+    if (seen.has(file)) continue
+    seen.add(file)
+    if (!isGeneratedImageFile(file)) continue
+    try {
+      const info = await statOf(file)
+      if (!info.isFile()) continue
+      await rm(file, { force: true })
+      removed += 1
+    } catch (error) {
+      if (error && error.code === 'ENOENT') continue
+      failed += 1
+    }
+  }
+  return { removed, failed }
+}
+
+// 生图历史：GET 回最近的记录（新的在前），POST { action: 'clear', deleteFiles? } 清空记录。
+// deleteFiles=true 时，同时删掉这些记录指向的本地图片文件。
 async function handleImageHistory(request, response) {
   if (request.method === 'GET') {
     try {
@@ -10083,7 +10114,15 @@ async function handleImageHistory(request, response) {
   try {
     const body = await readNodeJson(request)
     if (body && body.action === 'clear') {
+      const items = await readImageHistory()
       await writeStore(IMAGE_HISTORY_FILE, { items: [] })
+      if (body.deleteFiles === true) {
+        const { removed, failed } = await deleteHistoryImageFiles(items)
+        sendNodeJson(response, { ok: true, removed, failed }, 200)
+        return
+      }
+      sendNodeJson(response, { ok: true, removed: 0, failed: 0 }, 200)
+      return
     }
     sendNodeJson(response, { ok: true }, 200)
   } catch (error) {

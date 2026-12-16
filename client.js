@@ -8502,7 +8502,14 @@ function applyLook() {
       imgHistoryTitle: '最近生成',
       imgHistoryEmpty: '还没有生成记录',
       imgHistoryClear: '清空记录',
-      imgHistoryClearConfirm: '清空生成记录？图片文件不会被删除。',
+      imgHistoryClearConfirm: '清空后，最近生成列表会变空。',
+      imgHistoryClearTitle: '清空生成记录',
+      imgHistoryClearLocal: '同时删除本地图片文件',
+      imgHistoryClearLocalHint: '不勾选则只清空记录，图片文件保留在本地。',
+      imgHistoryClearing: '正在清空…',
+      imgHistoryClearedFiles: '已清空生成记录，删除了 {n} 个本地文件。',
+      imgHistoryClearedKeep: '已清空生成记录，本地图片文件保留。',
+      imgHistoryClearedFailed: '已清空生成记录，但有 {n} 个本地文件没删掉。',
       imgHistoryRefs: '{n} 张参考图',
       imgHistoryMore: '显示更多',
       imgGenerating: '正在生成，请稍等…',
@@ -9389,7 +9396,14 @@ function applyLook() {
       imgHistoryTitle: 'Recent generations',
       imgHistoryEmpty: 'No generations yet',
       imgHistoryClear: 'Clear history',
-      imgHistoryClearConfirm: 'Clear the history? Image files are kept.',
+      imgHistoryClearConfirm: 'The recent generations list will be emptied.',
+      imgHistoryClearTitle: 'Clear generation history',
+      imgHistoryClearLocal: 'Also delete local image files',
+      imgHistoryClearLocalHint: 'Leave unchecked to keep the image files on disk.',
+      imgHistoryClearing: 'Clearing…',
+      imgHistoryClearedFiles: 'Generation history cleared; {n} local file(s) deleted.',
+      imgHistoryClearedKeep: 'Generation history cleared; local image files kept.',
+      imgHistoryClearedFailed: 'Generation history cleared, but {n} local file(s) could not be deleted.',
       imgHistoryRefs: '{n} reference image(s)',
       imgHistoryMore: 'Show more',
       imgGenerating: 'Generating…',
@@ -10917,6 +10931,12 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-img-gif-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dsw-alias-label-secondary); cursor: pointer; margin-left: auto; }
 .uc-img-gif-toggle input { width: auto; height: auto; margin: 0; accent-color: var(--uc-accent); }
+
+/* 清空记录弹窗里的勾选项。 */
+.uc-img-clear-option { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.uc-img-clear-option input { width: auto; height: auto; margin: 2px 0 0; accent-color: var(--uc-accent); flex: none; }
+.uc-img-clear-option > span { display: flex; flex-direction: column; gap: 2px; }
+.uc-img-clear-option small { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 
 /* 历史缩略图：GIF 角标。 */
 .uc-img-history-thumb { position: relative; }
@@ -13340,6 +13360,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [history, setHistory] = React.useState(null)
       const [historyLimit, setHistoryLimit] = React.useState(12)
       const [historyBusy, setHistoryBusy] = React.useState(false)
+      // 清空记录弹窗：默认不勾「同时删除本地图片文件」，删不删由用户决定。
+      const [clearOpen, setClearOpen] = React.useState(false)
+      const [clearDeleteFiles, setClearDeleteFiles] = React.useState(false)
+      const [clearError, setClearError] = React.useState('')
+      // 清空后的结果提示，显示在「最近生成」卡片里。
+      const [historyNotice, setHistoryNotice] = React.useState(null)
 
       const load = React.useCallback(async () => {
 
@@ -13545,6 +13571,36 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       )
 
+      const openClearDialog = () => {
+        if (historyBusy || !history || !history.length) return
+        setClearDeleteFiles(false)
+        setClearError('')
+        setHistoryNotice(null)
+        setClearOpen(true)
+      }
+
+      const clearHistory = async () => {
+        if (historyBusy) return
+        setHistoryBusy(true)
+        setClearError('')
+        try {
+          const body = await promptsApi('/image/history', { action: 'clear', deleteFiles: clearDeleteFiles })
+          setHistory([])
+          setHistoryLimit(12)
+          setClearOpen(false)
+          const removed = Number(body && body.removed) || 0
+          const failed = Number(body && body.failed) || 0
+          const text = !clearDeleteFiles
+            ? t('imgHistoryClearedKeep')
+            : (failed > 0 ? t('imgHistoryClearedFailed', { n: String(failed) }) : t('imgHistoryClearedFiles', { n: String(removed) }))
+          setHistoryNotice({ kind: failed > 0 ? 'err' : 'ok', text })
+        } catch (error) {
+          setClearError(promptsErrorText(error))
+        } finally {
+          setHistoryBusy(false)
+        }
+      }
+
       return h('div', { className: 'uc-stack' },
 
         h('section', { className: 'uc-card' },
@@ -13731,21 +13787,15 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                   type: 'button',
                   className: 'uc-btn uc-btn-ghost uc-img-history-clear',
                   disabled: historyBusy,
-                  onClick: async () => {
-                    if (historyBusy) return
-                    setHistoryBusy(true)
-                    try {
-                      await promptsApi('/image/history', { action: 'clear' })
-                      setHistory([])
-                    } catch (error) {
-                      setNotice({ kind: 'err', text: promptsErrorText(error) })
-                    } finally {
-                      setHistoryBusy(false)
-                    }
-                  },
+                  onClick: openClearDialog,
                 }, t('imgHistoryClear'))
               : null,
           ),
+          historyNotice
+            ? h('div', { className: 'uc-img-history' },
+                h('p', { className: 'uc-note', role: historyNotice.kind === 'err' ? 'alert' : 'status' }, historyNotice.text),
+              )
+            : null,
           !history || history.length === 0
             ? h('div', { className: 'uc-img-history-empty' }, t('imgHistoryEmpty'))
             : h('div', { className: 'uc-img-history' },
@@ -13771,6 +13821,60 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
               ),
         ),
 
+        clearOpen
+          ? h('div', {
+              className: 'uc-modal-mask',
+              onClick: (event) => {
+                if (event.target === event.currentTarget && !historyBusy) setClearOpen(false)
+              },
+            },
+              h('div', {
+                className: 'uc-modal',
+                role: 'alertdialog',
+                'aria-modal': 'true',
+                'aria-labelledby': 'uc-img-clear-title',
+                'aria-describedby': 'uc-img-clear-body',
+                onKeyDown: (event) => {
+                  if (event.key === 'Escape' && !historyBusy) setClearOpen(false)
+                },
+              },
+                h('div', { className: 'uc-modal-title', id: 'uc-img-clear-title' }, t('imgHistoryClearTitle')),
+                h('div', { className: 'uc-modal-body', id: 'uc-img-clear-body' },
+                  h('div', null, t('imgHistoryClearConfirm')),
+                  h('label', { className: 'uc-img-clear-option' },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: clearDeleteFiles,
+                      disabled: historyBusy,
+                      onChange: (event) => setClearDeleteFiles(event.target.checked),
+                    }),
+                    h('span', null,
+                      h('span', null, t('imgHistoryClearLocal')),
+                      h('small', null, t('imgHistoryClearLocalHint')),
+                    ),
+                  ),
+                ),
+                clearError
+                  ? h('div', { className: 'uc-notice uc-notice-err', role: 'alert' }, h('span', null, clearError))
+                  : null,
+                h('div', { className: 'uc-modal-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'uc-btn',
+                    autoFocus: true,
+                    disabled: historyBusy,
+                    onClick: () => setClearOpen(false),
+                  }, t('cancel')),
+                  h('button', {
+                    type: 'button',
+                    className: 'uc-btn ' + (clearDeleteFiles ? 'uc-btn-danger-solid' : 'uc-btn-accent'),
+                    disabled: historyBusy,
+                    onClick: () => { void clearHistory() },
+                  }, historyBusy ? t('imgHistoryClearing') : t('imgHistoryClear')),
+                ),
+              ),
+            )
+          : null,
       )
 
     }

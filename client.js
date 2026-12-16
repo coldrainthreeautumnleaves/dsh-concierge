@@ -14766,6 +14766,183 @@ function PaletteCard(props) {
 }
 
 
+/* Wallpaper Engine 面板 —— 选 Wallpaper Engine 库里的壁纸。
+ *
+ * 从 UpdateCenter 里抽出来的最大一块（166 行）。
+ * 只在玻璃皮肤下渲染（lookSnapshot.skin === 'glass'）。
+ * dynamicWallpapersAllowed 是模块级函数，直接用。
+ */
+function WallpaperEnginePanel(props) {
+  const { t, look, lookSnapshot, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, wallDraft, setWallDraft, applyWallDraft, applyWe, fmtBytes } = props
+  return (
+                      h('div', { className: 'uc-we' },
+    
+                          h('button', {
+    
+                            type: 'button',
+    
+                            className: 'uc-btn',
+    
+                            onClick: () => {
+    
+                              const next = !weOpen
+    
+                              setWeOpen(next)
+    
+                              if (next && !weList) void loadWe()
+    
+                            },
+    
+                          }, weOpen ? t('weHide') : t('wePick')),
+                          h('span', { className: 'uc-we-gap', 'aria-hidden': 'true' }),
+    
+                          // 选本地文件当壁纸。
+                          //
+                          // 宿主 preload 暴露了 window.__DSH_HOST_PATHS__.pathFor(file)，
+                          // 能把 <input type="file"> 选中的 File 换成真实磁盘路径 ——
+                          // 而 /dsh-concierge/wallpaper?path= 那条路由本来就支持任意本地路径
+                          // （带类型白名单和 Range），所以这里不用上传、不用拷贝，
+                          // 只把路径存进 look.wall.src 就行，几十 MB 的视频也不用等。
+                          //
+                          // 取不到 pathFor（比如换了宿主版本）就说清楚，不静默失败。
+                          h('input', {
+                            type: 'file',
+                            accept: '.jpg,.jpeg,.png,.webp,.avif,.gif,.mp4,.webm,.mov,image/*,video/*',
+                            style: { display: 'none' },
+                            ref: wallFileRef,
+                            onChange: (event) => {
+                              const input = event.target
+                              const file = input && input.files && input.files[0]
+                              // 允许重复选同一个文件
+                              input.value = ''
+                              if (!file) return
+                              const bridge = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__ : null
+                              let filePath = ''
+                              try {
+                                filePath = bridge && typeof bridge.pathFor === 'function' ? String(bridge.pathFor(file) || '') : ''
+                              } catch (error) {
+                                filePath = ''
+                              }
+                              if (!filePath) {
+                                setWeNotice({ kind: 'err', text: t('wallPickFailed', { e: t('wallPickUnsupported') }) })
+                                return
+                              }
+                              const ext = (filePath.match(/\.[^.\\/]+$/) || [''])[0].toLowerCase()
+                              const okExt = ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif', '.mp4', '.webm', '.mov']
+                              if (!okExt.includes(ext)) {
+                                setWeNotice({ kind: 'err', text: t('wallPickUnsupported') })
+                                return
+                              }
+                              const isVideo = ext === '.mp4' || ext === '.webm' || ext === '.mov'
+                              applyWallDraft({ mode: isVideo ? 'video' : 'image', src: filePath })
+                              setWallDraft(filePath)
+                              setWeNotice({ kind: 'ok', text: t('wallPickDone', { name: String(file.name || '') }) })
+                            },
+                          }),
+                          h('button', {
+                            type: 'button',
+                            className: 'uc-btn',
+                            onClick: () => {
+                              const node = wallFileRef.current
+                              if (node) node.click()
+                            },
+                          }, t('wallPickFile')),
+                          // 提示放在两个按钮之后，别夹在中间把按钮挤开。
+                          h('p', { className: 'uc-note uc-muted uc-we-note' }, t('wallPickHint')),
+                          // 这里不能用 noticeNode：它是提示词面板内部的局部函数，
+                          // 外观页在另一个组件作用域里，引用会直接 ReferenceError 整页白屏。
+                          // 直接用通用的 uc-notice 结构。
+                          weNotice
+                            ? h('div', {
+                                className: 'uc-notice uc-notice-inline uc-we-notice '
+                                  + (weNotice.kind === 'err' ? 'uc-notice-err' : 'uc-notice-ok'),
+                                // 和提示词面板那边保持同一套无障碍语义：
+                                // 成功是状态播报，失败是警报。
+                                role: weNotice.kind === 'err' ? 'alert' : 'status',
+                              }, h('span', null, weNotice.text))
+                            : null,
+    
+                          weOpen
+    
+                            ? (weBusy || !weList
+    
+                                ? h('div', { className: 'uc-muted', style: { padding: '12px 0' } }, t('weScanning'))
+    
+                                : (weList.items && weList.items.length
+    
+                                    ? h('div', { className: 'uc-we-grid' },
+    
+                                        (weList.items.filter((item) => (dynamicWallpapersAllowed() ? (weDetect ? item.capability !== 'animated' : true) : item.capability === 'static'))).map((item) => {
+    
+                                          // 正在用的那张：视频型比 media，静态型比 preview
+    
+                                          const active = Boolean(look.wall && look.wall.src) &&
+    
+                                            (item.playable ? look.wall.src === item.media : look.wall.src === item.preview)
+    
+                                          return h('button', {
+    
+                                            key: item.id,
+    
+                                            type: 'button',
+    
+                                            className: 'uc-we-card',
+    
+                                            'data-playable': item.playable ? '1' : '0',
+    
+                                            'data-active': active ? '1' : '0',
+    
+                                            'aria-pressed': active ? 'true' : 'false',
+    
+                                            title: item.playable
+    
+                                              ? item.title
+    
+                                              : item.scene ? `${item.title}——场景壁纸，由 WebWallGL 实时渲染` : `${item.title}——Scene 型壁纸是 3D 场景，这里只能显示它的预览图`,
+    
+                                            onClick: () => applyWe(item),
+    
+                                          },
+    
+                                            item.thumb
+    
+                                              ? h('img', { className: 'uc-we-thumb', src: item.thumb, alt: '', loading: 'lazy' })
+    
+                                              : h('div', { className: 'uc-we-thumb uc-we-thumb-empty' }),
+    
+                                            h('span', { className: 'uc-we-title' }, item.title),
+    
+                                            h('span', { className: 'uc-we-badge' },
+    
+                                              active
+    
+                                                ? t('weActive') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
+    
+                                                : item.capability === 'video'
+                                                  ? t('wePlayable') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
+                                                  : item.capability === 'scene'
+                                                    ? t('weSceneLive') + (item.sceneBytes ? ' · ' + fmtBytes(item.sceneBytes) : '')
+                                                    : item.capability === 'static'
+                                                      ? t('weStaticImage')
+                                                      : t('weAnimatedOnly')),
+    
+                                          )
+    
+                                        }),
+    
+                                      )
+    
+                                    : h('div', { className: 'uc-muted', style: { padding: '12px 0' } },
+    
+                                        weList.library ? t('weEmpty') : t('weNoLibrary'))))
+    
+                            : null,
+    
+                        )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17576,174 +17753,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
                 // Wallpaper Engine：只在玻璃皮肤下有意义，和上面同一条条件
 
-                lookSnapshot.skin === 'glass'
-
-                  ? h('div', { className: 'uc-we' },
-
-                      h('button', {
-
-                        type: 'button',
-
-                        className: 'uc-btn',
-
-                        onClick: () => {
-
-                          const next = !weOpen
-
-                          setWeOpen(next)
-
-                          if (next && !weList) void loadWe()
-
-                        },
-
-                      }, weOpen ? t('weHide') : t('wePick')),
-                      h('span', { className: 'uc-we-gap', 'aria-hidden': 'true' }),
-
-                      // 选本地文件当壁纸。
-                      //
-                      // 宿主 preload 暴露了 window.__DSH_HOST_PATHS__.pathFor(file)，
-                      // 能把 <input type="file"> 选中的 File 换成真实磁盘路径 ——
-                      // 而 /dsh-concierge/wallpaper?path= 那条路由本来就支持任意本地路径
-                      // （带类型白名单和 Range），所以这里不用上传、不用拷贝，
-                      // 只把路径存进 look.wall.src 就行，几十 MB 的视频也不用等。
-                      //
-                      // 取不到 pathFor（比如换了宿主版本）就说清楚，不静默失败。
-                      h('input', {
-                        type: 'file',
-                        accept: '.jpg,.jpeg,.png,.webp,.avif,.gif,.mp4,.webm,.mov,image/*,video/*',
-                        style: { display: 'none' },
-                        ref: wallFileRef,
-                        onChange: (event) => {
-                          const input = event.target
-                          const file = input && input.files && input.files[0]
-                          // 允许重复选同一个文件
-                          input.value = ''
-                          if (!file) return
-                          const bridge = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__ : null
-                          let filePath = ''
-                          try {
-                            filePath = bridge && typeof bridge.pathFor === 'function' ? String(bridge.pathFor(file) || '') : ''
-                          } catch (error) {
-                            filePath = ''
-                          }
-                          if (!filePath) {
-                            setWeNotice({ kind: 'err', text: t('wallPickFailed', { e: t('wallPickUnsupported') }) })
-                            return
-                          }
-                          const ext = (filePath.match(/\.[^.\\/]+$/) || [''])[0].toLowerCase()
-                          const okExt = ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif', '.mp4', '.webm', '.mov']
-                          if (!okExt.includes(ext)) {
-                            setWeNotice({ kind: 'err', text: t('wallPickUnsupported') })
-                            return
-                          }
-                          const isVideo = ext === '.mp4' || ext === '.webm' || ext === '.mov'
-                          applyWallDraft({ mode: isVideo ? 'video' : 'image', src: filePath })
-                          setWallDraft(filePath)
-                          setWeNotice({ kind: 'ok', text: t('wallPickDone', { name: String(file.name || '') }) })
-                        },
-                      }),
-                      h('button', {
-                        type: 'button',
-                        className: 'uc-btn',
-                        onClick: () => {
-                          const node = wallFileRef.current
-                          if (node) node.click()
-                        },
-                      }, t('wallPickFile')),
-                      // 提示放在两个按钮之后，别夹在中间把按钮挤开。
-                      h('p', { className: 'uc-note uc-muted uc-we-note' }, t('wallPickHint')),
-                      // 这里不能用 noticeNode：它是提示词面板内部的局部函数，
-                      // 外观页在另一个组件作用域里，引用会直接 ReferenceError 整页白屏。
-                      // 直接用通用的 uc-notice 结构。
-                      weNotice
-                        ? h('div', {
-                            className: 'uc-notice uc-notice-inline uc-we-notice '
-                              + (weNotice.kind === 'err' ? 'uc-notice-err' : 'uc-notice-ok'),
-                            // 和提示词面板那边保持同一套无障碍语义：
-                            // 成功是状态播报，失败是警报。
-                            role: weNotice.kind === 'err' ? 'alert' : 'status',
-                          }, h('span', null, weNotice.text))
-                        : null,
-
-                      weOpen
-
-                        ? (weBusy || !weList
-
-                            ? h('div', { className: 'uc-muted', style: { padding: '12px 0' } }, t('weScanning'))
-
-                            : (weList.items && weList.items.length
-
-                                ? h('div', { className: 'uc-we-grid' },
-
-                                    (weList.items.filter((item) => (dynamicWallpapersAllowed() ? (weDetect ? item.capability !== 'animated' : true) : item.capability === 'static'))).map((item) => {
-
-                                      // 正在用的那张：视频型比 media，静态型比 preview
-
-                                      const active = Boolean(look.wall && look.wall.src) &&
-
-                                        (item.playable ? look.wall.src === item.media : look.wall.src === item.preview)
-
-                                      return h('button', {
-
-                                        key: item.id,
-
-                                        type: 'button',
-
-                                        className: 'uc-we-card',
-
-                                        'data-playable': item.playable ? '1' : '0',
-
-                                        'data-active': active ? '1' : '0',
-
-                                        'aria-pressed': active ? 'true' : 'false',
-
-                                        title: item.playable
-
-                                          ? item.title
-
-                                          : item.scene ? `${item.title}——场景壁纸，由 WebWallGL 实时渲染` : `${item.title}——Scene 型壁纸是 3D 场景，这里只能显示它的预览图`,
-
-                                        onClick: () => applyWe(item),
-
-                                      },
-
-                                        item.thumb
-
-                                          ? h('img', { className: 'uc-we-thumb', src: item.thumb, alt: '', loading: 'lazy' })
-
-                                          : h('div', { className: 'uc-we-thumb uc-we-thumb-empty' }),
-
-                                        h('span', { className: 'uc-we-title' }, item.title),
-
-                                        h('span', { className: 'uc-we-badge' },
-
-                                          active
-
-                                            ? t('weActive') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
-
-                                            : item.capability === 'video'
-                                              ? t('wePlayable') + (item.bytes ? ' · ' + fmtBytes(item.bytes) : '')
-                                              : item.capability === 'scene'
-                                                ? t('weSceneLive') + (item.sceneBytes ? ' · ' + fmtBytes(item.sceneBytes) : '')
-                                                : item.capability === 'static'
-                                                  ? t('weStaticImage')
-                                                  : t('weAnimatedOnly')),
-
-                                      )
-
-                                    }),
-
-                                  )
-
-                                : h('div', { className: 'uc-muted', style: { padding: '12px 0' } },
-
-                                    weList.library ? t('weEmpty') : t('weNoLibrary'))))
-
-                        : null,
-
-                    )
-
-                  : null,
+                lookSnapshot.skin === 'glass' ? h(WallpaperEnginePanel, { t, look, lookSnapshot, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, wallDraft, setWallDraft, applyWallDraft, applyWe, fmtBytes }) : null,
 
                 h('p', { className: 'uc-perf-hint' }, t('lookHint')),
 

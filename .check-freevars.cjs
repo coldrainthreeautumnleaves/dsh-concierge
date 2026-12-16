@@ -14,7 +14,7 @@ const lines = src.split("\n");
 
 const components = [
   "NpmInstallCard", "FoldersCard", "TokenCard", "SourcesCard", "PluginsListCard",
-  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard", "PendingUpdatesCard", "PaletteCard",
+  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard", "PendingUpdatesCard", "PaletteCard", "WallpaperEnginePanel",
 ];
 
 // 模块级 / 全局内置的名字：这些不是 props 也不需要声明
@@ -30,7 +30,7 @@ const globals = new Set([
   "CSS", "getComputedStyle", "matchMedia", "Intl", "RegExp", "Symbol", "Proxy", "Reflect",
   // 模块级函数（client.js 顶层定义的）
   "settingRow", "switchControl", "renderRow", "ignoreMap", "setIgnore",
-  "relativeTime", "messageOf", "showToast", "t", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate",
+  "relativeTime", "messageOf", "error", "showToast", "t", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate", "dynamicWallpapersAllowed",
   "features", "featureOn", "featureUpdate", "featureListeners", "loadFeatures",
   "EXT_TABS", "BASE_TABS", "API", "NS", "CSS", "STYLE",
   // 常见属性名
@@ -72,6 +72,8 @@ function stripStrings(s) {
   // 先去掉注释（// 行注释、/* */ 块注释），否则注释里的词会被当成标识符
   s = s.replace(/\/\*[\s\S]*?\*\//g, '');
   s = s.replace(/^\s*\/\/.*$/gm, '');
+  // 去掉正则字面量（/.../flags）—— 里面的 $ 会被误认成标识符
+  s = s.replace(/(?<![\w)\]}])\/(?:\\.|[^\/\\\n])+\/[gimsuy]*/g, ' ');
   // 普通字符串 → ''
   s = s.replace(/'(?:[^'\\]|\\.)*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""');
   // 模板字符串 → 只保留 ${...} 里的表达式
@@ -107,7 +109,7 @@ for (const name of components) {
   // 对象字面量的 key 不是变量引用：`{ padding: ... }` 里的 padding
   s2 = s2.replace(/([{,])\s*([A-Za-z_$][\w$]*)\s*:/g, "$1 ");
   const ids = new Set();
-  for (const mm of s2.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)/g)) ids.add(mm[1]);
+  for (const mm of s2.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)/g)) { if (mm[1] !== String.fromCharCode(36)) ids.add(mm[1]); }
 
   const declared = new Set(["props", name, ...props]);
   for (const mm of s2.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) declared.add(mm[1]);

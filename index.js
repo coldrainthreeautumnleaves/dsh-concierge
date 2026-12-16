@@ -217,6 +217,7 @@ const KIND_FILES = { prompt: PROMPTS_FILE, memory: MEMORY_FILE }
  */
 const IMAGE_CONFIG_FILE = path.join(DATA_DIR, 'image-gen.json')
 const IMAGE_DIR = path.join(DATA_DIR, 'images')
+const IMAGE_HISTORY_FILE = path.join(DATA_DIR, 'image-history.json')
 
 // 生图接口可能要跑十几秒到一分钟，比别的请求宽松得多。
 const IMAGE_TIMEOUT_MS = 120_000
@@ -236,6 +237,8 @@ const IMAGE_DEFAULT_CONFIG = Object.freeze({
   // 用户可能想让图直接落到自己的图片文件夹或某个项目里，所以做成可改。
   saveDir: '',
   size: '1024x1024',
+  // 画质：auto 就不传，交给模型默认。low/medium/high 才下发。
+  quality: 'auto',
 })
 
 /* 内置提示词模板。
@@ -1637,6 +1640,15 @@ ctx.effect(() => {
       handler: withGuard(ctx, (request, response) => handleImageTest(request, response, ctx)),
     }),
     'dsh-concierge: image test route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/prompts/image/history`,
+      handler: withGuard(ctx, (request, response) => handleImageHistory(request, response)),
+    }),
+    'dsh-concierge: image history route',
   )
 
   // A plugin updated into a broken state should not keep breaking every start.
@@ -9277,6 +9289,7 @@ function normalizeImageConfig(value) {
     key: typeof source.key === 'string' ? source.key.trim() : '',
     saveDir: typeof source.saveDir === 'string' ? source.saveDir.trim() : '',
     size: typeof source.size === 'string' ? source.size.trim() : IMAGE_DEFAULT_CONFIG.size,
+    quality: ['low', 'medium', 'high'].includes(String(source.quality || '')) ? String(source.quality) : 'auto',
   }
 }
 
@@ -9313,6 +9326,7 @@ function publicImageConfig(config) {
     baseUrl: config.baseUrl,
     model: config.model,
     size: config.size,
+    quality: config.quality || 'auto',
     saveDir: config.saveDir,
     defaultSaveDir: IMAGE_DIR,
     hasKey: Boolean(config.key),
@@ -9345,6 +9359,17 @@ function imageEndpointOf(baseUrl) {
   return value + '/images/generations'
 }
 
+// 图生图：把 baseUrl 补成 /images/edits 端点（跟 generations 同一套补法）。
+function imageEditsEndpointOf(baseUrl) {
+  const value = String(baseUrl || '').trim().replace(/\/+$/, '')
+  if (!value) return ''
+  if (/\/images\/edits$/i.test(value)) return value
+  if (/\/images\/generations$/i.test(value)) return value.replace(/\/images\/generations$/i, '/images/edits')
+  if (/\/v\d+$/i.test(value)) return value + '/images/edits'
+  if (!/\/v\d+\//i.test(value)) return value + '/v1/images/edits'
+  return value + '/images/edits'
+}
+
 // 把 baseUrl 补成 /v1/responses 端点。
 function responsesEndpointOf(baseUrl) {
   const value = String(baseUrl || '').trim().replace(/\/+$/, '')
@@ -9372,6 +9397,8 @@ async function requestImageViaResponses(config, prompt, options) {
   }
   const size = (options && options.size) || config.size
   if (size) body.tools[0].size = size
+  const quality = String((options && options.quality) || config.quality || 'auto')
+  if (quality && quality !== 'auto') body.tools[0].quality = quality
   let response
   try {
     response = await fetchWithTimeout(url, {
@@ -9416,29 +9443,63 @@ async function requestImageGeneration(config, prompt, options) {
   if (!config.model) return { ok: false, error: '还没有填生图模型' }
   if (!config.key) return { ok: false, error: '还没有填生图密钥' }
 
-  const body = {
-    model: config.model,
-    prompt,
-    n: 1,
-  }
   const size = (options && options.size) || config.size
-  if (size) body.size = size
-  if (options && Number.isFinite(Number(options.seed))) body.seed = Number(options.seed)
+  const quality = String((options && options.quality) || config.quality || 'auto')
+  const count = Math.max(1, Math.min(4, Number(options && options.n) || 1))
+  const references = Array.isArray(options && options.referenceImages) ? options.referenceImages : []
+  const seed = options && Number.isFinite(Number(options.seed)) ? Number(options.seed) : null
 
   let response
-  try {
-    response = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${config.key}`,
-      },
-      body: JSON.stringify(body),
-    }, IMAGE_TIMEOUT_MS)
-  } catch (error) {
-    const message = messageOf(error)
-    const hint = /超时/.test(message) ? '（超时：生图通常要十几秒，网络慢或者服务排队时会超过 2 分钟）' : ''
-    return { ok: false, error: redactSecret(`生图请求失败${hint}：${message}`, config.key) }
+  if (references.length) {
+    // 图生图 / 编辑：OpenAI 兼容的 /images/edits，multipart 表单。
+    const editUrl = imageEditsEndpointOf(config.baseUrl)
+    const form = new FormData()
+    form.append('model', config.model)
+    form.append('prompt', prompt)
+    form.append('n', String(count))
+    if (size) form.append('size', size)
+    if (quality && quality !== 'auto') form.append('quality', quality)
+    if (seed !== null) form.append('seed', String(seed))
+    for (let idx = 0; idx < references.length; idx++) {
+      const loaded = references[idx]
+      if (!loaded || !loaded.data) return { ok: false, error: '参考图数据是空的' }
+      form.append('image', new Blob([loaded.data], { type: loaded.mediaType }), 'ref-' + idx + imageExtensionOf(loaded.mediaType))
+    }
+    try {
+      response = await fetchWithTimeout(editUrl, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + config.key },
+        body: form,
+      }, IMAGE_TIMEOUT_MS)
+    } catch (error) {
+      const message = messageOf(error)
+      const hint = /超时/.test(message) ? '（超时：生图通常要十几秒，网络慢或者服务排队时会超过 2 分钟）' : ''
+      return { ok: false, error: redactSecret('生图请求失败' + hint + '：' + message, config.key) }
+    }
+  } else {
+    const body = {
+      model: config.model,
+      prompt,
+      n: count,
+    }
+    if (size) body.size = size
+    if (quality && quality !== 'auto') body.quality = quality
+    if (seed !== null) body.seed = seed
+
+    try {
+      response = await fetchWithTimeout(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + config.key,
+        },
+        body: JSON.stringify(body),
+      }, IMAGE_TIMEOUT_MS)
+    } catch (error) {
+      const message = messageOf(error)
+      const hint = /超时/.test(message) ? '（超时：生图通常要十几秒，网络慢或者服务排队时会超过 2 分钟）' : ''
+      return { ok: false, error: redactSecret('生图请求失败' + hint + '：' + message, config.key) }
+    }
   }
 
   const text = await response.text().catch(() => '')
@@ -9453,7 +9514,7 @@ async function requestImageGeneration(config, prompt, options) {
     // 不少中转站（CoreCode 就是）只在 /v1/responses 上支持 image_generation，
     // 所以这里自动换一条路试一次，而不是把 405 直接甩给用户 ——
     // 那个错误码完全看不出「换个协议就行」。
-    if (response.status === 404 || response.status === 405) {
+    if (!references.length && (response.status === 404 || response.status === 405)) {
       const viaResponses = await requestImageViaResponses(config, prompt, options)
       if (viaResponses.ok) return viaResponses
       return {
@@ -9461,6 +9522,15 @@ async function requestImageGeneration(config, prompt, options) {
         error: redactSecret(
           '生图接口返回 ' + response.status + '：这个地址不支持 /images/generations，'
             + '改用 /responses 也没成功（' + viaResponses.error + '）。',
+          config.key,
+        ),
+      }
+    }
+    if (references.length && (response.status === 404 || response.status === 405)) {
+      return {
+        ok: false,
+        error: redactSecret(
+          '生图接口返回 ' + response.status + '：这个地址不支持 /images/edits（图生图）。',
           config.key,
         ),
       }
@@ -9541,6 +9611,30 @@ function imageExtensionOf(mediaType) {
 //
 // 目录可以在设置里改（saveDir）。写不进去就退回默认目录，
 // 别因为用户填了个不存在的盘符就把整次生成废掉。
+// 生成记录：一张一条，最多留 200 条（只删记录不删文件）。
+// 字段都是页面展示需要的：路径、提示词、模型、尺寸、时间、参考图数量。
+const IMAGE_HISTORY_MAX = 200
+
+async function readImageHistory() {
+  try {
+    const store = await readStore(IMAGE_HISTORY_FILE, { items: [] })
+    return Array.isArray(store && store.items) ? store.items : []
+  } catch {
+    return []
+  }
+}
+
+async function recordImageHistory(entry) {
+  try {
+    const items = await readImageHistory()
+    items.unshift(entry)
+    if (items.length > IMAGE_HISTORY_MAX) items.length = IMAGE_HISTORY_MAX
+    await writeStore(IMAGE_HISTORY_FILE, { items })
+  } catch {
+    /* 记录失败不影响生图 */
+  }
+}
+
 async function saveImageFile(mediaType, data, saveDir) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const name = stamp + '-' + randomUUID().slice(0, 8) + imageExtensionOf(mediaType)
@@ -9570,25 +9664,44 @@ async function generateImageInto(ctx, config, prompt, options) {
   const result = await requestImageGeneration(config, prompt, options)
   if (!result.ok) return { ok: false, error: result.error }
 
-  const first = result.images[0]
-  const savedPath = await saveImageFile(first.mediaType, first.data, config.saveDir)
-
+  // 一次可能出多张（n）。每张都落盘 + 进附件库，任何一张失败不影响其他张。
   const attachments = ctx && typeof ctx.get === 'function' ? ctx.get('attachments') : null
-  if (attachments && typeof attachments.saveImages === 'function') {
-    try {
-      const refs = await attachments.saveImages([{
-        data: first.data,
-        mediaType: first.mediaType,
-        name: `generated-${Date.now()}${imageExtensionOf(first.mediaType)}`,
-      }])
-      const ref = Array.isArray(refs) ? refs[0] : refs
-      if (ref) return { ok: true, ref, mediaType: first.mediaType, path: savedPath }
-    } catch (error) {
-      // 附件库拒绝（超限、格式不支持）时退到「只落盘」。
-      return { ok: true, ref: null, mediaType: first.mediaType, path: savedPath, attachError: messageOf(error) }
+  const images = []
+  let attachError = ''
+  for (let idx = 0; idx < result.images.length; idx++) {
+    const item = result.images[idx]
+    const savedPath = await saveImageFile(item.mediaType, item.data, config.saveDir)
+    let ref = null
+    if (attachments && typeof attachments.saveImages === 'function') {
+      try {
+        const refs = await attachments.saveImages([{
+          data: item.data,
+          mediaType: item.mediaType,
+          name: `generated-${Date.now()}-${idx}${imageExtensionOf(item.mediaType)}`,
+        }])
+        ref = Array.isArray(refs) ? refs[0] : refs
+      } catch (error) {
+        // 附件库拒绝（超限、格式不支持）时退到「只落盘」。
+        if (!attachError) attachError = messageOf(error)
+      }
     }
+    images.push({ mediaType: item.mediaType, data: item.data, path: savedPath, ref })
+    if (savedPath) await recordImageHistory({
+      path: savedPath,
+      prompt,
+      model: config.model,
+      size: (options && options.size) || config.size || '',
+      quality: (options && options.quality) || config.quality || 'auto',
+      at: new Date().toISOString(),
+      refs: Array.isArray(options && options.referenceImages) ? options.referenceImages.length : 0,
+    })
   }
-  return { ok: true, ref: null, mediaType: first.mediaType, path: savedPath }
+  if (!images.length) return { ok: false, error: '没有拿到可用图片' }
+
+  const first = images[0]
+  const out = { ok: true, images, mediaType: first.mediaType, path: first.path, ref: first.ref }
+  if (attachError) out.attachError = attachError
+  return out
 }
 
 // 工具：模型在对话里被要求画图时调它。
@@ -9609,7 +9722,8 @@ function createGenerateImageTool(ctx) {
       '',
       '调用时：',
       '  · 提示词写具体——主体、风格、构图、光线、色调。中文英文都行，但具体 > 抽象；',
-      '  · 一次只画一张。用户要改上一张，把修改点写进新提示词重画，不要试图在原图上编辑；',
+      '  · 改图 / 图生图：把参考图路径传给 referenceImages（本地绝对路径或 data URL），会走 /images/edits；',
+      '  · 一次可以出 1–4 张：n 传 2 以上就是多张；seed 传同一个数可以复现同一张；',
       '  · 没配置生图接口时会返回一段说明，直接转告用户，不要反复重试。',
     ].join('\n'),
     parameters: {
@@ -9620,11 +9734,28 @@ function createGenerateImageTool(ctx) {
       },
       size: {
         type: 'string',
-        description: '可选尺寸，形如 1024x1024、1024x768。不填就用设置里的默认值。',
+        description: '可选尺寸，形如 1024x1024、1024x1536、1536x1024、auto。不填就用设置里的默认值。',
+      },
+      quality: {
+        type: 'string',
+        enum: ['auto', 'low', 'medium', 'high'],
+        description: '可选画质。auto 用接口默认；low/medium/high 视模型支持情况而定。',
+      },
+      n: {
+        type: 'number',
+        description: '可选张数，1–4。不填就是 1 张。',
+      },
+      seed: {
+        type: 'number',
+        description: '可选随机种子。传同一个 seed 可以复现同一张图。',
+      },
+      referenceImages: {
+        type: 'array',
+        description: '可选参考图列表（1–5 张）。每项是本地图片绝对路径或 data URL。传了就走图生图 / 编辑，不传就是文生图。',
       },
     },
-    // 返回值是一份纯 JSON：{ text, image? }。
-    // render 把它摊成 content blocks —— 有附件引用就给一个 image 块，
+    // 返回值是一份纯 JSON：{ text, images?: [{ attachment }] }。
+    // render 把它摊成 content blocks —— 有附件引用就给 image 块，
     // 没有（附件库不可用）就只留文字。render 的返回值只要求是可序列化的
     // JSON，不限制 block 类型，所以图片能直接出现在对话里。
     output: {
@@ -9632,14 +9763,16 @@ function createGenerateImageTool(ctx) {
         type: 'object',
         properties: {
           text: { type: 'string' },
-          image: { type: 'object' },
+          images: { type: 'array' },
         },
         required: ['text'],
       },
       render: (_args, value) => {
         const blocks = [{ type: 'text', text: String((value && value.text) || '') }]
-        const image = value && value.image
-        if (image && image.attachment) blocks.push({ type: 'image', attachment: image.attachment })
+        const images = Array.isArray(value && value.images) ? value.images : []
+        for (const image of images) {
+          if (image && image.attachment) blocks.push({ type: 'image', attachment: image.attachment })
+        }
         return blocks
       },
     },
@@ -9653,14 +9786,82 @@ function createGenerateImageTool(ctx) {
       const options = {}
       const size = String((args && args.size) || '').trim()
       if (size) options.size = size
+      const quality = String((args && args.quality) || '').trim()
+      if (quality) options.quality = quality
+      const n = Number(args && args.n)
+      if (Number.isFinite(n) && n >= 1) options.n = Math.min(4, Math.round(n))
+      if (args && args.seed !== undefined && args.seed !== null && args.seed !== '') {
+        const seed = Number(args.seed)
+        if (Number.isFinite(seed)) options.seed = seed
+      }
+
+      // 参考图：本地路径 / data URL → { mediaType, data }
+      const rawRefs = Array.isArray(args && args.referenceImages) ? args.referenceImages : []
+      if (rawRefs.length > 5) return { text: '参考图最多 5 张。' }
+      if (rawRefs.length) {
+        const refs = []
+        for (const raw of rawRefs) {
+          // 三种写法：本地路径 / data URL 字符串，或对话里的附件引用对象
+          if (raw && typeof raw === 'object' && raw.attachmentId) {
+            const attachments = ctx && typeof ctx.get === 'function' ? ctx.get('attachments') : null
+            if (!attachments || typeof attachments.readImage !== 'function') return { text: '参考图加载失败：附件库不可用' }
+            try {
+              const stored = await attachments.readImage(raw)
+              const data = Buffer.from(stored.data)
+              if (!data.length) return { text: '参考图加载失败：附件是空的' }
+              if (data.length > IMAGE_MAX_BYTES) return { text: '参考图太大，超过 24MB' }
+              refs.push({ mediaType: sniffImageType(data), data })
+            } catch (error) {
+              return { text: '参考图加载失败：' + messageOf(error) }
+            }
+            continue
+          }
+          const loaded = await loadImageReference(raw)
+          if (!loaded.ok) return { text: '参考图加载失败：' + loaded.error }
+          refs.push({ mediaType: loaded.mediaType, data: loaded.data })
+        }
+        options.referenceImages = refs
+      }
+
       const generated = await generateImageInto(ctx, config, prompt, options)
       if (!generated.ok) return { text: `生成失败：${generated.error}` }
-      const note = generated.path ? `已按描述生成图片，本地文件在 ${generated.path}` : '已按描述生成图片。'
-      if (generated.attachError) {
-        return { text: `${note}（图片没能存进附件库：${generated.attachError}）` }
-      }
-      return generated.ref ? { text: note, image: { attachment: generated.ref } } : { text: note }
+
+      const paths = generated.images.map((item) => item.path).filter(Boolean)
+      const note = paths.length
+        ? `已生成 ${generated.images.length} 张图片，本地文件在：\n${paths.map((p) => '- ' + p).join('\n')}`
+        : `已生成 ${generated.images.length} 张图片。`
+      const withText = generated.attachError ? note + `（部分图片没能存进附件库：${generated.attachError}）` : note
+      const attachments = generated.images.map((item) => item.ref).filter(Boolean)
+      return attachments.length
+        ? { text: withText, images: attachments.map((attachment) => ({ attachment })) }
+        : { text: withText }
     },
+  }
+}
+
+// 把参考图参数解析成 { mediaType, data }。
+// 支持三种写法：本地绝对路径、data URL、纯 base64。
+async function loadImageReference(raw) {
+  const value = String(raw || '').trim()
+  if (!value) return { ok: false, error: '参考图是空的' }
+  if (/^data:image\//i.test(value)) {
+    const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/i.exec(value)
+    if (!m) return { ok: false, error: 'data URL 格式不对' }
+    const data = Buffer.from(m[2], 'base64')
+    if (!data.length) return { ok: false, error: 'data URL 里没有图片数据' }
+    if (data.length > IMAGE_MAX_BYTES) return { ok: false, error: '参考图太大，超过 24MB' }
+    return { ok: true, mediaType: sniffImageType(data), data }
+  }
+  try {
+    const absolute = path.resolve(value)
+    const info = await statOf(absolute)
+    if (!info.isFile()) return { ok: false, error: '参考图不是文件：' + value }
+    if (info.size > IMAGE_MAX_BYTES) return { ok: false, error: '参考图太大，超过 24MB' }
+    const data = await readFile(absolute)
+    if (!data.length) return { ok: false, error: '参考图是空文件：' + value }
+    return { ok: true, mediaType: sniffImageType(data), data }
+  } catch (error) {
+    return { ok: false, error: '读不到参考图 ' + value + '：' + messageOf(error) }
   }
 }
 
@@ -9683,6 +9884,7 @@ async function handleImageConfig(request, response) {
     if (body && typeof body.baseUrl === 'string') patch.baseUrl = body.baseUrl
     if (body && typeof body.model === 'string') patch.model = body.model
     if (body && typeof body.size === 'string') patch.size = body.size
+  if (body && typeof body.quality === 'string') patch.quality = body.quality
     if (body && typeof body.saveDir === 'string') patch.saveDir = body.saveDir
     // key 只在明确传了非空字符串时才覆盖：页面上的输入框默认是空的，
     // 用户没改就保存，不该把已有密钥清掉。
@@ -9713,7 +9915,31 @@ async function handleImageTest(request, response, ctx) {
       mediaType: generated.mediaType,
       attached: Boolean(generated.ref),
       attachError: generated.attachError || '',
+      paths: generated.images.map((item) => item.path).filter(Boolean),
     }, 200)
+  } catch (error) {
+    sendJsonError(response, 400, messageOf(error))
+  }
+}
+
+// 生图历史：GET 回最近的记录（新的在前），POST { action: 'clear' } 清空记录。
+async function handleImageHistory(request, response) {
+  if (request.method === 'GET') {
+    try {
+      const items = await readImageHistory()
+      sendNodeJson(response, { ok: true, items }, 200)
+    } catch (error) {
+      sendJsonError(response, 500, messageOf(error))
+    }
+    return
+  }
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    if (body && body.action === 'clear') {
+      await writeStore(IMAGE_HISTORY_FILE, { items: [] })
+    }
+    sendNodeJson(response, { ok: true }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }

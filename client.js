@@ -8494,6 +8494,17 @@ function applyLook() {
       imgTestOk: '接口通了，图已生成',
       imgPreviewAt: '图片已存到：{p}',
       imgHowTo: '怎么用：在对话里直接说「画一张…」。模型会调用 generate_image，图片显示在对话里，同时存进 DSH 附件库，翻旧会话也还在。',
+      imgQuality: '画质',
+      imgQualityAuto: '自动（接口默认）',
+      imgQualityLow: '低',
+      imgQualityMedium: '中',
+      imgQualityHigh: '高',
+      imgHistoryTitle: '最近生成',
+      imgHistoryEmpty: '还没有生成记录',
+      imgHistoryClear: '清空记录',
+      imgHistoryClearConfirm: '清空生成记录？图片文件不会被删除。',
+      imgHistoryRefs: '{n} 张参考图',
+      imgHistoryMore: '显示更多',
       promptsMemoryTitle: '全局记忆',
       promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
       promptsCount: '{n} 条',
@@ -9366,6 +9377,17 @@ function applyLook() {
       imgTestOk: 'Endpoint works, image generated',
       imgPreviewAt: 'Saved to: {p}',
       imgHowTo: 'How to use: just ask for a picture in chat. The model calls generate_image, the image appears in the conversation and is stored in the DSH attachment store, so it survives in old sessions.',
+      imgQuality: 'Quality',
+      imgQualityAuto: 'Auto (endpoint default)',
+      imgQualityLow: 'Low',
+      imgQualityMedium: 'Medium',
+      imgQualityHigh: 'High',
+      imgHistoryTitle: 'Recent generations',
+      imgHistoryEmpty: 'No generations yet',
+      imgHistoryClear: 'Clear history',
+      imgHistoryClearConfirm: 'Clear the history? Image files are kept.',
+      imgHistoryRefs: '{n} reference image(s)',
+      imgHistoryMore: 'Show more',
       promptsMemoryTitle: 'Global memory',
       promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
       promptsCount: '{n} entries',
@@ -10867,6 +10889,17 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 /* 试出来的图：限宽限高，别把整页撑开。 */
 .uc-img-preview { display: flex; flex-direction: column; gap: var(--uc-sp-2); padding: 0 20px 12px; }
 .uc-img-preview > img { max-width: 100%; max-height: 320px; border-radius: var(--uc-r-card); box-shadow: var(--uc-shadow-1); align-self: flex-start; }
+
+.uc-img-history { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 12px; }
+.uc-img-history-head { display: flex; align-items: center; gap: 10px; }
+.uc-img-history-title { font-weight: 600; }
+.uc-img-history-clear { margin-left: auto; }
+.uc-img-history-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.uc-img-history-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.uc-img-history-item img { width: 100%; height: 140px; object-fit: cover; border-radius: var(--uc-r-card); box-shadow: var(--uc-shadow-1); background: var(--uc-inset); }
+.uc-img-history-prompt { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.uc-img-history-meta { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.uc-img-history-empty { color: var(--dsw-alias-label-secondary); font-size: 13px; padding: 4px 0; }
 
 /* ── 提示词卡片：头部整条可点，收起 / 展开 ── */
 /* 折叠卡的头必须和它上面那张「总开关」卡片用同一套度量。
@@ -13255,7 +13288,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [config, setConfig] = React.useState(null)
 
-      const [draft, setDraft] = React.useState({ enabled: false, baseUrl: '', model: '', size: '', saveDir: '', key: '' })
+      const [draft, setDraft] = React.useState({ enabled: false, baseUrl: '', model: '', size: '', quality: 'auto', saveDir: '', key: '' })
 
       const [busy, setBusy] = React.useState(null)
 
@@ -13267,6 +13300,11 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       const [models, setModels] = React.useState(null)
 
       const [modelsBusy, setModelsBusy] = React.useState(false)
+
+      // 生图历史：最近生成的图（新的在前）。只取前 N 条，点「显示更多」再多取。
+      const [history, setHistory] = React.useState(null)
+      const [historyLimit, setHistoryLimit] = React.useState(12)
+      const [historyBusy, setHistoryBusy] = React.useState(false)
 
       const load = React.useCallback(async () => {
 
@@ -13283,6 +13321,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             baseUrl: typeof next.baseUrl === 'string' ? next.baseUrl : '',
             model: typeof next.model === 'string' ? next.model : '',
             size: typeof next.size === 'string' ? next.size : '',
+            quality: typeof next.quality === 'string' ? next.quality : 'auto',
+            saveDir: typeof next.saveDir === 'string' ? next.saveDir : '',
             // 密钥不回显：留空表示「保持原来的」，只有真的输入了才覆盖。
             key: '',
           })
@@ -13296,6 +13336,17 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
       }, [])
 
       React.useEffect(() => { void load() }, [load])
+
+      const loadHistory = React.useCallback(async () => {
+        try {
+          const body = await promptsApi('/image/history')
+          setHistory(Array.isArray(body.items) ? body.items : [])
+        } catch {
+          setHistory([])
+        }
+      }, [])
+
+      React.useEffect(() => { void loadHistory() }, [loadHistory])
 
       const save = async () => {
 
@@ -13312,6 +13363,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             baseUrl: draft.baseUrl,
             model: draft.model,
             size: draft.size,
+            quality: draft.quality,
             saveDir: draft.saveDir,
             key: draft.key,
           })
@@ -13351,6 +13403,8 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
           const body = await promptsApi('/image/test', { prompt: '' })
 
           setPreview(body && body.path ? String(body.path) : null)
+
+          void loadHistory()
 
           setNotice({ kind: 'ok', text: t('imgTestOk') })
 
@@ -13548,6 +13602,24 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
             field(t('imgSize'), 'size', { placeholder: '1024x1024' }),
 
+            // 画质：auto 就不传，交给模型默认。
+            h('label', { className: 'uc-field' },
+              h('span', { className: 'uc-field-label' }, t('imgQuality')),
+              h('select', {
+                className: 'uc-select',
+                value: draft.quality || 'auto',
+                onChange: (event) => {
+                  const value = event.target.value
+                  setDraft((prev) => ({ ...prev, quality: value }))
+                },
+              },
+                h('option', { value: 'auto' }, t('imgQualityAuto')),
+                h('option', { value: 'low' }, t('imgQualityLow')),
+                h('option', { value: 'medium' }, t('imgQualityMedium')),
+                h('option', { value: 'high' }, t('imgQualityHigh')),
+              ),
+            ),
+
             // 存图目录：留空就用默认的（下面把默认路径显示出来，用户知道去哪找）。
             field(t('imgSaveDir'), 'saveDir', {
               placeholder: (config && config.defaultSaveDir) || t('imgSaveDirPlaceholder'),
@@ -13589,6 +13661,52 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           h('p', { className: 'uc-note uc-muted' }, t('imgHowTo')),
 
+        ),
+
+        // 最近生成：看一眼就知道最近画了什么，不用去文件夹里翻。
+        h('section', { className: 'uc-card' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('imgHistoryTitle')),
+            history && history.length
+              ? h('button', {
+                  type: 'button',
+                  className: 'uc-btn uc-btn-ghost uc-img-history-clear',
+                  disabled: historyBusy,
+                  onClick: async () => {
+                    if (historyBusy) return
+                    setHistoryBusy(true)
+                    try {
+                      await promptsApi('/image/history', { action: 'clear' })
+                      setHistory([])
+                    } catch (error) {
+                      setNotice({ kind: 'err', text: promptsErrorText(error) })
+                    } finally {
+                      setHistoryBusy(false)
+                    }
+                  },
+                }, t('imgHistoryClear'))
+              : null,
+          ),
+          !history || history.length === 0
+            ? h('div', { className: 'uc-img-history-empty' }, t('imgHistoryEmpty'))
+            : h('div', { className: 'uc-img-history' },
+                h('div', { className: 'uc-img-history-grid' },
+                  ...history.slice(0, historyLimit).map((item) => h('div', { key: item.path + item.at, className: 'uc-img-history-item' },
+                    h('img', { src: imageFileUrl(item.path), alt: '', loading: 'lazy' }),
+                    h('div', { className: 'uc-img-history-prompt', title: item.prompt }, item.prompt),
+                    h('div', { className: 'uc-img-history-meta' },
+                      [item.model, item.size, item.quality && item.quality !== 'auto' ? item.quality : '', item.refs ? t('imgHistoryRefs', { n: String(item.refs) }) : '']
+                        .filter(Boolean).join(' · ')),
+                  )),
+                ),
+                history.length > historyLimit
+                  ? h('button', {
+                      type: 'button',
+                      className: 'uc-btn',
+                      onClick: () => setHistoryLimit((n) => n + 24),
+                    }, t('imgHistoryMore'))
+                  : null,
+              ),
         ),
 
       )

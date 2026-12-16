@@ -9749,11 +9749,64 @@ const IMAGE_CAPABILITY_TEXT = [
   '**用户要动图 / 动态图 / GIF / 循环动画 / 会动的图或表情包时**：',
   '  · 直接调用 generate_image，传 output_format: "gif"；可再传 frame_count（2–16 帧）和 frame_duration_ms（每帧 20–2000 毫秒）。整张 GIF 由生图模型一次生成。',
   '  · 用参考图做动图：把参考图的本地路径或 data URL 传给 referenceImages，同时传 output_format: "gif"（会走图生图 / 编辑接口）。',
-  '  · 不要先调 generate_image 画多张静态关键帧，再用 PIL / sharp / ffmpeg / 脚本在本地拼帧做动画 —— 那样更慢、更贵，效果也更差。',
+  '  · 工具返回的 GIF 就是成品：原样展示给用户。不要再抽帧、放大、锐化、调色、重编码，也不要用 PIL / sharp / ffmpeg / 脚本把帧拼回 GIF，不要本地做任何「高清化」「优化」。',
+  '  · 如果 GIF 的尺寸或画质不如预期，把实际尺寸、帧数告诉用户，由用户决定，不要自己本地处理。',
+  '  · 不要用脚本在本地做动画：既不要先调 generate_image 画多张静态关键帧再拼帧，也不要对生图模型直接返回的 GIF 抽帧再重拼 —— 那样更慢、更贵，效果也更差。',
   '',
   '其它用法：改图 / 图生图传 referenceImages；一次出多张传 n（1–4）；seed 传同一个数可复现；quality 可选 auto / low / medium / high。',
   '生成要花钱、要等十几秒到一分钟（GIF 更久），只在用户确实要图时调用；没配好接口时工具会返回说明，直接转告用户。',
 ].join('\n')
+
+// 从 GIF 字节里读出实际尺寸和帧数，写进工具结果里让模型直接知道成品情况。
+// 模型以前会自己去抽帧、放大、重编码；把「这就是成品、实际多大」摆在结果里，省得它再动手。
+// 读不出来就返回 null，绝不影响生图本身。
+function gifInfoOf(buffer) {
+  try {
+    if (!buffer || buffer.length < 14) return null
+    if (buffer[0] !== 0x47 || buffer[1] !== 0x49 || buffer[2] !== 0x46) return null
+    const width = buffer.readUInt16LE(6)
+    const height = buffer.readUInt16LE(8)
+    const packed = buffer[10]
+    let p = 13
+    if (packed & 0x80) p += 3 * (1 << ((packed & 0x07) + 1))
+    const skipSubBlocks = () => {
+      while (p < buffer.length) {
+        const size = buffer[p]
+        p += 1
+        if (size === 0) return true
+        p += size
+      }
+      return false
+    }
+    let frames = 0
+    while (p < buffer.length) {
+      const code = buffer[p]
+      if (code === 0x3b) break
+      if (code === 0x21) {
+        // 扩展块：0x21 + label + 子块
+        p += 2
+        if (!skipSubBlocks()) break
+        continue
+      }
+      if (code === 0x2c) {
+        frames += 1
+        // 图像描述符 10 字节，之后是可选局部调色板、LZW 最小码长、图像数据子块
+        if (p + 10 > buffer.length) break
+        const localPacked = buffer[p + 9]
+        p += 10
+        if (localPacked & 0x80) p += 3 * (1 << ((localPacked & 0x07) + 1))
+        p += 1
+        if (!skipSubBlocks()) break
+        continue
+      }
+      break
+    }
+    if (!width || !height || !frames) return null
+    return { width, height, frames }
+  } catch {
+    return null
+  }
+}
 
 // 工具：模型在对话里被要求画图时调它。
 function createGenerateImageTool(ctx) {
@@ -9768,7 +9821,7 @@ function createGenerateImageTool(ctx) {
       '  · 用户只是描述了一个画面，并没有要图（比如在讲故事、讨论设计）；',
       '  · 用户要的是文字、代码、数据。',
       '',
-      '**做动图**：用户要动图 / 动态图 / GIF / 循环动画，直接调本工具并传 output_format=gif；不要自己生成多张静态关键帧，再用 PIL / ffmpeg / 脚本本地拼帧。',
+      '**做动图**：用户要动图 / 动态图 / GIF / 循环动画，直接调本工具并传 output_format=gif；工具返回的 GIF 就是成品，直接原样展示给用户，不要抽帧、放大、锐化、重编码，也不要用 PIL / ffmpeg / 脚本本地拼帧或重拼。尺寸 / 画质不如预期就告诉用户实际情况，不要自己本地处理。',
       '',
       '**如果拿不准**：先问一句「要我调生图模型画出来，还是用代码画个示意图？」。',
       '生图要花钱、要等十几秒，不要替用户决定。',
@@ -9777,7 +9830,7 @@ function createGenerateImageTool(ctx) {
       '  · 提示词写具体——主体、风格、构图、光线、色调。中文英文都行，但具体 > 抽象；',
       '  · 改图 / 图生图：把参考图路径传给 referenceImages（本地绝对路径或 data URL），会走 /images/edits；',
       '  · 一次可以出 1–4 张：n 传 2 以上就是多张；seed 传同一个数可以复现同一张；',
-      '  · 要做动图（GIF）：output_format 传 gif，可选 frame_count（2–16 帧）和 frame_duration_ms（20–2000 毫秒）；动图一次生成整张，不要逐帧生成静态图再本地拼接；',
+      '  · 要做动图（GIF）：output_format 传 gif，可选 frame_count（2–16 帧）和 frame_duration_ms（20–2000 毫秒）；动图一次生成整张，返回的 GIF 直接原样交付，不要逐帧生成再本地拼接，也不要抽帧放大 / 重编码；',
       '  · 没配置生图接口时会返回一段说明，直接转告用户，不要反复重试。',
     ].join('\n'),
     parameters: {
@@ -9900,10 +9953,20 @@ function createGenerateImageTool(ctx) {
       if (!generated.ok) return { text: `生成失败：${generated.error}` }
 
       const paths = generated.images.map((item) => item.path).filter(Boolean)
+      const gifImages = generated.images.filter((item) => item.mediaType === 'image/gif')
+      const allGif = gifImages.length === generated.images.length
+      const gifInfos = gifImages.map((item) => gifInfoOf(item.data)).filter(Boolean)
+      const gifDetail = gifInfos.length
+        ? '（' + gifInfos.map((info) => `${info.width}×${info.height}，${info.frames} 帧`).join('；') + '）'
+        : ''
+      const label = allGif ? ' GIF 动图' : '图片'
       const note = paths.length
-        ? `已生成 ${generated.images.length} 张图片，本地文件在：\n${paths.map((p) => '- ' + p).join('\n')}`
-        : `已生成 ${generated.images.length} 张图片。`
-      const withText = generated.attachError ? note + `（部分图片没能存进附件库：${generated.attachError}）` : note
+        ? `已生成 ${generated.images.length} 张${label}${gifDetail}，本地文件在：\n${paths.map((p) => '- ' + p).join('\n')}`
+        : `已生成 ${generated.images.length} 张${label}${gifDetail}。`
+      const gifReminder = gifImages.length
+        ? '\n以上 GIF 是生图模型直接输出的成品：直接原样展示给用户，不要抽帧、放大、锐化、重编码或本地重新拼帧；尺寸或画质不如预期，就把实际尺寸、帧数告诉用户，由用户决定。'
+        : (options.outputFormat === 'gif' ? '\n注意：请求的是 GIF，但接口返回的是静态图，不是动图。' : '')
+      const withText = (generated.attachError ? note + `（部分图片没能存进附件库：${generated.attachError}）` : note) + gifReminder
       const attachments = generated.images.map((item) => item.ref).filter(Boolean)
       return attachments.length
         ? { text: withText, images: attachments.map((attachment) => ({ attachment })) }

@@ -14685,6 +14685,87 @@ function PendingUpdatesCard(props) {
 }
 
 
+/* 调色板卡片 —— 三个颜色选择器，改壁纸光斑颜色。
+ *
+ * 从 UpdateCenter 里抽出来的独立组件（69 行）。
+ * applyPalette / scheduleLookSave / applyLook / lookUpdate 是模块级函数。
+ */
+function PaletteCard(props) {
+  const { t, look, lookSnapshot, colorRefs } = props
+  return (
+                    h('div', { className: 'uc-card uc-color3-card' },
+    
+                      h('div', { className: 'uc-card-head' },
+    
+                        h('span', { className: 'uc-card-title' }, t('lookPaletteCustom')),
+    
+                      ),
+    
+                      h('div', { className: 'uc-color3' },
+    
+                        [0, 1, 2].map((idx) => h('input', {
+    
+                          key: idx,
+    
+                          type: 'color',
+    
+                          className: 'uc-color3-input',
+    
+                          // 不受控：受控的 value 绑在快照上，而拖动时我们不更新快照
+                          // （那是重渲染来源），React 就会把颜色按回旧值 ——
+                          // 表现是拖动一顿一顿、颜色跳回。
+                          // 和三个滑块同一个坑，这里当时漏了。
+                          defaultValue: String((look.wallColors && look.wallColors[idx]) || '#ffffff'),
+    
+                          ref: (node) => { colorRefs.current[idx] = node },
+    
+                          disabled: !lookSnapshot.enabled,
+    
+                          // 取色器拖动时 onChange 是连续触发的（一秒几十次）。
+                          //
+                          // 原来每次进来都 saveLookPrefs() + applyLook() + lookUpdate()：
+                          // applyLook 里面有 overrideTokens、字体、主题偏好，lookUpdate 又要
+                          // 重渲染整个设置面板 —— 拖一下卡一下，就是这个。
+                          //
+                          // 现在分两段：
+                          //   拖动中  onChange  → 只写 CSS 变量，纯样式，不动 DOM 结构
+                          //   松手/失焦 onBlur / onChange 防抖 → 才存盘 + 全量应用 + 通知界面
+                          onChange: (event) => {
+    
+                            const next = Array.isArray(look.wallColors) ? look.wallColors.slice() : ['#ffe6f2', '#e8efff', '#efe6ff']
+    
+                            next[idx] = event.target.value
+    
+                            look.wallColors = next
+    
+                            look.palette = 'custom'
+    
+                            // 轻量预览：applyPalette 只写 --dsh-blob-a/b/c 三个变量，
+                            // 不碰 token、不重渲染组件树。
+                            applyPalette()
+    
+                            scheduleLookSave()
+    
+                          },
+    
+                          // 松手之后补一次完整应用，把 token 和壁纸一起对齐。
+                          onBlur: () => {
+    
+                            applyLook()
+    
+                            lookUpdate()
+    
+                          },
+    
+                        })),
+    
+                      ),
+    
+                    )
+  )
+}
+
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17187,75 +17268,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
                   )),
 
-                h('div', { className: 'uc-card uc-color3-card' },
-
-                  h('div', { className: 'uc-card-head' },
-
-                    h('span', { className: 'uc-card-title' }, t('lookPaletteCustom')),
-
-                  ),
-
-                  h('div', { className: 'uc-color3' },
-
-                    [0, 1, 2].map((idx) => h('input', {
-
-                      key: idx,
-
-                      type: 'color',
-
-                      className: 'uc-color3-input',
-
-                      // 不受控：受控的 value 绑在快照上，而拖动时我们不更新快照
-                      // （那是重渲染来源），React 就会把颜色按回旧值 ——
-                      // 表现是拖动一顿一顿、颜色跳回。
-                      // 和三个滑块同一个坑，这里当时漏了。
-                      defaultValue: String((look.wallColors && look.wallColors[idx]) || '#ffffff'),
-
-                      ref: (node) => { colorRefs.current[idx] = node },
-
-                      disabled: !lookSnapshot.enabled,
-
-                      // 取色器拖动时 onChange 是连续触发的（一秒几十次）。
-                      //
-                      // 原来每次进来都 saveLookPrefs() + applyLook() + lookUpdate()：
-                      // applyLook 里面有 overrideTokens、字体、主题偏好，lookUpdate 又要
-                      // 重渲染整个设置面板 —— 拖一下卡一下，就是这个。
-                      //
-                      // 现在分两段：
-                      //   拖动中  onChange  → 只写 CSS 变量，纯样式，不动 DOM 结构
-                      //   松手/失焦 onBlur / onChange 防抖 → 才存盘 + 全量应用 + 通知界面
-                      onChange: (event) => {
-
-                        const next = Array.isArray(look.wallColors) ? look.wallColors.slice() : ['#ffe6f2', '#e8efff', '#efe6ff']
-
-                        next[idx] = event.target.value
-
-                        look.wallColors = next
-
-                        look.palette = 'custom'
-
-                        // 轻量预览：applyPalette 只写 --dsh-blob-a/b/c 三个变量，
-                        // 不碰 token、不重渲染组件树。
-                        applyPalette()
-
-                        scheduleLookSave()
-
-                      },
-
-                      // 松手之后补一次完整应用，把 token 和壁纸一起对齐。
-                      onBlur: () => {
-
-                        applyLook()
-
-                        lookUpdate()
-
-                      },
-
-                    })),
-
-                  ),
-
-                ),
+                h(PaletteCard, { t, look, lookSnapshot, colorRefs }),
 
                 settingRow(t('lookFont'), null,
 

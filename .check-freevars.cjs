@@ -14,7 +14,7 @@ const lines = src.split("\n");
 
 const components = [
   "NpmInstallCard", "FoldersCard", "TokenCard", "SourcesCard", "PluginsListCard",
-  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard", "PendingUpdatesCard",
+  "SafeModeCard", "UpdateSettingsCard", "MaintenanceCard", "PendingUpdatesCard", "PaletteCard",
 ];
 
 // 模块级 / 全局内置的名字：这些不是 props 也不需要声明
@@ -30,7 +30,7 @@ const globals = new Set([
   "CSS", "getComputedStyle", "matchMedia", "Intl", "RegExp", "Symbol", "Proxy", "Reflect",
   // 模块级函数（client.js 顶层定义的）
   "settingRow", "switchControl", "renderRow", "ignoreMap", "setIgnore",
-  "relativeTime", "messageOf", "showToast", "t", "locale", "activeLocale", "useLocaleRevision", "localizedText",
+  "relativeTime", "messageOf", "showToast", "t", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate",
   "features", "featureOn", "featureUpdate", "featureListeners", "loadFeatures",
   "EXT_TABS", "BASE_TABS", "API", "NS", "CSS", "STYLE",
   // 常见属性名
@@ -69,6 +69,9 @@ const methods = new Set([
 ]);
 
 function stripStrings(s) {
+  // 先去掉注释（// 行注释、/* */ 块注释），否则注释里的词会被当成标识符
+  s = s.replace(/\/\*[\s\S]*?\*\//g, '');
+  s = s.replace(/^\s*\/\/.*$/gm, '');
   // 普通字符串 → ''
   s = s.replace(/'(?:[^'\\]|\\.)*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""');
   // 模板字符串 → 只保留 ${...} 里的表达式

@@ -9448,6 +9448,10 @@ async function requestImageGeneration(config, prompt, options) {
   const count = Math.max(1, Math.min(4, Number(options && options.n) || 1))
   const references = Array.isArray(options && options.referenceImages) ? options.referenceImages : []
   const seed = options && Number.isFinite(Number(options.seed)) ? Number(options.seed) : null
+  // 动图（GIF）：output_format=gif，可带帧数与每帧时长。
+  const outputFormat = ['png', 'jpeg', 'webp', 'gif'].includes(String(options && options.outputFormat || '')) ? String(options.outputFormat) : ''
+  const frameCount = Number.isFinite(Number(options && options.frameCount)) ? Math.max(2, Math.min(16, Math.round(Number(options.frameCount)))) : null
+  const frameDurationMs = Number.isFinite(Number(options && options.frameDurationMs)) ? Math.max(20, Math.min(2000, Math.round(Number(options.frameDurationMs)))) : null
 
   let response
   if (references.length) {
@@ -9460,6 +9464,9 @@ async function requestImageGeneration(config, prompt, options) {
     if (size) form.append('size', size)
     if (quality && quality !== 'auto') form.append('quality', quality)
     if (seed !== null) form.append('seed', String(seed))
+    if (outputFormat) form.append('output_format', outputFormat)
+    if (outputFormat === 'gif' && frameCount !== null) form.append('frame_count', String(frameCount))
+    if (outputFormat === 'gif' && frameDurationMs !== null) form.append('frame_duration_ms', String(frameDurationMs))
     for (let idx = 0; idx < references.length; idx++) {
       const loaded = references[idx]
       if (!loaded || !loaded.data) return { ok: false, error: '参考图数据是空的' }
@@ -9485,6 +9492,9 @@ async function requestImageGeneration(config, prompt, options) {
     if (size) body.size = size
     if (quality && quality !== 'auto') body.quality = quality
     if (seed !== null) body.seed = seed
+    if (outputFormat) body.output_format = outputFormat
+    if (outputFormat === 'gif' && frameCount !== null) body.frame_count = frameCount
+    if (outputFormat === 'gif' && frameDurationMs !== null) body.frame_duration_ms = frameDurationMs
 
     try {
       response = await fetchWithTimeout(url, {
@@ -9694,6 +9704,8 @@ async function generateImageInto(ctx, config, prompt, options) {
       quality: (options && options.quality) || config.quality || 'auto',
       at: new Date().toISOString(),
       refs: Array.isArray(options && options.referenceImages) ? options.referenceImages.length : 0,
+      gif: item.mediaType === 'image/gif' || (options && options.outputFormat === 'gif'),
+      frames: options && options.frameCount ? options.frameCount : undefined,
     })
   }
   if (!images.length) return { ok: false, error: '没有拿到可用图片' }
@@ -9724,6 +9736,7 @@ function createGenerateImageTool(ctx) {
       '  · 提示词写具体——主体、风格、构图、光线、色调。中文英文都行，但具体 > 抽象；',
       '  · 改图 / 图生图：把参考图路径传给 referenceImages（本地绝对路径或 data URL），会走 /images/edits；',
       '  · 一次可以出 1–4 张：n 传 2 以上就是多张；seed 传同一个数可以复现同一张；',
+      '  · 要做动图（GIF）：output_format 传 gif，可选 frame_count（2–16 帧）和 frame_duration_ms（20–2000 毫秒）；',
       '  · 没配置生图接口时会返回一段说明，直接转告用户，不要反复重试。',
     ].join('\n'),
     parameters: {
@@ -9748,6 +9761,19 @@ function createGenerateImageTool(ctx) {
       seed: {
         type: 'number',
         description: '可选随机种子。传同一个 seed 可以复现同一张图。',
+      },
+      output_format: {
+        type: 'string',
+        enum: ['png', 'jpeg', 'webp', 'gif'],
+        description: '可选输出格式。gif = 动图（循环动画），其余是静态图。不填就用接口默认。',
+      },
+      frame_count: {
+        type: 'number',
+        description: '可选 GIF 帧数，2–16。只在 output_format=gif 时有意义。',
+      },
+      frame_duration_ms: {
+        type: 'number',
+        description: '可选 GIF 每帧时长（毫秒），20–2000。只在 output_format=gif 时有意义。',
       },
       referenceImages: {
         type: 'array',
@@ -9788,6 +9814,12 @@ function createGenerateImageTool(ctx) {
       if (size) options.size = size
       const quality = String((args && args.quality) || '').trim()
       if (quality) options.quality = quality
+      const outputFormat = String((args && args.output_format) || '').trim().toLowerCase()
+      if (outputFormat) options.outputFormat = outputFormat
+      const frameCount = Number(args && args.frame_count)
+      if (Number.isFinite(frameCount) && frameCount >= 2) options.frameCount = Math.round(frameCount)
+      const frameDurationMs = Number(args && args.frame_duration_ms)
+      if (Number.isFinite(frameDurationMs) && frameDurationMs >= 20) options.frameDurationMs = Math.round(frameDurationMs)
       const n = Number(args && args.n)
       if (Number.isFinite(n) && n >= 1) options.n = Math.min(4, Math.round(n))
       if (args && args.seed !== undefined && args.seed !== null && args.seed !== '') {
@@ -9904,7 +9936,15 @@ async function handleImageTest(request, response, ctx) {
     const body = await readNodeJson(request)
     const prompt = String((body && body.prompt) || '').trim() || '一只坐在窗台上的橘猫，柔和的午后光线'
     const config = await readImageConfig()
-    const generated = await generateImageInto(ctx, config, prompt, {})
+    const options = {}
+    if (body && typeof body.size === 'string' && body.size.trim()) options.size = body.size.trim()
+    if (body && typeof body.quality === 'string' && body.quality.trim()) options.quality = body.quality.trim()
+    if (body && typeof body.output_format === 'string' && body.output_format.trim()) options.outputFormat = body.output_format.trim().toLowerCase()
+    const fc = Number(body && body.frame_count)
+    if (Number.isFinite(fc) && fc >= 2) options.frameCount = Math.round(fc)
+    const fdms = Number(body && body.frame_duration_ms)
+    if (Number.isFinite(fdms) && fdms >= 20) options.frameDurationMs = Math.round(fdms)
+    const generated = await generateImageInto(ctx, config, prompt, options)
     if (!generated.ok) {
       sendJsonError(response, 400, generated.error)
       return
@@ -9916,6 +9956,8 @@ async function handleImageTest(request, response, ctx) {
       attached: Boolean(generated.ref),
       attachError: generated.attachError || '',
       paths: generated.images.map((item) => item.path).filter(Boolean),
+      mediaTypes: generated.images.map((item) => item.mediaType),
+      gif: generated.mediaType === 'image/gif',
     }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))

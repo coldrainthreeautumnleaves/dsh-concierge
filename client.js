@@ -8505,6 +8505,10 @@ function applyLook() {
       imgHistoryClearConfirm: '清空生成记录？图片文件不会被删除。',
       imgHistoryRefs: '{n} 张参考图',
       imgHistoryMore: '显示更多',
+      imgGenerating: '正在生成，请稍等…',
+      imgPreviewAtMs: '图片已存到：{p}（用时 {ms} 秒）',
+      imgGifBadge: 'GIF',
+      imgTestGif: '试一张时出 GIF 动图',
       promptsMemoryTitle: '全局记忆',
       promptsMemoryHint: '每轮注入。放长期有效的偏好、事实和约定，越短越好。',
       promptsCount: '{n} 条',
@@ -9388,6 +9392,10 @@ function applyLook() {
       imgHistoryClearConfirm: 'Clear the history? Image files are kept.',
       imgHistoryRefs: '{n} reference image(s)',
       imgHistoryMore: 'Show more',
+      imgGenerating: 'Generating…',
+      imgPreviewAtMs: 'Saved to: {p} ({ms}s)',
+      imgGifBadge: 'GIF',
+      imgTestGif: 'Generate a GIF when testing',
       promptsMemoryTitle: 'Global memory',
       promptsMemoryHint: 'Injected every turn. Long-lived preferences, facts and rules belong here; shorter is better.',
       promptsCount: '{n} entries',
@@ -10900,6 +10908,19 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 .uc-img-history-prompt { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .uc-img-history-meta { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .uc-img-history-empty { color: var(--dsw-alias-label-secondary); font-size: 13px; padding: 4px 0; }
+
+/* 生图等待：转圈 + 文案。 */
+.uc-img-loading { display: flex; align-items: center; gap: 8px; padding: 4px 20px 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.uc-img-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--uc-accent) 25%, transparent); border-top-color: var(--uc-accent); animation: uc-img-spin .7s linear infinite; flex: none; }
+@keyframes uc-img-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .uc-img-spinner { animation: none; opacity: .7; } }
+
+.uc-img-gif-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dsw-alias-label-secondary); cursor: pointer; margin-left: auto; }
+.uc-img-gif-toggle input { width: auto; height: auto; margin: 0; accent-color: var(--uc-accent); }
+
+/* 历史缩略图：GIF 角标。 */
+.uc-img-history-thumb { position: relative; }
+.uc-img-history-gif { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 999px; font-size: 11px; line-height: 16px; background: rgba(0,0,0,.62); color: #fff; pointer-events: none; }
 
 /* ── 提示词卡片：头部整条可点，收起 / 展开 ── */
 /* 折叠卡的头必须和它上面那张「总开关」卡片用同一套度量。
@@ -13304,6 +13325,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
       const [preview, setPreview] = React.useState(null)
 
+      // 「试一张」的耗时（毫秒）。生成中显示转圈，完成显示耗时。
+      const [testMs, setTestMs] = React.useState(null)
+
+      // 「试一张」是否出 GIF 动图。
+      const [testGif, setTestGif] = React.useState(false)
+
       // 从服务端拉回来的模型列表。null = 还没拉过。
       const [models, setModels] = React.useState(null)
 
@@ -13406,11 +13433,17 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
         setPreview(null)
 
+        setTestMs(null)
+
+        const startedAt = Date.now()
+
         try {
 
-          const body = await promptsApi('/image/test', { prompt: '' })
+          const body = await promptsApi('/image/test', testGif ? { prompt: '', output_format: 'gif' } : { prompt: '' })
 
           setPreview(body && body.path ? String(body.path) : null)
+
+          setTestMs(Date.now() - startedAt)
 
           void loadHistory()
 
@@ -13641,6 +13674,16 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
               busy === 'save' ? t('promptsSaving') : t('promptsSave')),
 
+            h('label', { className: 'uc-img-gif-toggle' },
+              h('input', {
+                type: 'checkbox',
+                checked: testGif,
+                disabled: Boolean(busy),
+                onChange: (event) => setTestGif(event.target.checked),
+              }),
+              h('span', null, t('imgTestGif')),
+            ),
+
             h('button', { type: 'button', className: 'uc-btn', disabled: Boolean(busy) || !configured, onClick: test },
 
               busy === 'test' ? t('imgTesting') : t('imgTest')),
@@ -13655,6 +13698,14 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
           }, h('span', null, notice.text)) : null,
 
+          // 生成中：转圈 + 文案，让等待有反馈。
+          busy === 'test'
+            ? h('div', { className: 'uc-img-loading', role: 'status', 'aria-live': 'polite' },
+                h('span', { className: 'uc-img-spinner', 'aria-hidden': 'true' }),
+                h('span', { className: 'uc-img-loading-text' }, t('imgGenerating')),
+              )
+            : null,
+
           // 试出来的图直接显示，别只给一个路径 —— 生图这东西看一眼就知道对不对。
           preview
             ? h('div', { className: 'uc-img-preview' },
@@ -13663,7 +13714,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
                   alt: '',
                   loading: 'lazy',
                 }),
-                h('p', { className: 'uc-note uc-muted' }, t('imgPreviewAt', { p: preview })),
+                h('p', { className: 'uc-note uc-muted' }, testMs !== null ? t('imgPreviewAtMs', { p: preview, ms: String(Math.round(testMs / 100) / 10) }) : t('imgPreviewAt', { p: preview })),
               )
             : null,
 
@@ -13700,10 +13751,13 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
             : h('div', { className: 'uc-img-history' },
                 h('div', { className: 'uc-img-history-grid' },
                   ...history.slice(0, historyLimit).map((item) => h('div', { key: item.path + item.at, className: 'uc-img-history-item' },
-                    h('img', { src: imageFileUrl(item.path), alt: '', loading: 'lazy' }),
+                    h('div', { className: 'uc-img-history-thumb' },
+                      h('img', { src: imageFileUrl(item.path), alt: '', loading: 'lazy' }),
+                      item.gif ? h('span', { className: 'uc-img-history-gif' }, t('imgGifBadge')) : null,
+                    ),
                     h('div', { className: 'uc-img-history-prompt', title: item.prompt }, item.prompt),
                     h('div', { className: 'uc-img-history-meta' },
-                      [item.model, item.size, item.quality && item.quality !== 'auto' ? item.quality : '', item.refs ? t('imgHistoryRefs', { n: String(item.refs) }) : '']
+                      [item.model, item.size, item.quality && item.quality !== 'auto' ? item.quality : '', item.gif ? t('imgGifBadge') : '', item.refs ? t('imgHistoryRefs', { n: String(item.refs) }) : '']
                         .filter(Boolean).join(' · ')),
                   )),
                 ),

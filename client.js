@@ -11861,6 +11861,123 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='24'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23a6adbb'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M6%209l6%206%206-6'/%3E%3C/svg%3E");
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   配色统一：维护中心自己的面都从宿主主题的卡片底派生，不再自带蓝色 / 紫色染色。
+   这样「外观」开（玻璃）和关（原生）时，只是宿主背景变得半透明或纯色，
+   这些面跟着同一块背景走，观感一致；层次由圆角、细描边和阴影承担。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.uc-root .uc-head,
+.uc-root .uc-card,
+.uc-root .uc-hero,
+.uc-root .uc-modal {
+  background-color: var(--dsw-alias-settings-card-fill);
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 2.2%, transparent) 0%, transparent 130px);
+}
+
+.uc-root .uc-head::after {
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent), transparent 66%);
+}
+
+.uc-root .uc-glow {
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent), transparent 68%);
+}
+
+/* 标签栏：回到中性的半透明底，跟所在面板的底色一致；选中胶囊仍抬一层 */
+.uc-root .uc-tabs {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+  box-shadow:
+    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent),
+    0 1px 2px rgba(15, 23, 42, .04);
+}
+
+.uc-root .uc-tab[data-active="true"] {
+  background: var(--dsw-alias-settings-card-fill);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .10), 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+}
+
+/* 历史画廊小卡：中性面，不用 8% 的深色混底 */
+.uc-root .uc-img-history-item {
+  background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, var(--dsw-alias-label-primary) 4%);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   配色回补：顶部标题卡的蓝紫渐变恢复；下面各页的卡片用同色系的淡蓝/淡紫
+   轻染，与顶部卡片成一套，不再各自是中性灰或自带一套颜色。
+   卡面仍以宿主 settings-card-fill 为底，所以外观开 / 关时相对观感一致。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.uc-root .uc-head {
+  background:
+    radial-gradient(115% 165% at 100% 0%, color-mix(in srgb, var(--uc-brand) 20%, transparent) 0%, transparent 58%),
+    radial-gradient(90% 140% at 0% 100%, color-mix(in srgb, #8b5cf6 12%, transparent) 0%, transparent 62%),
+    linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, var(--uc-brand) 8%) 0%, var(--dsw-alias-settings-card-fill) 64%);
+}
+.uc-root .uc-head::after {
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--uc-brand) 28%, transparent), transparent 66%);
+}
+
+.uc-root .uc-tabs {
+  background:
+    linear-gradient(120deg,
+      color-mix(in srgb, var(--uc-brand) 12%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 48%,
+      color-mix(in srgb, #8b5cf6 12%, var(--dsw-alias-settings-card-fill)) 100%);
+  box-shadow:
+    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 22%, var(--uc-sep)),
+    0 3px 10px -6px color-mix(in srgb, var(--uc-brand) 38%, transparent);
+}
+
+/* 内容卡片：顶部淡蓝、向下过渡到一点淡紫，最后回到卡片底 */
+.uc-root .uc-card {
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--uc-brand) 6%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, #8b5cf6 2.5%, var(--dsw-alias-settings-card-fill)) 55%,
+      var(--dsw-alias-settings-card-fill) 100%);
+}
+
+.uc-root .uc-hero {
+  background:
+    radial-gradient(90% 150% at 100% 0%, color-mix(in srgb, var(--uc-brand) 12%, transparent) 0%, transparent 62%),
+    linear-gradient(160deg,
+      color-mix(in srgb, var(--uc-brand) 9%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, #8b5cf6 4%, var(--dsw-alias-settings-card-fill)) 55%,
+      var(--dsw-alias-settings-card-fill) 100%);
+}
+.uc-root .uc-glow {
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--uc-brand) 24%, transparent), transparent 68%);
+}
+
+.uc-root .uc-card-head,
+.uc-root .uc-pp-head {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--uc-brand) 7%, transparent) 0%,
+    color-mix(in srgb, var(--uc-brand) 1.5%, transparent) 100%);
+}
+.uc-root .uc-pp-head:hover {
+  background: color-mix(in srgb, var(--uc-brand) 9%, transparent);
+}
+.uc-root .uc-pp-head:active {
+  background: color-mix(in srgb, var(--uc-brand) 12%, transparent);
+}
+
+.uc-root .uc-modal {
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--uc-brand) 5%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, #8b5cf6 2%, var(--dsw-alias-settings-card-fill)) 55%,
+      var(--dsw-alias-settings-card-fill) 100%);
+}
+
+.uc-root .uc-img-history-item {
+  background: color-mix(in srgb, var(--uc-brand) 4%, var(--dsw-alias-settings-card-fill));
+}
+
+.uc-root .uc-stat {
+  background: color-mix(in srgb, var(--uc-brand) 4%, var(--dsw-alias-settings-card-fill));
+}
 `
 
     // A corner toast, not a centered bar: the centered version covered the

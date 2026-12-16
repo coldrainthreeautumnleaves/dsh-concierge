@@ -8510,6 +8510,15 @@ function applyLook() {
       imgHistoryClearedFiles: '已清空生成记录，删除了 {n} 个本地文件。',
       imgHistoryClearedKeep: '已清空生成记录，本地图片文件保留。',
       imgHistoryClearedFailed: '已清空生成记录，但有 {n} 个本地文件没删掉。',
+      imgHistoryDeleteOne: '删除这条记录',
+      imgHistoryItemDeleteTitle: '删除生成记录',
+      imgHistoryItemDeleteConfirm: '删除后，这条记录会从「最近生成」里消失。',
+      imgHistoryItemDeleteLocalHint: '不勾选则只删除记录，图片文件保留在本地。',
+      imgHistoryItemDeleting: '正在删除…',
+      imgHistoryItemDeleteAction: '删除',
+      imgHistoryItemDeletedFiles: '已删除这条生成记录，删除了 {n} 个本地文件。',
+      imgHistoryItemDeletedKeep: '已删除这条生成记录，本地图片文件保留。',
+      imgHistoryItemDeleteFailed: '已删除这条生成记录，但有 {n} 个本地文件没删掉。',
       imgHistoryRefs: '{n} 张参考图',
       imgHistoryMore: '显示更多',
       imgGenerating: '正在生成，请稍等…',
@@ -9404,6 +9413,15 @@ function applyLook() {
       imgHistoryClearedFiles: 'Generation history cleared; {n} local file(s) deleted.',
       imgHistoryClearedKeep: 'Generation history cleared; local image files kept.',
       imgHistoryClearedFailed: 'Generation history cleared, but {n} local file(s) could not be deleted.',
+      imgHistoryDeleteOne: 'Delete this entry',
+      imgHistoryItemDeleteTitle: 'Delete generation entry',
+      imgHistoryItemDeleteConfirm: 'This entry will be removed from Recent generations.',
+      imgHistoryItemDeleteLocalHint: 'Leave unchecked to keep the image file on disk.',
+      imgHistoryItemDeleting: 'Deleting…',
+      imgHistoryItemDeleteAction: 'Delete',
+      imgHistoryItemDeletedFiles: 'Entry deleted; {n} local file(s) deleted.',
+      imgHistoryItemDeletedKeep: 'Entry deleted; the local image file was kept.',
+      imgHistoryItemDeleteFailed: 'Entry deleted, but {n} local file(s) could not be deleted.',
       imgHistoryRefs: '{n} reference image(s)',
       imgHistoryMore: 'Show more',
       imgGenerating: 'Generating…',
@@ -11978,6 +11996,40 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 .uc-root .uc-stat {
   background: color-mix(in srgb, var(--uc-brand) 4%, var(--dsw-alias-settings-card-fill));
 }
+
+/* ── 最近生成：单条记录的删除按钮 ───────────────────────── */
+.uc-root .uc-img-history-del {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0.5px solid rgba(255, 255, 255, .30);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, .58);
+  color: #ffffff;
+  cursor: pointer;
+  opacity: .9;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .24);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: background-color var(--uc-dur-fast) var(--uc-ease-std), opacity var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-root .uc-img-history-del svg { display: block; }
+.uc-root .uc-img-history-del:hover:not(:disabled) {
+  opacity: 1;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 92%, #000000);
+}
+.uc-root .uc-img-history-del:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+.uc-root .uc-img-history-del:disabled { opacity: .45; cursor: default; }
 `
 
     // A corner toast, not a centered bar: the centered version covered the
@@ -14307,6 +14359,10 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
       const [clearError, setClearError] = React.useState('')
       // 清空后的结果提示，显示在「最近生成」卡片里。
       const [historyNotice, setHistoryNotice] = React.useState(null)
+      // 单条记录删除弹窗：默认不勾「同时删除本地图片文件」。
+      const [itemDelete, setItemDelete] = React.useState(null)
+      const [itemDeleteLocal, setItemDeleteLocal] = React.useState(false)
+      const [itemDeleteError, setItemDeleteError] = React.useState('')
 
       const load = React.useCallback(async () => {
 
@@ -14542,6 +14598,35 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         }
       }
 
+      const openItemDelete = (item) => {
+        if (historyBusy || !item) return
+        setItemDelete(item)
+        setItemDeleteLocal(false)
+        setItemDeleteError('')
+      }
+
+      const deleteHistoryItem = async () => {
+        if (historyBusy || !itemDelete) return
+        setHistoryBusy(true)
+        setItemDeleteError('')
+        try {
+          const targetPath = itemDelete.path
+          const body = await promptsApi('/image/history', { action: 'delete', path: targetPath, deleteFiles: itemDeleteLocal })
+          setHistory((prev) => (Array.isArray(prev) ? prev.filter((item) => item && item.path !== targetPath) : prev))
+          setItemDelete(null)
+          const removed = Number(body && body.removed) || 0
+          const failed = Number(body && body.failed) || 0
+          const text = !itemDeleteLocal
+            ? t('imgHistoryItemDeletedKeep')
+            : (failed > 0 ? t('imgHistoryItemDeleteFailed', { n: String(failed) }) : t('imgHistoryItemDeletedFiles', { n: String(removed) }))
+          setHistoryNotice({ kind: failed > 0 ? 'err' : 'ok', text })
+        } catch (error) {
+          setItemDeleteError(promptsErrorText(error))
+        } finally {
+          setHistoryBusy(false)
+        }
+      }
+
       return h('div', { className: 'uc-stack' },
 
         h('section', { className: 'uc-card' },
@@ -14753,6 +14838,25 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
                     h('div', { className: 'uc-img-history-thumb' },
                       h('img', { src: imageFileUrl(item.path), alt: '', loading: 'lazy' }),
                       item.gif ? h('span', { className: 'uc-img-history-gif' }, t('imgGifBadge')) : null,
+                      h('button', {
+                        type: 'button',
+                        className: 'uc-img-history-del',
+                        title: t('imgHistoryDeleteOne'),
+                        'aria-label': t('imgHistoryDeleteOne'),
+                        disabled: historyBusy,
+                        onClick: (event) => {
+                          event.stopPropagation()
+                          openItemDelete(item)
+                        },
+                      },
+                        h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+                          h('path', { d: 'M4 7h16' }),
+                          h('path', { d: 'M9 7V4h6v3' }),
+                          h('path', { d: 'M6 7l1 13h10l1-13' }),
+                          h('path', { d: 'M10 11v6' }),
+                          h('path', { d: 'M14 11v6' }),
+                        ),
+                      ),
                     ),
                     h('div', { className: 'uc-img-history-prompt', title: item.prompt }, item.prompt),
                     h('div', { className: 'uc-img-history-meta' },
@@ -14820,6 +14924,61 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
                     disabled: historyBusy,
                     onClick: () => { void clearHistory() },
                   }, historyBusy ? t('imgHistoryClearing') : t('imgHistoryClear')),
+                ),
+              ),
+            )
+          : null,
+
+        itemDelete
+          ? h('div', {
+              className: 'uc-modal-mask',
+              onClick: (event) => {
+                if (event.target === event.currentTarget && !historyBusy) setItemDelete(null)
+              },
+            },
+              h('div', {
+                className: 'uc-modal',
+                role: 'alertdialog',
+                'aria-modal': 'true',
+                'aria-labelledby': 'uc-img-del-title',
+                'aria-describedby': 'uc-img-del-body',
+                onKeyDown: (event) => {
+                  if (event.key === 'Escape' && !historyBusy) setItemDelete(null)
+                },
+              },
+                h('div', { className: 'uc-modal-title', id: 'uc-img-del-title' }, t('imgHistoryItemDeleteTitle')),
+                h('div', { className: 'uc-modal-body', id: 'uc-img-del-body' },
+                  h('div', null, t('imgHistoryItemDeleteConfirm')),
+                  h('label', { className: 'uc-img-clear-option' },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: itemDeleteLocal,
+                      disabled: historyBusy,
+                      onChange: (event) => setItemDeleteLocal(event.target.checked),
+                    }),
+                    h('span', null,
+                      h('span', null, t('imgHistoryClearLocal')),
+                      h('small', null, t('imgHistoryItemDeleteLocalHint')),
+                    ),
+                  ),
+                ),
+                itemDeleteError
+                  ? h('div', { className: 'uc-notice uc-notice-err', role: 'alert' }, h('span', null, itemDeleteError))
+                  : null,
+                h('div', { className: 'uc-modal-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'uc-btn',
+                    autoFocus: true,
+                    disabled: historyBusy,
+                    onClick: () => setItemDelete(null),
+                  }, t('cancel')),
+                  h('button', {
+                    type: 'button',
+                    className: 'uc-btn ' + (itemDeleteLocal ? 'uc-btn-danger-solid' : 'uc-btn-accent'),
+                    disabled: historyBusy,
+                    onClick: () => { void deleteHistoryItem() },
+                  }, historyBusy ? t('imgHistoryItemDeleting') : t('imgHistoryItemDeleteAction')),
                 ),
               ),
             )

@@ -10098,8 +10098,9 @@ async function deleteHistoryImageFiles(items) {
   return { removed, failed }
 }
 
-// 生图历史：GET 回最近的记录（新的在前），POST { action: 'clear', deleteFiles? } 清空记录。
-// deleteFiles=true 时，同时删掉这些记录指向的本地图片文件。
+// 生图历史：GET 回最近的记录（新的在前），
+// POST { action: 'clear', deleteFiles? } 清空记录；POST { action: 'delete', path, deleteFiles? } 删单条。
+// deleteFiles=true 时，同时删掉记录指向的本地图片文件。
 async function handleImageHistory(request, response) {
   if (request.method === 'GET') {
     try {
@@ -10122,6 +10123,29 @@ async function handleImageHistory(request, response) {
         return
       }
       sendNodeJson(response, { ok: true, removed: 0, failed: 0 }, 200)
+      return
+    }
+    if (body && body.action === 'delete') {
+      const wanted = typeof body.path === 'string' ? body.path.trim() : ''
+      if (!wanted) {
+        sendJsonError(response, 400, '缺少要删除的记录')
+        return
+      }
+      const items = await readImageHistory()
+      const samePath = (item) => Boolean(item) && typeof item.path === 'string' && item.path === wanted
+      const targets = items.filter(samePath)
+      if (!targets.length) {
+        sendNodeJson(response, { ok: true, recordDeleted: false, removed: 0, failed: 0 }, 200)
+        return
+      }
+      // 先写历史再删文件：写失败时文件还在，不会留下「文件没了记录还在」的残局。
+      await writeStore(IMAGE_HISTORY_FILE, { items: items.filter((item) => !samePath(item)) })
+      if (body.deleteFiles === true) {
+        const { removed, failed } = await deleteHistoryImageFiles(targets)
+        sendNodeJson(response, { ok: true, recordDeleted: true, removed, failed }, 200)
+        return
+      }
+      sendNodeJson(response, { ok: true, recordDeleted: true, removed: 0, failed: 0 }, 200)
       return
     }
     sendNodeJson(response, { ok: true }, 200)

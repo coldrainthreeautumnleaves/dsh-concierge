@@ -8060,6 +8060,8 @@ const PROMPT_SECTION_NAME = 'concierge:user-context'
 // 是异步的，所以两边分开：pre-step 里先算好放进这里，回调直接取。
 // 用可变对象而不是重新赋值，是因为回调闭包持有的是这个对象本身。
 const userContextCache = { text: '' }
+// 生图能力说明那段系统提示词的名字；正文见 createGenerateImageTool 前面的 IMAGE_CAPABILITY_TEXT。
+const IMAGE_CAPABILITY_SECTION_NAME = 'concierge:image-capabilities'
 const KB_MESSAGE_SOURCE = 'concierge-knowledge'
 const KB_INJECT_K = 5
 const KB_INJECT_TIMEOUT_MS = 300
@@ -9075,9 +9077,14 @@ function createAddKnowledgeTool() {
   }
 }
 
+// generate_image 是否真的注册上了。系统提示词里的生图说明只在这个值为 true 时出现 ——
+// 否则等于让模型去调一个不存在的工具。
+let imageToolRegistered = false
+
 function installConciergeTools(ctx) {
   const registry = ctx && ctx.tools
   if (!registry || typeof registry.register !== 'function') return
+  imageToolRegistered = false
   // 生图工具单独判断：它不看「记忆」那个总开关，有自己的开关。
   // 没配接口时不注册 —— 注册了模型会去调，调了必然失败，白白浪费一轮。
   const tools = [createRememberTool, createAddKnowledgeTool]
@@ -9101,6 +9108,7 @@ function installConciergeTools(ctx) {
     try {
       const tool = make()
       const dispose = registry.register({ ...tool, parameters: compileToolSpec(tool.parameters) })
+      if (tool.name === 'generate_image') imageToolRegistered = true
       if (typeof dispose === 'function' && typeof ctx.effect === 'function') {
         ctx.effect(() => dispose, `dsh-concierge: ${tool.name} tool`)
       }
@@ -9152,6 +9160,19 @@ function registerConversationWiring(ctx) {
       })
       contextRegistered = true
       wiringWarn('系统提示词改用 systemPrompt.context() 注册')
+      // 生图能力单独一段：只有 generate_image 注册成功（且真的调用过注册）才出现。
+      // 光把 GIF 参数写在工具 description 里不够 —— 实测模型看到了也照样先画几张静态关键帧
+      // 再用 PIL 本地拼动画。这里在系统提示词里把「要动图就直接出 GIF」讲明白。
+      try {
+        systemPrompt.context({
+          name: IMAGE_CAPABILITY_SECTION_NAME,
+          order: USER_CONTEXT_ORDER + 10,
+          text: () => (imageToolRegistered ? IMAGE_CAPABILITY_TEXT : ''),
+          interpolate: false,
+        })
+      } catch (error) {
+        wiringWarn(`生图能力说明注册失败：${messageOf(error)}`)
+      }
     } catch (error) {
       wiringWarn(`systemPrompt.context() 注册失败，退回 waterfall：${messageOf(error)}`)
     }
@@ -9181,10 +9202,11 @@ function registerConversationWiring(ctx) {
     try {
       ctx.on('system-prompt/assemble', async (assembly, context, next) => {
         const result = await next()
-        if (!featureOn('prompts')) return result
         try {
-          const text = await buildUserContextText()
-          noteHealthOk()
+          const userText = featureOn('prompts') ? await buildUserContextText() : ''
+          const imageText = imageToolRegistered ? IMAGE_CAPABILITY_TEXT : ''
+          const text = [userText, imageText].filter(Boolean).join('\n\n')
+          if (userText || imageText) noteHealthOk()
           if (!text) return result
           const merged = withUserContextSection(result, text)
           if (!merged) {
@@ -9716,6 +9738,23 @@ async function generateImageInto(ctx, config, prompt, options) {
   return out
 }
 
+// 系统提示词里的生图能力说明。只在 generate_image 注册成功时注入。
+// 为什么单独写一段：GIF 参数原来只写在工具 description 里，实测模型看到了却没用 ——
+// 用户要动态图，它还是先调 generate_image 画静态关键帧，再用 PIL 本地拼动画。
+const IMAGE_CAPABILITY_TEXT = [
+  '## 生图工具（generate_image）',
+  '',
+  '你有 generate_image 工具，调用用户配置的 AI 生图模型直接出图，生成的图会显示在对话里。',
+  '',
+  '**用户要动图 / 动态图 / GIF / 循环动画 / 会动的图或表情包时**：',
+  '  · 直接调用 generate_image，传 output_format: "gif"；可再传 frame_count（2–16 帧）和 frame_duration_ms（每帧 20–2000 毫秒）。整张 GIF 由生图模型一次生成。',
+  '  · 用参考图做动图：把参考图的本地路径或 data URL 传给 referenceImages，同时传 output_format: "gif"（会走图生图 / 编辑接口）。',
+  '  · 不要先调 generate_image 画多张静态关键帧，再用 PIL / sharp / ffmpeg / 脚本在本地拼帧做动画 —— 那样更慢、更贵，效果也更差。',
+  '',
+  '其它用法：改图 / 图生图传 referenceImages；一次出多张传 n（1–4）；seed 传同一个数可复现；quality 可选 auto / low / medium / high。',
+  '生成要花钱、要等十几秒到一分钟（GIF 更久），只在用户确实要图时调用；没配好接口时工具会返回说明，直接转告用户。',
+].join('\n')
+
 // 工具：模型在对话里被要求画图时调它。
 function createGenerateImageTool(ctx) {
   return {
@@ -9723,11 +9762,13 @@ function createGenerateImageTool(ctx) {
     description: [
       '用 AI 生图模型画一张图片，并把图片直接显示在对话里。',
       '',
-      '**该用**：用户明确要一张「画出来的图」——「画一张」「生成一张图」「来张插画/照片/海报」「按这个描述出图」。',
+      '**该用**：用户明确要一张「画出来的图」——「画一张」「生成一张图」「来张插画/照片/海报」「按这个描述出图」；用户要动图 / 动态图 / GIF / 循环动画 / 会动的图或表情包 —— 也用本工具，output_format 传 gif，由生图模型一次出整张动图。',
       '**不该用**：',
       '  · 用户要的是图表、流程图、示意图、几何图形 —— 那是写代码画，用 canvas / SVG / matplotlib，不是生图模型；',
       '  · 用户只是描述了一个画面，并没有要图（比如在讲故事、讨论设计）；',
       '  · 用户要的是文字、代码、数据。',
+      '',
+      '**做动图**：用户要动图 / 动态图 / GIF / 循环动画，直接调本工具并传 output_format=gif；不要自己生成多张静态关键帧，再用 PIL / ffmpeg / 脚本本地拼帧。',
       '',
       '**如果拿不准**：先问一句「要我调生图模型画出来，还是用代码画个示意图？」。',
       '生图要花钱、要等十几秒，不要替用户决定。',
@@ -9736,7 +9777,7 @@ function createGenerateImageTool(ctx) {
       '  · 提示词写具体——主体、风格、构图、光线、色调。中文英文都行，但具体 > 抽象；',
       '  · 改图 / 图生图：把参考图路径传给 referenceImages（本地绝对路径或 data URL），会走 /images/edits；',
       '  · 一次可以出 1–4 张：n 传 2 以上就是多张；seed 传同一个数可以复现同一张；',
-      '  · 要做动图（GIF）：output_format 传 gif，可选 frame_count（2–16 帧）和 frame_duration_ms（20–2000 毫秒）；',
+      '  · 要做动图（GIF）：output_format 传 gif，可选 frame_count（2–16 帧）和 frame_duration_ms（20–2000 毫秒）；动图一次生成整张，不要逐帧生成静态图再本地拼接；',
       '  · 没配置生图接口时会返回一段说明，直接转告用户，不要反复重试。',
     ].join('\n'),
     parameters: {

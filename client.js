@@ -11537,6 +11537,219 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 .uc-hero-version, .uc-hero-next { font-size: 22px; line-height: 28px; font-weight: 650; letter-spacing: -.02em; }
 .uc-hero-arrow { font-size: 16px; }
 .uc-hero-meta { margin-top: 10px; gap: 8px; }
+
+/* ═══════════════════════════════════════════════════════════════════
+   排版美化 v3 —— 标签栏底色、按钮手感、折叠区交互
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── 标签栏：换成淡蓝紫渐变底，不再是灰条 ─────────────────── */
+
+.uc-tabs {
+  background:
+    linear-gradient(120deg,
+      color-mix(in srgb, var(--uc-brand) 12%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 48%,
+      color-mix(in srgb, #8b5cf6 12%, var(--dsw-alias-settings-card-fill)) 100%);
+  box-shadow:
+    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 22%, var(--uc-sep)),
+    0 3px 10px -6px color-mix(in srgb, var(--uc-brand) 38%, transparent);
+}
+.uc-tab[data-active="true"] {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .10), 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 16%, var(--dsw-alias-label-primary) 6%);
+}
+
+/* ── 按钮手感 ─────────────────────────────────────────────── */
+
+.uc-btn {
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--uc-stroke) 72%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--uc-surface-1) 94%, #ffffff 6%) 0%, var(--uc-surface-1) 100%);
+  box-shadow: 0 1px 1.5px rgba(15, 23, 42, .05), inset 0 1px 0 var(--uc-highlight);
+  font-weight: 550;
+  transition: background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std), transform 80ms var(--uc-ease-std);
+}
+.uc-btn:hover:not(:disabled) {
+  background: var(--uc-press);
+  border-color: color-mix(in srgb, var(--uc-stroke) 42%, var(--dsw-alias-label-primary));
+  box-shadow: 0 4px 10px -6px rgba(15, 23, 42, .28), inset 0 1px 0 var(--uc-highlight);
+}
+.uc-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, .10);
+}
+
+.uc-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 999px;
+}
+.uc-btn-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+  border-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  box-shadow: none;
+}
+.uc-btn-ghost:active:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent);
+  box-shadow: none;
+}
+
+.uc-icon-btn { border-radius: 999px; }
+.uc-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--uc-brand) 8%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+
+.uc-img-history-clear {
+  height: 30px;
+  padding: 0 13px;
+  border: var(--uc-hairline) solid var(--uc-sep);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--uc-surface-1) 70%, transparent);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--dsw-alias-label-secondary);
+}
+.uc-img-history-clear:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--uc-brand) 8%, var(--uc-surface-1));
+  border-color: color-mix(in srgb, var(--uc-brand) 30%, var(--uc-sep));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 3px 8px -5px color-mix(in srgb, var(--uc-brand) 40%, transparent);
+}
+
+/* ── 折叠卡（记忆页） ─────────────────────────────────────── */
+
+.uc-pp-card[data-open="0"] .uc-pp-head { border-bottom-color: transparent; }
+.uc-pp-card[data-open="1"] {
+  box-shadow: 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 22%, var(--dsw-alias-settings-card-stroke)), var(--uc-elevate-1), inset 0 1px 0 var(--uc-highlight);
+}
+.uc-pp-head { transition: background-color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std); }
+.uc-pp-chev {
+  font-weight: 700;
+  transition: transform var(--uc-dur-base) var(--uc-ease-std), background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-pp-head:hover .uc-pp-chev {
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--uc-surface-2));
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 14%, var(--uc-sep));
+}
+.uc-pp-card[data-open="1"] .uc-pp-head:hover .uc-pp-chev {
+  color: var(--uc-brand);
+  background: color-mix(in srgb, var(--uc-brand) 16%, transparent);
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 30%, transparent);
+}
+
+/* ── 原生 details 折叠区（性能诊断 / 维护操作） ───────────── */
+
+.uc-perf .uc-disclose { padding: 0; }
+
+.uc-disclose-summary {
+  border-radius: 12px;
+  border-bottom: var(--uc-hairline) solid transparent;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  transition: background-color var(--uc-dur-fast) var(--uc-ease-std), border-color var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-disclose-summary::after {
+  content: '⌄';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--uc-surface-2);
+  box-shadow: inset 0 0 0 var(--uc-hairline) var(--uc-sep);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  transition: transform var(--uc-dur-base) var(--uc-ease-std), background-color var(--uc-dur-fast) var(--uc-ease-std), color var(--uc-dur-fast) var(--uc-ease-std), box-shadow var(--uc-dur-fast) var(--uc-ease-std);
+}
+.uc-disclose[open] > .uc-disclose-summary::after {
+  transform: rotate(180deg);
+  background: var(--uc-brand-soft);
+  color: var(--uc-brand);
+  box-shadow: inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 26%, transparent);
+}
+.uc-disclose-summary:hover {
+  background: color-mix(in srgb, var(--uc-brand) 5%, transparent);
+}
+.uc-disclose-summary:hover::after {
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--uc-surface-2));
+}
+.uc-disclose[open] > .uc-disclose-summary {
+  border-bottom-color: var(--uc-sep);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--uc-brand) 4%, transparent), transparent);
+}
+.uc-disclose[open] > .uc-disclose-summary:hover::after {
+  color: var(--uc-brand);
+  background: color-mix(in srgb, var(--uc-brand) 16%, transparent);
+}
+.uc-disclose-summary:active {
+  background: color-mix(in srgb, var(--uc-brand) 8%, transparent);
+}
+.uc-disclose-body { padding-top: 4px; padding-bottom: 12px; }
+
+/* ═══════════════════════════════════════════════════════════════════
+   修饰按钮复位：v3 的通用 .uc-btn 手感冒头不能盖掉主按钮 / 危险按钮。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.uc-btn-accent {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--uc-brand) 86%, #ffffff) 0%, var(--uc-brand) 46%, color-mix(in srgb, var(--uc-brand) 84%, #000000) 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .12), 0 8px 18px -10px color-mix(in srgb, var(--uc-brand) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .22);
+  font-weight: 600;
+}
+.uc-btn-accent:hover:not(:disabled) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--uc-brand) 78%, #ffffff) 0%, color-mix(in srgb, var(--uc-brand) 92%, #000000) 100%);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, .14), 0 10px 22px -10px color-mix(in srgb, var(--uc-brand) 74%, transparent), inset 0 1px 0 rgba(255, 255, 255, .24);
+  filter: none;
+}
+.uc-btn-accent:active:not(:disabled) { transform: translateY(0.5px); }
+.uc-btn-accent:disabled {
+  background: color-mix(in srgb, var(--uc-brand) 38%, var(--dsw-alias-settings-card-fill));
+  color: rgba(255, 255, 255, .92);
+  box-shadow: none;
+}
+
+.uc-btn-danger-solid {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-error-primary) 88%, #ffffff) 0%, var(--dsw-alias-state-error-primary) 55%, color-mix(in srgb, var(--dsw-alias-state-error-primary) 84%, #000000) 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .12), 0 8px 18px -10px color-mix(in srgb, var(--dsw-alias-state-error-primary) 62%, transparent), inset 0 1px 0 rgba(255, 255, 255, .20);
+  font-weight: 600;
+}
+.uc-btn-danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 88%, var(--dsw-alias-label-primary));
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, .14), 0 10px 22px -10px color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, transparent);
+}
+.uc-btn-danger-solid:active:not(:disabled) { transform: translateY(0.5px); }
+
+.uc-btn-danger-outline {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+  box-shadow: none;
+}
+.uc-btn-danger-outline:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, transparent);
+  box-shadow: none;
+}
 `
 
     // A corner toast, not a centered bar: the centered version covered the
@@ -11601,6 +11814,85 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 
 /* 提示词页：四块共用的堆叠、说明文字与表单骨架。沿用上面的 token，不引入新色板。 */
 
+
+/* 全局更新提示 toast：与维护中心同一套语言（圆角、柔和阴影、品牌主按钮）。 */
+.uc-banner {
+  top: 54px;
+  right: 18px;
+  width: min(400px, calc(100vw - 32px));
+  gap: 10px;
+  padding: 14px 14px 14px 17px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-border-l2) 85%, transparent);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 10%, transparent) 0%, transparent 55%),
+    linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-bg-overlay) 92%, #ffffff 8%) 0%, var(--dsw-alias-bg-overlay) 100%);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 20px 46px -22px rgba(15, 23, 42, .38), 0 2px 8px rgba(15, 23, 42, .08), inset 0 1px 0 rgba(255, 255, 255, .10);
+  backdrop-filter: blur(20px) saturate(1.22);
+  -webkit-backdrop-filter: blur(20px) saturate(1.22);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+.uc-banner::before { left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 4px 4px 0; }
+.uc-banner-top { align-items: flex-start; gap: 11px; }
+.uc-banner-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, currentColor 18%, transparent);
+}
+.uc-banner-icon svg { display: block; }
+.uc-banner-copy { gap: 4px; }
+.uc-banner-title { font-size: 13px; line-height: 19px; font-weight: 600; letter-spacing: -.01em; }
+.uc-banner-detail {
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.uc-banner-actions { gap: 6px; padding-top: 2px; }
+.uc-banner-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); margin-right: auto; }
+.uc-banner-error-text { font-size: 11.5px; line-height: 17px; }
+.uc-banner-action {
+  height: 29px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1), box-shadow 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.uc-banner-action:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); color: var(--dsw-alias-label-primary); }
+.uc-banner-action-primary {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 86%, #ffffff) 0%, var(--dsw-alias-state-business-primary, #4f46e5) 100%);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .12), 0 7px 14px -8px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2);
+}
+.uc-banner-action-primary:hover {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 82%, #000000) 0%, var(--dsw-alias-state-business-primary, #4f46e5) 100%);
+  border-color: transparent;
+  color: #ffffff;
+  filter: none;
+}
+.uc-banner-progress { padding-bottom: 19px; }
+.uc-banner-bar { height: 3px; background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 12%, transparent); border-radius: 0 0 16px 16px; }
+.uc-banner-bar-fill { background: linear-gradient(90deg, var(--dsw-alias-state-business-primary, #4f46e5) 0%, #8b5cf6 100%); border-radius: 999px; }
 `
 
     function useLocaleRevision(loc) {
@@ -19501,6 +19793,63 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
 .uc-help-hint { font-size: 10.5px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
 
+
+/* 侧栏帮助菜单（刷新界面 / 重启应用）：圆角菜单、图标徽章、清晰的标题与提示层级。 */
+.uc-help { position: relative; display: flex; align-items: center; }
+.uc-help-btn {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.uc-help-btn svg { flex: none; opacity: .8; transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1); }
+.uc-help-btn:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); color: var(--dsw-alias-label-primary); }
+.uc-help-btn:hover svg { opacity: 1; }
+.uc-help-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 10%, transparent); color: var(--dsw-alias-label-primary); }
+.uc-help-btn[aria-expanded="true"] svg { opacity: 1; color: var(--dsw-alias-state-business-primary, #4f46e5); }
+
+.uc-help-menu {
+  padding: 8px;
+  gap: 2px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-border-l2) 85%, transparent);
+  border-radius: 16px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1)) 94%, #ffffff 6%) 0%, var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1)) 100%);
+  box-shadow: 0 24px 48px -20px rgba(15, 23, 42, .4), 0 4px 12px rgba(15, 23, 42, .08), inset 0 1px 0 rgba(255, 255, 255, .08);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+}
+.uc-help-item {
+  padding: 9px 10px;
+  border-radius: 11px;
+  gap: 10px;
+  align-items: flex-start;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.uc-help-item:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 7%, transparent); }
+.uc-help-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-top: 0;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-state-business-primary, #4f46e5);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 16%, transparent);
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.uc-help-icon svg { display: block; }
+.uc-help-item:hover:not(:disabled) .uc-help-icon { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 15%, transparent); color: var(--dsw-alias-state-business-primary, #4f46e5); }
+.uc-help-text { gap: 2px; }
+.uc-help-title { font-size: 13px; line-height: 18px; font-weight: 550; letter-spacing: -.01em; color: var(--dsw-alias-label-primary); }
+.uc-help-hint { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
 `
 
     function SidebarActions(props) {

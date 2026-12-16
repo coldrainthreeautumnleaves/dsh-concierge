@@ -12030,6 +12030,33 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
   outline-offset: 2px;
 }
 .uc-root .uc-img-history-del:disabled { opacity: .45; cursor: default; }
+
+/* ═══════════════════════════════════════════════════════════════════
+   对称化：顶部标题卡的蓝紫柔光左右各半，不再只堆在右边；
+   标签栏六个标签等宽撑满整条，左右留白一致。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.uc-root .uc-head {
+  background:
+    radial-gradient(70% 170% at 0% 0%, color-mix(in srgb, #8b5cf6 17%, transparent) 0%, transparent 60%),
+    radial-gradient(70% 170% at 100% 0%, color-mix(in srgb, var(--uc-brand) 17%, transparent) 0%, transparent 60%),
+    linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-settings-card-fill) 95%, var(--uc-brand) 5%) 0%, var(--dsw-alias-settings-card-fill) 100%);
+}
+.uc-root .uc-head::after { display: none; }
+
+.uc-root .uc-hero {
+  background:
+    radial-gradient(60% 150% at 0% 0%, color-mix(in srgb, #8b5cf6 8%, transparent) 0%, transparent 62%),
+    radial-gradient(60% 150% at 100% 0%, color-mix(in srgb, var(--uc-brand) 10%, transparent) 0%, transparent 62%),
+    linear-gradient(160deg, color-mix(in srgb, var(--uc-brand) 7%, var(--dsw-alias-settings-card-fill)) 0%, color-mix(in srgb, #8b5cf6 3%, var(--dsw-alias-settings-card-fill)) 55%, var(--dsw-alias-settings-card-fill) 100%);
+}
+.uc-root .uc-glow { display: none; }
+
+.uc-root .uc-tab {
+  flex: 1 1 0;
+  min-width: max-content;
+  justify-content: center;
+}
 `
 
     // A corner toast, not a centered bar: the centered version covered the

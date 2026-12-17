@@ -1152,6 +1152,16 @@ export function apply(ctx) {
     'dsh-concierge: settings route',
   )
 
+  // 开机自启动：GET 读 Windows 注册表 Run 项，POST { enabled } 写入/移除。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/autostart`,
+      handler: withGuard(ctx, (request, response) => handleAutostart(request, response)),
+    }),
+    'dsh-concierge: autostart route',
+  )
+
   // 更新通道：GET 读当前选择，POST { channel } 切换。
   ctx.effect(
     () => ctx.webServer.register({
@@ -1928,6 +1938,124 @@ async function handleSettings(request, response) {
     }, 200)
   } catch (error) {
     sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+  }
+}
+
+// 开机自启动：用当前用户的 Windows Run 项（HKCU\...\Run），不需要管理员权限。
+// 只管理下面这一个值，不碰其它自启动项；写入的是当前桌面应用的 exe。
+const AUTOSTART_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const AUTOSTART_RUN_VALUE = 'DSH Harness Autostart'
+
+function regExePath() {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe')
+}
+
+function runReg(args) {
+  return new Promise((resolve, reject) => {
+    let child
+    try {
+      child = spawn(regExePath(), args, { windowsHide: true })
+    } catch (error) {
+      reject(error)
+      return
+    }
+    let stdout = ''
+    let stderr = ''
+    let done = false
+    const finish = (fn, value) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      fn(value)
+    }
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* already gone */ }
+      finish(reject, new Error('访问 Windows 自启动设置超时'))
+    }, 8000)
+    child.on('error', (error) => finish(reject, error))
+    child.stdout.on('data', (chunk) => { stdout += String(chunk) })
+    child.stderr.on('data', (chunk) => { stderr += String(chunk) })
+    child.on('close', (code) => finish(resolve, { code, stdout, stderr }))
+  })
+}
+
+async function readAutostartEnabled() {
+  const result = await runReg(['query', AUTOSTART_RUN_KEY, '/v', AUTOSTART_RUN_VALUE])
+  return result.code === 0
+}
+
+// 只启动 DSH 桌面应用本身；在纯 Node 宿主里运行时不登记 node.exe。
+function autostartExecutable() {
+  const exe = process.execPath
+  if (!exe || !existsSync(exe) || /^node(\.exe)?$/i.test(path.basename(exe))) return null
+  return exe
+}
+
+async function handleAutostart(request, response) {
+  if (process.platform !== 'win32') {
+    if (request.method === 'GET') {
+      sendNodeJson(response, { ok: true, supported: false, enabled: false }, 200)
+      return
+    }
+    if (!allowMethod(request, response, 'POST')) return
+    sendNodeJson(response, { ok: false, supported: false, enabled: false, error: '开机自启动仅支持 Windows' }, 400)
+    return
+  }
+  if (request.method === 'GET') {
+    try {
+      const enabled = await readAutostartEnabled()
+      sendNodeJson(response, { ok: true, supported: true, enabled }, 200)
+    } catch (error) {
+      sendNodeJson(response, { ok: false, supported: true, enabled: false, error: messageOf(error) }, 500)
+    }
+    return
+  }
+  if (!allowMethod(request, response, 'POST')) return
+  try {
+    const body = await readNodeJson(request)
+    if (!body || typeof body.enabled !== 'boolean') {
+      sendNodeJson(response, { ok: false, supported: true, enabled: false, error: '缺少 enabled（true / false）' }, 400)
+      return
+    }
+    if (body.enabled) {
+      const exe = autostartExecutable()
+      if (!exe) {
+        sendNodeJson(response, { ok: false, supported: true, enabled: false, error: '找不到 DSH 桌面应用的可执行文件' }, 400)
+        return
+      }
+      // Run 项里带空格的路径要加引号，否则 Windows 会按第一个空格截断。
+      const result = await runReg([
+        'add', AUTOSTART_RUN_KEY, '/v', AUTOSTART_RUN_VALUE, '/t', 'REG_SZ',
+        '/d', `"${exe}"`, '/f',
+      ])
+      if (result.code !== 0) {
+        sendNodeJson(response, { ok: false, supported: true, enabled: false, error: '写入开机自启动设置失败' }, 500)
+        return
+      }
+      const enabled = await readAutostartEnabled()
+      if (!enabled) {
+        sendNodeJson(response, { ok: false, supported: true, enabled: false, error: '写入开机自启动设置后没有读回' }, 500)
+        return
+      }
+      sendNodeJson(response, { ok: true, supported: true, enabled: true }, 200)
+      return
+    }
+    const exists = await readAutostartEnabled()
+    if (exists) {
+      const result = await runReg(['delete', AUTOSTART_RUN_KEY, '/v', AUTOSTART_RUN_VALUE, '/f'])
+      if (result.code !== 0) {
+        sendNodeJson(response, { ok: false, supported: true, enabled: true, error: '移除开机自启动设置失败' }, 500)
+        return
+      }
+    }
+    const enabled = await readAutostartEnabled()
+    if (enabled) {
+      sendNodeJson(response, { ok: false, supported: true, enabled: true, error: '移除开机自启动设置后仍然存在' }, 500)
+      return
+    }
+    sendNodeJson(response, { ok: true, supported: true, enabled: false }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, supported: true, enabled: false, error: messageOf(error) }, 500)
   }
 }
 

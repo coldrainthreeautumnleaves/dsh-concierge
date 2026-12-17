@@ -8408,6 +8408,14 @@ function applyLook() {
 
       updateSettings: '更新设置',
 
+      startupTitle: '启动',
+
+      autostartTitle: '开机自启动',
+
+      autostartHint: '登录 Windows 后自动打开 DeepSeek Harness（只登记当前桌面应用，随时可以在这里关掉）。',
+
+      autostartUnsupported: '仅 Windows 桌面应用支持',
+
       maintenanceTitle: '刷新与重启',
 
       aboutVersionLabel: '当前版本',
@@ -9310,6 +9318,14 @@ function applyLook() {
       pendingTitle: 'Pending updates',
 
       updateSettings: 'Update settings',
+
+      startupTitle: 'Startup',
+
+      autostartTitle: 'Launch at sign-in',
+
+      autostartHint: 'Open DeepSeek Harness automatically after signing in to Windows. Registers only this desktop app; turn it off here anytime.',
+
+      autostartUnsupported: 'Windows desktop app only',
 
       maintenanceTitle: 'Reload and restart',
 
@@ -16036,6 +16052,34 @@ function UpdateSettingsCard(props) {
 }
 
 
+/* 启动卡片 —— 开机自启动开关（Windows 当前用户的 Run 项）。
+ *
+ * 开机时自动打开 DeepSeek Harness；只登记当前桌面应用的 exe。
+ */
+function StartupCard(props) {
+  const { t, autostartState, toggleAutostart } = props
+  const supported = autostartState.supported !== false
+  const disabled = autostartState.busy || !supported
+  return (
+              h('section', { className: 'uc-card' },
+                  h('div', { className: 'uc-card-head' },
+                    h('div', { className: 'uc-card-title' }, t('startupTitle')),
+                  ),
+                  h('div', { className: 'uc-perf' },
+                    settingRow(
+                      t('autostartTitle'),
+                      supported ? t('autostartHint') : t('autostartUnsupported'),
+                      switchControl(Boolean(autostartState.enabled), toggleAutostart, disabled),
+                    ),
+                    autostartState.error
+                      ? h('p', { className: 'uc-note uc-note-warn', role: 'alert' }, autostartState.error)
+                      : null,
+                  ),
+                )
+  )
+}
+
+
 /* 维护卡片 —— 刷新界面 / 重启应用，收在折叠区里。
  *
  * 从 UpdateCenter 里抽出来的独立组件。
@@ -18986,6 +19030,47 @@ function ResetDialog(props) {
 
       }, [restarting, t])
 
+      // 开机自启动：后端读/写 Windows 当前用户的 Run 项。
+      const [autostartState, setAutostartState] = React.useState({ enabled: false, supported: true, busy: false, error: '' })
+
+      React.useEffect(() => {
+        let alive = true
+        fetch(`${API}/autostart`, { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((body) => {
+            if (!alive || !body) return
+            if (body.ok) {
+              setAutostartState((prev) => ({ ...prev, enabled: Boolean(body.enabled), supported: body.supported !== false }))
+            } else if (body.error) {
+              setAutostartState((prev) => ({ ...prev, error: body.error }))
+            }
+          })
+          .catch(() => {})
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      const toggleAutostart = async () => {
+        if (autostartState.busy) return
+        const next = !autostartState.enabled
+        setAutostartState((prev) => ({ ...prev, busy: true, error: '' }))
+        try {
+          const response = await fetch(`${API}/autostart`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: next }),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body || body.ok === false) {
+            throw new Error(body && body.error ? body.error : `HTTP ${response.status}`)
+          }
+          setAutostartState({ enabled: Boolean(body.enabled), supported: body.supported !== false, busy: false, error: '' })
+        } catch (error) {
+          setAutostartState((prev) => ({ ...prev, busy: false, error: error && error.message ? error.message : String(error) }))
+        }
+      }
+
       // 更新通道：auto 表示不覆盖，按应用自己的 app-update.yml 走。
       const [channelState, setChannelState] = React.useState({ value: 'auto', busy: false, error: '' })
 
@@ -19494,6 +19579,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
         tab === 'update' ? h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }) : null,
+        tab === 'update' ? h(StartupCard, { t, autostartState, toggleAutostart }) : null,
         tab === 'update' ? h(UpdateSettingsCard, { t, autoUpdate, toggleAutoUpdate, channelState, changeChannel }) : null,
 
         tab === 'prompts' ? h(PromptsPanel, { t, locale: loc, settingRow, switchControl }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
@@ -20807,5 +20893,3 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
   },
 
 })
-
-

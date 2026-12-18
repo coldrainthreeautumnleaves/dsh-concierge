@@ -194,7 +194,13 @@ jobs:
         run: |
           pkg=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          if npm view "$pkg@$version" version >/dev/null 2>&1; then
+          base="${pkg##*/}"
+          # The packument is CDN-cached for a few minutes, so a Release created
+          # right after the tag push can still see the previous latest version.
+          # The per-version tarball URL is a fresh path: it answers 200 as soon
+          # as the publish has landed, which closes that duplicate-publish gap.
+          if npm view "$pkg@$version" version >/dev/null 2>&1 \
+            || curl -fsSI "https://registry.npmjs.org/${pkg}/-/${base}-${version}.tgz" >/dev/null 2>&1; then
             echo "::notice::$pkg@$version is already on npm; nothing to publish"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi

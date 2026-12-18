@@ -91,7 +91,7 @@ const sceneAnimated = first.items.filter((item) => item.type === 'scene' && item
 console.log('scene + 动图封面（现在只能显示封面缩略图的）= ' + sceneAnimated.length + ' 张')
 for (const item of sceneAnimated.slice(0, 10)) console.log('  ' + item.id + '  ' + item.title)
 
-const stillDir = path.join(tempHome, 'profiles', 'desktop', 'data', 'dsh-concierge', 'we-thumbs')
+const stillDir = path.join(tempHome, 'dsh-concierge', 'we-thumbs')
 console.log('\n缓存目录: ' + stillDir)
 console.log('等后台解码（最多 ' + waitBudgetMs / 1000 + ' 秒）…')
 

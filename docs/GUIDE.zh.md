@@ -94,6 +94,8 @@ C:\Users\<你>\.dsh\update-center\safe-launch.cmd
 
 之后每次双击快捷方式启动，都会自动检测：启动失败就落到安全模式，正常启动什么都不做。
 
+> 上面的自动检测和自动恢复由「更新」页的「自动安全模式」开关控制（`~/.dsh/update-center/settings.json` 的 `safeModeAuto`，默认关）。关着时 `safe-launch.cmd` 只负责启动应用，不观察、不自动切安全模式。
+
 > 副作用：每次启动会多一个命令行窗口，观察 30 秒后自动消失。
 
 ### 恢复

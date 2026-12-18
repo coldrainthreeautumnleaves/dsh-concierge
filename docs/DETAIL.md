@@ -1,8 +1,8 @@
 # Maintenance center
 
-Settings → Maintenance center is split into six tabs: **Update** (app version, updates, the auto-update switch, safe mode and the update channel), **Plugins** (installed list, search, update / rollback / enable / uninstall; the lower half holds the tools: GitHub sources, install from npm, the GitHub token and folder shortcuts), **Appearance** (theme, skin, brand colour, font size, transparency, grain, background and live wallpapers, typewriter), **Memory** (prompt templates, custom prompts, global memory, injection preview, automatic memory, knowledge base, index and health check), **Image generation** (bring your own OpenAI-compatible endpoint and let the model draw in the conversation) and **Performance** (FPS, long tasks, degrade switches, offscreen skipping and the refresh-rate cap).
+Settings → Maintenance center is split into six tabs: **Update** (app version, updates, the auto-update switch, safe mode, the update channel and launch at sign-in), **Plugins** (installed list, search, update / rollback / enable / uninstall; the lower half holds the tools: GitHub sources, install from npm, the GitHub token and folder shortcuts), **Appearance** (theme, skin, brand colour, font size, transparency, grain, background and live wallpapers, typewriter), **Memory** (prompt templates, custom prompts, global memory, injection preview, automatic memory, knowledge base, index and health check), **Image generation** (bring your own OpenAI-compatible endpoint and let the model draw in the conversation) and **Performance** (FPS, long tasks, degrade switches, offscreen skipping and the refresh-rate cap).
 
-Versioning: every release bumps the last digit (`0.1.1` → `0.1.2` → …). The changelog lives in `CHANGELOG.md` at the repo root.
+Versioning follows the size of the change, not a per-commit rule: a batch of user-visible bug fixes bumps the patch digit, a whole new feature or user-visible new functionality bumps the minor digit (patch back to 0). Each digit only goes up to 9 and then carries (`0.38.9` → `0.39.0`). A `feat` commit can sit unreleased; nothing is released until it has been verified in the real app. The changelog lives in `CHANGELOG.md` at the repo root.
 
 ## What it checks
 
@@ -14,9 +14,9 @@ Versioning: every release bumps the last digit (`0.1.1` → `0.1.2` → …). Th
 
 The **Update** button calls the plugin manager's `updateBundle`, so pnpm, the compatibility check, rollback of a failed installation and the restart outcome are owned by the plugin manager. A registry plugin updates to the exact newer version. A GitHub plugin updates to the Git spec that pins the resolved commit. The page reports when a restart is required.
 
-**Update all** runs the same operation for every plugin that reports an update, one at a time.
+**Update all** runs the same operation for every plugin that reports an update and is not ignored, one at a time.
 
-**Auto-update** applies the same operation automatically after a check that finds updates. The switch is stored in the browser, and is on by default.
+**Auto-update** is off by default. The switch is stored on the Host in `~/.dsh/update-center/auto.json` (missing or unreadable means off); the page reads it through the Host API and writes it back there, so it is not a browser-local setting. While it is on, the Host runs the same update operation on its own timer (first pass 90 seconds after start, then every 30 minutes), whether or not the page is open. Ignored versions are skipped.
 
 When a batch update finishes (auto-update or **Update all**), a result banner appears at the top of the page: one row per plugin with its version change and **Updated / Failed**, plus a hint to restart DSH. **Got it** dismisses it. The banner lives in the frame-wide overlay, so it survives closing the settings page until dismissed.
 
@@ -28,12 +28,18 @@ The app itself is only shown as updatable when the desktop shell reports an upda
 
 Once the app update starts downloading, the top banner switches to a progress state: **Downloading update** with the version and percentage, and a 3px progress bar along the banner's bottom edge (light track, brand fill). Installing/starting shows a looping animation instead of a percentage, and the banner disappears when the phase ends.
 
-Each npm-installed plugin row also has a **Rollback** button that lists every published version on the mirror (up to 50, current version marked); **Install** switches to that version. Rollback removes and reinstalls the package (the manager's update API only accepts newer versions) and restores the previous version if the install fails. GitHub and local installs are not supported yet.
+Each npm-installed plugin row also has a **Rollback** button that lists every published version on the mirror (up to 100, current version marked); **Install** switches to that version. Rollback removes and reinstalls the package (the manager's update API only accepts newer versions) and restores the previous version if the install fails. GitHub plugins roll back to any of up to 100 tags; local directory and tarball installs have no version list to roll back to.
 
 When an update needs a restart (host-module plugins), the notice and the batch result banner offer **Restart app**. The sidebar foot also carries a **Reload & restart** dropdown with **Reload UI** and **Restart app** inside it.
 
 - **Reload UI** only reloads the page and client plugins (`location.reload()`).
 - **Restart app** calls the update center's own `POST /dsh-concierge/restart`: the Host creates a PowerShell helper through WMI (outside the app's process tree), which kills the Electron main process and relaunches the app, retrying up to 3 times and logging to `~/.dsh/update-center/restart.log`. It no longer depends on dsh-desktop-restart.
+
+## Launch at sign-in
+
+The **Startup** card on the Update tab has a **Launch at sign-in** switch (since 1.3.3). Turning it on registers the current DeepSeek Harness desktop app in the current user's Windows Run key (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), so signing in to Windows opens it; turning it off removes the entry. The switch reads the system setting directly instead of a plugin file, touches only its own entry, needs no administrator rights and leaves other startup items alone. Windows desktop only.
+
+The separate **Startup boost** switch (Defender exclusions for the app, `~/.dsh` and the plugin folders) lives on the Performance tab; see "Chat performance" below.
 
 ## GitHub sources (multiple)
 
@@ -66,7 +72,7 @@ Local installs (`link:` / `file:`) have no registry and no release feed, so the 
 
 - **Install from npm**: a card on the plugins tab takes a package name (`dsh-pet`) or name plus version (`dsh-pet@0.4.9`).
 - **Uninstall**: every row ends with **Uninstall**; the first click becomes **Confirm uninstall?** and only the second one removes the plugin. The maintenance center itself has no uninstall button.
-- **Ignore this version**: skip an update without disabling the plugin; the row then shows "Ignored x.y.z" with an **Unignore** button. The list is stored in the browser.
+- **Ignore this version**: skip an update without disabling the plugin; the row then shows "Ignored x.y.z" with an **Unignore** button. The list lives on the Host in `~/.dsh/update-center/ignore.json` and the page reads and writes it through the Host. An ignored version is skipped by update counts, the updates filter, **Update all**, the background reminder and the Host's auto-update; a newer version than the ignored one is offered again.
 - **What's new**: GitHub-installed plugins with release notes get a **What's new** toggle that expands the release body.
 - **Diagnosis**: common plugin-manager codes (`invalid-spec`, `incompatible-version`, `pendingBuilds`, `not-removable`, `bundle-in-use`, …) are translated into a plain-language hint and next step.
 
@@ -80,9 +86,11 @@ When a broken plugin keeps the app from starting, the plugin itself never gets t
 
 Point the desktop shortcut at `safe-launch.cmd` and a failed start lands in safe mode on its own.
 
-The **Automatic safe mode** switch in the Update tab's Safety card (stored as `safeModeAuto` in `~/.dsh/update-center/settings.json`, on by default) controls that behaviour: on, `safe-launch.cmd` watches the first 30 seconds and falls back; off, it only starts the app. Flipping it rewrites the scripts immediately.
+Once it is running through `safe-launch.cmd`, it also handles **automatic recovery**: after two consecutive starts that stay alive for the 30-second watch, it restores the backed-up plugin configuration and restarts once. It stops trying after two failed recovery attempts; running `restore-mode.cmd` by hand resets the counters.
 
-All scripts need the app closed and no administrator rights; the `.ps1` files carry a UTF-8 BOM so Windows PowerShell 5.1 reads the Chinese text correctly.
+The **Automatic safe mode** switch in the Update tab's Safety card (stored as `safeModeAuto` in `~/.dsh/update-center/settings.json`, off by default; missing or unreadable also means off) controls that behaviour: on, `safe-launch.cmd` watches the first 30 seconds and falls back; off, it only starts the app. Flipping it rewrites the scripts immediately.
+
+All scripts need the app closed and no administrator rights; the `.ps1` files carry a UTF-8 BOM so Windows PowerShell 5.1 reads the Chinese text correctly. Each script also has a `.vbs` silent twin that starts it without leaving a console window.
 
 ## GitHub token
 
@@ -95,11 +103,11 @@ A public-repo read-only token is enough. The `GITHUB_TOKEN` / `GH_TOKEN` environ
 
 ## Background check
 
-The client plugin stays loaded and checks for updates every 10 minutes; when plugins can be updated it shows a top banner ("N plugin update(s) available"), at most once an hour, dismissible with **Got it**.
+The client plugin stays loaded and checks for updates every 10 minutes; when plugins can be updated (ignored versions are skipped) it shows a top banner ("N plugin update(s) available"), at most once an hour, dismissible with **Got it**.
 
 ## Enable, disable and roll back
 
-Every plugin row also carries **Enable / Disable**, which goes through the plugin manager's `setPluginEnabled` and applies immediately (a few plugins need a restart). Registry plugins can roll back to any published version (up to 100); GitHub plugins roll back to any tag in the repository; local directory or tarball installs have no version list to roll back to.
+Every plugin row also carries **Enable / Disable**, which goes through the plugin manager's `setPluginEnabled` and applies immediately (a few plugins need a restart). Registry plugins can roll back to any published version (up to 100); GitHub plugins roll back to any of up to 100 tags in the repository; local directory or tarball installs have no version list to roll back to.
 
 If a plugin failed to load after the last update, the Host disables it on the next start and the page shows a banner ("N plugins failed to load and were disabled") with **Enable all**.
 
@@ -107,14 +115,30 @@ The plugins tab header has **Open plugins folder** and **Open config**, which op
 
 ## Chat performance
 
-Four numbers: FPS (5-second average, shown as "current / screen refresh" — the ceiling follows the display refresh rate, detected among 60/75/90/100/120/144/165/240 or set by hand in the **Refresh rate** row), rendered chat rows, long-task count and total blocking time over the last 10 seconds, plus an 80-second bar history of long tasks and its peak. Four switches:
+Four numbers: FPS (5-second average, shown as "current / screen refresh" — the ceiling follows the display refresh rate, detected among 60/75/90/100/120/144/165/240 or set by hand in the **Refresh rate** row), rendered chat rows, long-task count and total blocking time over the last 10 seconds, plus an 80-second bar history of long tasks and its peak. Switches:
 
-- **Auto degrade**: below 75% of the refresh rate for two seconds, `<html>` gets `data-dsh-perf="low"`, which drops animations, transitions, `backdrop-filter` and shadows inside the conversation; three seconds above 90% restore it.
-- **Long-chat lite**: above 60 rows, `data-dsh-perf="long"` drops animations and transitions in the chat flow.
-- **Force lite**: always stay in lite mode.
-- **Skip offscreen rows**: enabled only above 40 rendered rows; each row gets `content-visibility: auto` with its **measured height** in `contain-intrinsic-size: auto <height>px` (not a fixed placeholder), applied from idle time in small slices so the scan itself does not jank; turn it off if scrolling ever misbehaves.
+- **Auto degrade** (off by default): when the average FPS stays below 50% of the refresh rate (never below 30 FPS) for 3 consecutive seconds, `<html>` gets `data-dsh-perf="low"`, which zeroes animations and transitions in the conversation region; it restores after 5 consecutive seconds above 65% of the refresh rate (at least 5 FPS above the low threshold). Flips are at least 15 seconds apart. It is off by default because the flapping itself reads as stutter.
+- **Long-chat lite** (off by default): above 60 rows, `data-dsh-perf="long"` drops animations and transitions in the chat flow; it stays on until the row count falls to 50 or below.
+- **Force lite**: always low mode, ignoring FPS.
+- **Sidebar resize shield** (on by default): when the conversation region changes width by more than 6px (sidebar collapse, window resize), only visible chat rows take part in reflow for 600ms (`content-visibility` on rows, layout/paint containment on the sidebar).
+- **No collapse animation** (off by default): removes the 0.3-second sidebar width transition so collapsing reflows once.
+- **Skip offscreen rows** (off by default): pure CSS `content-visibility: auto` with `contain-intrinsic-size: auto 120px` keeps offscreen chat rows out of layout and paint, and also covers the dsh-better-sidebar explorer and task trees. There is no per-row measuring or idle scanning any more; Chromium may re-estimate row heights on scroll, so turn it off if scrolling jumps or flashes.
+- **Startup boost**: adds the app folder, `~/.dsh` and the plugin folders to Windows Defender exclusions. The Host has no administrator rights, so switching it on writes a script and asks for UAC elevation; the result is written to `~/.dsh/update-center/startup-boost.json` and the page polls that file for the status.
 
 The conversation area no longer uses `backdrop-filter` at all: it sits on a static pre-blurred copy of the wallpaper (`#dsh-concierge-frost`), which is rasterised once and then only composited. Streaming therefore costs no extra blur work, and there is no runtime toggle to drop.
+
+
+## Prompts, memory and the knowledge base
+
+The Memory tab covers three areas: prompt templates / custom prompts / global memory, automatic memory, and the knowledge base with its index.
+
+- **Prompts and global memory**: each entry has its own switch, scope ("every turn" / "manual only"), order and tags. Enabled entries whose scope is not "manual only" are assembled every turn into a separate `concierge:user-context` system-prompt context (registered through `systemPrompt.context()`, without touching the host's prompt assembly object); with nothing enabled nothing is injected at all, not even an empty heading. Bodies support `{{date}}`, `{{time}}`, `{{datetime}}` and `{{weekday}}`; any other `{{...}}` is left as written, and an entry body is never interpolated as a template a second time. Changes apply on the next turn, no restart.
+- **Budget**: prompts and global memory share a 32,000-character budget, split between the two groups in proportion to their lengths with at least 800 characters per group. Over budget, whole entries are kept in order of most recently updated and the rest are skipped as whole entries, with a closing note naming what was omitted. Injection preview shows the exact text and budget use; export/import is JSON.
+- **Built-in templates**: Concise answer, Code first, Step by step, Chinese style, No guessing, Read before editing, Small steps. Templates are read-only; **Add** copies one into your own entries.
+- **Knowledge base**: paste text or read in a file, and it is chunked and saved. Before the first step of every turn the user's latest question is used to retrieve relevant chunks once; hits are attached to that turn's messages as reference material, at most 5 chunks, with a 300ms budget and a 4,000-character cap; on timeout or failure it skips quietly. Without an embedding service it falls back to keyword search; with one it uses hybrid BM25 + vector ranking (RRF) and retries vectors after a 60-second cooldown if the vector call fails. Retrieval has a minimum-score gate, so nothing is injected when nothing is relevant.
+- **Index**: the embedding address, model and key are entered on the page, and **Test connection** tells immediately whether they work. The index can be rebuilt or cleared by hand, and the page shows how many chunks exist and how many are missing. Rebuild after changing the embedding model.
+- **Automatic memory**: off by default; turn it on in the Memory tab, and it also obeys the master **Memory** switch. After the configured silence period (default 30 minutes, adjustable 1–1440) the raw conversation is archived under `~/.dsh/dsh-concierge/archive/`, then the model decides what is worth keeping and distils it into the knowledge base. The turn limit per segment is adjustable too (default 40, 1–200). The last result and any failure reason are shown on the card; **Run now** processes the sessions that are currently being timed without waiting for the silence period.
+- **Model-writable tools**: `concierge_remember` stores a fact or preference and `concierge_add_knowledge` adds a document to the knowledge base; with the master Memory switch off neither tool is registered or executed.
 
 
 ## Image generation
@@ -126,14 +150,20 @@ DSH has no text-to-image of its own (the official surface only takes images in),
 - **Both protocols are supported**: `POST /images/generations` (OpenAI Images) and `POST /responses` with the `image_generation` tool (some relays only offer the latter). A 404/405 on the first switches to the second automatically.
 - **Draw from the conversation**: say "draw a ..." and the model calls `generate_image`; the picture appears in the conversation. It costs money and takes a dozen seconds, so the model only calls it when the user clearly asks, and asks back when unsure.
 - **Pictures are kept**: one copy goes to a configurable directory (empty means `~/.dsh/dsh-concierge/images`) and one into the DSH attachment library, so old conversations still show it. An unwritable directory falls back to the default instead of wasting the generation.
+- **GIF output**: `generate_image` accepts `output_format` (png / jpeg / webp / gif), `frame_count` (2–16 frames) and `frame_duration_ms` (20–2000 ms). Text-to-image and reference-image edits both ask the image model for one complete looping animation; **Try one** has a "GIF" checkbox.
+- **Reference edits, multiple images, quality and seed**: `referenceImages` (1–5 local paths or data URLs, sent through the image-edit endpoint), `quality` (auto / low / medium / high), `n` (1–4) and `seed`; several results are shown side by side.
+- **Recent generations**: the Image generation tab keeps a history gallery with prompt, model, size, quality and reference count, and a **Show more** button. Deleting one entry or clearing all asks for confirmation first and optionally removes the matching local files (unchecked by default, so only the records are removed).
 
 ## Typewriter
 
-The page ends with a **Typewriter** card: a reveal switch and a speed slider (10–240 characters per second). It wraps the built-in `assistant-step` renderer and only paces the streaming text block; reasoning, tool rows and images stay native. The inner render commits at most every 50ms, and it stands down on low frame rates.
+The Appearance tab has a **Typewriter** card: a reveal switch (on by default), a **stream throttle** switch (on by default, 33ms) and a speed slider (10–240 characters per second, 60 by default).
+
+- **Reveal**: only paces the streaming text block; reasoning, tool rows and images stay native. While it is active the inner render commits at most every 50ms and stands down at low frame rates; a single block longer than 6000 characters is rendered natively.
+- **Stream throttle**: batches the app's "one render per token" updates. With reveal turned off it commits at most every 33ms; pause, finish and error status changes render immediately instead of waiting for the window.
 
 ## Limits
 
 - The app itself is never replaced from this page.
-- GitHub requests are unauthenticated unless `GITHUB_TOKEN` or `GH_TOKEN` is set in the Host environment, so they share GitHub's anonymous rate limit.
-- Plugins installed from a local directory or tarball are listed but not checked.
+- GitHub requests use the token from settings (`GITHUB_TOKEN` / `GH_TOKEN` in the Host environment take precedence); with neither, they are anonymous and share GitHub's anonymous rate limit (60/hour).
+- Plugins installed from a local directory or tarball are checked from their source (see "Local plugins") but have no version list to roll back to.
 - Results are cached for five minutes; **Check for updates** bypasses the cache.

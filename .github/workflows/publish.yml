@@ -7,6 +7,7 @@ name: publish
 # Both verify the tag matches package.json before publishing to npm.
 #
 # Can also be run by hand: Actions -> publish -> Run workflow.
+# A manual run is only accepted when HEAD carries the tag v<version>.
 #
 # ## No token needed (trusted publishing / OIDC)
 #
@@ -44,11 +45,25 @@ permissions:
   contents: read
   id-token: write
 
+# A tag push and a Release published for the same tag can enter this workflow
+# at the same time. Serialize runs for one version so they cannot both reach
+# `npm publish`; cancel-in-progress must stay false, because cancelling a run
+# in the middle of a publish helps nobody. The second run is skipped by the
+# "already on npm" step below.
+concurrency:
+  group: 'publish-${{ github.event.release.tag_name || github.ref_name }}'
+  cancel-in-progress: false
+
 jobs:
   npm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history and tags: a workflow_dispatch run checks that the
+          # version tag really points at HEAD, and tags are not fetched by a
+          # shallow checkout.
+          fetch-depth: 0
 
       # **Do not pass registry-url here.**
       #
@@ -76,6 +91,19 @@ jobs:
       - name: Point npm at the public registry
         run: npm config set registry https://registry.npmjs.org/
 
+      # Static gates only: every command is read-only and exits non-zero on a
+      # broken tree. They run for tag pushes, Releases and manual dispatches,
+      # before anything can be published.
+      - name: Static checks and package dry-run
+        run: |
+          node --check index.js
+          node --check client.js
+          node .check-css.cjs
+          node .check-routes.cjs
+          node .check-scope.cjs
+          node .check-freevars.cjs
+          npm pack --dry-run --json >/dev/null
+
       # Refuse to publish when the tag and package.json disagree, so a
       # wrong version number never reaches the registry.
       - name: Verify the tag matches package.json
@@ -87,6 +115,17 @@ jobs:
           echo "tag          = $tag"
           if [ "$pkg" != "$tag" ]; then
             echo "::error::version mismatch: package.json is $pkg, tag is $tag"
+            exit 1
+          fi
+
+      # A manual dispatch is not tied to a tag ref, so check the other half:
+      # the tagged release commit must be HEAD and its tag must be v<version>.
+      - name: Verify a dispatched run is on the version tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if ! git tag --points-at HEAD | grep -qx "v$version"; then
+            echo "::error::HEAD has no tag v$version; dispatch only from the tagged release commit"
             exit 1
           fi
 

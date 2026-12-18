@@ -24,7 +24,14 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "docs/GLASS-SURFACES.md",
-    "docs/RESIZE-BAND.md"
+    "docs/RESIZE-BAND.md",
+    "docs/shot-update.jpg",
+    "docs/shot-plugins.jpg",
+    "docs/shot-look.jpg",
+    "docs/shot-memory.jpg",
+    "docs/shot-image.jpg",
+    "docs/shot-perf.jpg",
+    "scripts/patch-window-fallback.mjs"
   ],
   "keywords": [
     "deepseek",

@@ -6,8 +6,7 @@
 # The local gateway routing tab (id 'dsh-concierge:routing') used to live here.
 # It was removed: gateway discovery, process control and Claude Code switching
 # belong to the separate desktop/daemon product, not to a DSH settings page.
-# The implementation still ships under routing/ for that migration, but it is
-# no longer loaded and no longer exported from package.json.
+# It is no longer part of this package, and no routing code ships with it.
 #
 # Inserted ids must start with the package name plus a colon, and each module
 # name must be this package or one of its exports.

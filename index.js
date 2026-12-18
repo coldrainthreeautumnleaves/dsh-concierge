@@ -30,6 +30,8 @@
  * failure and restart reporting stay owned by the plugin manager.
  */
 import { spawn } from 'node:child_process'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { createHash, randomUUID } from 'node:crypto'
 import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat as statOf, writeFile } from 'node:fs/promises'
@@ -65,6 +67,7 @@ const PENDING_FILE = path.join(homedir(), '.dsh', 'update-center', 'pending.json
 // double-click scripts that disable third-party bundles before launch.
 const SAFE_DIR = path.join(homedir(), '.dsh', 'update-center')
 const SETTINGS_FILE = path.join(SAFE_DIR, 'settings.json')
+const IGNORE_FILE = path.join(SAFE_DIR, 'ignore.json')
 
 // 提示词 / 全局记忆 / 知识库 / 索引的数据目录。全部是普通 JSON 文件，放在 profile
 // 的 data 目录下，备份或清空都只是动一个文件夹。
@@ -161,15 +164,24 @@ function migrateLegacyData() {
     if (!existsSync(LEGACY_DATA_DIR)) return
     if (path.resolve(LEGACY_DATA_DIR) === path.resolve(DATA_DIR)) return
 
-    // 新位置已经有东西了就不动。
-    if (existsSync(DATA_DIR)) {
-      const existing = readdirSync(DATA_DIR)
-      if (existing.length > 0) return
+    const stateFile = path.join(DATA_DIR, '.legacy-migration.json')
+    let previous = null
+    try { previous = JSON.parse(readFileSync(stateFile, 'utf8')) } catch { previous = null }
+    let retryNames = null
+    if (previous && Array.isArray(previous.failed)) {
+      if (previous.failed.length === 0) return
+      retryNames = previous.failed
+    } else if (existsSync(DATA_DIR) && readdirSync(DATA_DIR).length > 0) {
+      // 旧版本没有状态文件，且新目录已经有数据：按「早已迁移过」处理，
+      // 不去猜哪些文件缺了是用户主动删的 —— 那会把删掉的旧数据复活。
+      return
     }
 
     mkdirSync(DATA_DIR, { recursive: true })
-    const entries = readdirSync(LEGACY_DATA_DIR, { withFileTypes: true })
+    let entries = readdirSync(LEGACY_DATA_DIR, { withFileTypes: true })
+    if (retryNames) entries = entries.filter((entry) => retryNames.includes(entry.name))
     let moved = 0
+    const failed = []
     for (const entry of entries) {
       const from = path.join(LEGACY_DATA_DIR, entry.name)
       const to = path.join(DATA_DIR, entry.name)
@@ -178,7 +190,8 @@ function migrateLegacyData() {
         cpSync(from, to, { recursive: true, force: false, errorOnExist: false })
         moved += 1
       } catch {
-        /* 单个搬不动就跳过，别的继续 */
+        // 单个搬不动就记下来，下次启动只重试失败的这些。
+        failed.push(entry.name)
       }
     }
     if (moved > 0) {
@@ -190,14 +203,19 @@ function migrateLegacyData() {
         )
       } catch { /* 标记写不了不影响迁移本身 */ }
     }
+    try {
+      writeFileSync(stateFile, JSON.stringify({ at: new Date().toISOString(), failed }, null, 2), 'utf8')
+    } catch { /* 状态写不了就下次再试 */ }
   } catch {
     /* 迁移失败就按空库走，插件照常起 */
   }
 }
+
 const PROMPTS_FILE = path.join(DATA_DIR, 'prompts.json')
 const MEMORY_FILE = path.join(DATA_DIR, 'memory.json')
 const KB_DIR = path.join(DATA_DIR, 'kb')
 const KB_INDEX_FILE = path.join(DATA_DIR, 'kb-index.json')
+const KB_WRITE_LOCK = path.join(DATA_DIR, 'kb-write.lock')
 const EMBEDDING_FILE = path.join(DATA_DIR, 'embedding.json')
 const KIND_FILES = { prompt: PROMPTS_FILE, memory: MEMORY_FILE }
 
@@ -480,8 +498,9 @@ async function handleAutoMemorySave(request, response) {
   if (!allowMethod(request, response, 'POST')) return
   try {
     const body = await readNodeJson(request)
-    const store = await readAutoMemory()
-    const next = { ...store }
+    const next = await updateAutoMemory((store) => {
+      const next = { ...store }
+
     if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
 
     // 静默阈值与每段轮数。范围由 clampNumber 兜住，页面上填离谱的值也不会
@@ -490,16 +509,16 @@ async function handleAutoMemorySave(request, response) {
     if (body && body.maxTurns !== undefined) next.maxTurns = clampNumber(body.maxTurns, AUTO_MEMORY_MAX_TURNS_MIN, AUTO_MEMORY_MAX_TURNS_MAX, readMaxTurns(store))
 
     // 蒸馏模型：只存 provider + model，两者都来自 DSH 已经连上的模型。
-    if (body && body.distill && typeof body.distill === 'object') {
-      const own = body.distill
-      const previous = store.distill && typeof store.distill === 'object' ? store.distill : {}
-      next.distill = {
-        provider: typeof own.provider === 'string' ? own.provider.trim() : String(previous.provider || ''),
-        model: typeof own.model === 'string' ? own.model.trim() : String(previous.model || ''),
+      if (body && body.distill && typeof body.distill === 'object') {
+        const own = body.distill
+        const previous = store.distill && typeof store.distill === 'object' ? store.distill : {}
+        next.distill = {
+          provider: typeof own.provider === 'string' ? own.provider.trim() : String(previous.provider || ''),
+          model: typeof own.model === 'string' ? own.model.trim() : String(previous.model || ''),
+        }
       }
-    }
-
-    await writeAutoMemory(next)
+      return next
+    })
     // 定时缓存跟着改，下一次会话动静就用新阈值。
     syncAutoMemoryTiming(next)
     sendNodeJson(response, {
@@ -588,16 +607,12 @@ async function readSettings() {
 }
 
 async function writeSettings() {
-  try {
-    await mkdir(SAFE_DIR, { recursive: true })
-    await writeFile(
-      SETTINGS_FILE,
-      JSON.stringify({ githubToken: storedToken || '', safeModeAuto }, null, 2),
-      'utf8',
-    )
-  } catch {
-    /* best effort */
-  }
+  await mkdir(SAFE_DIR, { recursive: true })
+  await writeFile(
+    SETTINGS_FILE,
+    JSON.stringify({ githubToken: storedToken || '', safeModeAuto }, null, 2),
+    'utf8',
+  )
 }
 
 function maskToken(token) {
@@ -607,6 +622,29 @@ function maskToken(token) {
   const prefix = /^(github_pat_|ghp_|gho_|ghu_|ghs_|ghr_)/.exec(token)
   if (prefix) return `${prefix[1]}…${token.slice(-4)}`
   return `${token.slice(0, 4)}…${token.slice(-4)}`
+}
+
+function normalizeIgnoreMap(value) {
+  const map = {}
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [name, version] of Object.entries(value)) {
+      if (typeof name === 'string' && name && typeof version === 'string' && version) map[name] = version
+    }
+  }
+  return map
+}
+
+async function readIgnoreMap() {
+  try {
+    return normalizeIgnoreMap(JSON.parse(await readFile(IGNORE_FILE, 'utf8')))
+  } catch {
+    return {}
+  }
+}
+
+async function writeIgnoreMap(map) {
+  await mkdir(SAFE_DIR, { recursive: true })
+  await writeFile(IGNORE_FILE, JSON.stringify(normalizeIgnoreMap(map), null, 2), 'utf8')
 }
 
 const SAFE_MODE_PS1 = String.raw`param([switch]$Silent)
@@ -767,11 +805,39 @@ const VBS_WRAPPER = (script) => `Set shell = CreateObject("WScript.Shell")\r\nSe
  * 「安全模式开关变了」时写。 */
 const SAFE_SCRIPTS_STAMP = path.join(SAFE_DIR, '.safe-scripts.json')
 
-async function safeScriptsCurrent(mode) {
+const SAFE_SCRIPT_NAMES = [
+  'safe-mode.ps1', 'safe-mode.cmd', 'safe-mode.vbs',
+  'restore-mode.ps1', 'restore-mode.cmd', 'restore-mode.vbs',
+  'safe-launch.ps1', 'safe-launch.cmd', 'safe-launch.vbs',
+]
+
+function safeScriptFiles(mode) {
+  const bom = '\uFEFF'
+  const launchScript = mode === 'auto' ? SAFE_LAUNCH_PS1 : PLAIN_LAUNCH_PS1
+  return {
+    'safe-mode.ps1': bom + SAFE_MODE_PS1,
+    'safe-mode.cmd': CMD_WRAPPER('safe-mode.ps1'),
+    'safe-mode.vbs': VBS_WRAPPER('safe-mode.ps1'),
+    'restore-mode.ps1': bom + RESTORE_PS1,
+    'restore-mode.cmd': CMD_WRAPPER('restore-mode.ps1'),
+    'restore-mode.vbs': VBS_WRAPPER('restore-mode.ps1'),
+    'safe-launch.ps1': bom + launchScript,
+    'safe-launch.cmd': CMD_WRAPPER('safe-launch.ps1'),
+    'safe-launch.vbs': VBS_WRAPPER('safe-launch.ps1'),
+  }
+}
+
+function safeScriptRevision(files) {
+  const hash = createHash('sha256')
+  for (const name of Object.keys(files).sort()) hash.update(name).update('\0').update(files[name]).update('\0')
+  return hash.digest('hex')
+}
+
+async function safeScriptsCurrent(mode, revision) {
   try {
     const stamp = JSON.parse(await readFile(SAFE_SCRIPTS_STAMP, 'utf8'))
-    if (stamp.mode !== mode) return false
-    for (const name of ['safe-mode.ps1', 'restore-mode.ps1', 'safe-launch.ps1', 'safe-mode.vbs']) {
+    if (stamp.mode !== mode || stamp.revision !== revision) return false
+    for (const name of SAFE_SCRIPT_NAMES) {
       if (!existsSync(path.join(SAFE_DIR, name))) return false
     }
     return true
@@ -782,25 +848,15 @@ async function safeScriptsCurrent(mode) {
 
 async function writeSafeModeScripts(force = false) {
   const mode = safeModeAuto ? 'auto' : 'plain'
-  if (!force && await safeScriptsCurrent(mode)) return
+  const files = safeScriptFiles(mode)
+  const revision = safeScriptRevision(files)
+  if (!force && await safeScriptsCurrent(mode, revision)) return
   try {
     await mkdir(SAFE_DIR, { recursive: true })
-    // A BOM keeps Windows PowerShell 5.1 from reading the Chinese text as ANSI.
-    const bom = '\uFEFF'
-    await writeFile(path.join(SAFE_DIR, 'safe-mode.ps1'), bom + SAFE_MODE_PS1, 'utf8')
-    await writeFile(path.join(SAFE_DIR, 'restore-mode.ps1'), bom + RESTORE_PS1, 'utf8')
-    await writeFile(path.join(SAFE_DIR, 'safe-mode.cmd'), CMD_WRAPPER('safe-mode.ps1'), 'utf8')
-    await writeFile(path.join(SAFE_DIR, 'restore-mode.cmd'), CMD_WRAPPER('restore-mode.ps1'), 'utf8')
-    // The switch decides whether safe-launch.cmd watches for a crash and falls
-    // back to safe mode, or just starts the app.
-    const launchScript = safeModeAuto ? SAFE_LAUNCH_PS1 : PLAIN_LAUNCH_PS1
-    await writeFile(path.join(SAFE_DIR, 'safe-launch.ps1'), bom + launchScript, 'utf8')
-    await writeFile(path.join(SAFE_DIR, 'safe-launch.cmd'), CMD_WRAPPER('safe-launch.ps1'), 'utf8')
-    // Silent variants for people who do not want a console window at all.
-    await writeFile(path.join(SAFE_DIR, 'safe-launch.vbs'), VBS_WRAPPER('safe-launch.ps1'), 'utf8')
-    await writeFile(path.join(SAFE_DIR, 'safe-mode.vbs'), VBS_WRAPPER('safe-mode.ps1'), 'utf8')
-    await writeFile(path.join(SAFE_DIR, 'restore-mode.vbs'), VBS_WRAPPER('restore-mode.ps1'), 'utf8')
-    await writeFile(SAFE_SCRIPTS_STAMP, JSON.stringify({ mode, at: new Date().toISOString() }), 'utf8')
+    for (const [name, content] of Object.entries(files)) {
+      await writeFile(path.join(SAFE_DIR, name), content, 'utf8')
+    }
+    await writeFile(SAFE_SCRIPTS_STAMP, JSON.stringify({ mode, revision, at: new Date().toISOString() }), 'utf8')
   } catch {
     /* best effort */
   }
@@ -957,7 +1013,7 @@ export function apply(ctx) {
     targets: new Map(),
     // One in-flight update per package, so a second request cannot race the first.
     updating: new Set(),
-    autoEnabled: true,
+    autoEnabled: false,
     autoBusy: false,
     lastAuto: null,
     autoTimer: null,
@@ -969,20 +1025,18 @@ export function apply(ctx) {
   const readAuto = async () => {
     try {
       const parsed = JSON.parse(await readFile(autoFile, 'utf8'))
-      state.autoEnabled = !parsed || parsed.enabled !== false
+      state.autoEnabled = Boolean(parsed && parsed.enabled === true)
     } catch {
-      state.autoEnabled = true
+      // Missing or unreadable config means "off", like the other safety switches.
+      state.autoEnabled = false
     }
     return state.autoEnabled
   }
   const writeAuto = async (enabled) => {
-    state.autoEnabled = Boolean(enabled)
-    try {
-      await mkdir(path.dirname(autoFile), { recursive: true })
-      await writeFile(autoFile, JSON.stringify({ enabled: state.autoEnabled }), 'utf8')
-    } catch {
-      /* 写不进去就只留在内存里，不因此禁用功能 */
-    }
+    const next = Boolean(enabled)
+    await mkdir(path.dirname(autoFile), { recursive: true })
+    await writeFile(autoFile, JSON.stringify({ enabled: next }), 'utf8')
+    state.autoEnabled = next
     return state.autoEnabled
   }
   void readAuto()
@@ -994,11 +1048,20 @@ export function apply(ctx) {
     state.autoBusy = true
     try {
       const data = await getStatus(ctx, state, true)
-      const rows = (data.plugins || []).filter((row) => row.updateAvailable)
+      const rows = (data.plugins || []).filter((row) => row.updateAvailable && !row.ignored)
       if (!rows.length) return
       const results = []
       for (const row of rows) {
-        const result = await runUpdate(ctx, state, row.name)
+        if (state.updating.has(row.name)) continue
+        state.updating.add(row.name)
+        let result
+        try {
+          result = await runUpdate(ctx, state, row.name)
+        } catch (error) {
+          result = { ok: false, error: messageOf(error) }
+        } finally {
+          state.updating.delete(row.name)
+        }
         results.push({
           name: row.name,
           ok: Boolean(result && result.ok),
@@ -1031,16 +1094,67 @@ export function apply(ctx) {
         if (request.method === 'GET') {
           return sendNodeJson(response, { ok: true, enabled: state.autoEnabled, lastAuto: state.lastAuto }, 200)
         }
+        if (request.method !== 'POST') {
+          response.statusCode = 405
+          response.setHeader('allow', 'GET, POST')
+          response.end()
+          return undefined
+        }
         try {
           const body = await readNodeJson(request)
-          const enabled = await writeAuto(!body || body.enabled !== false)
+          if (!body || typeof body.enabled !== 'boolean') {
+            return sendNodeJson(response, { ok: false, error: 'enabled 必须是布尔值' }, 400)
+          }
+          const enabled = await writeAuto(body.enabled)
           return sendNodeJson(response, { ok: true, enabled }, 200)
         } catch (error) {
-          return sendNodeJson(response, { ok: false, error: messageOf(error) }, 400)
+          return sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
         }
       }),
     }),
     'dsh-concierge: auto update route',
+  )
+
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/ignore`,
+      handler: withGuard(ctx, async (request, response) => {
+        try {
+          if (request.method === 'GET') {
+            return sendNodeJson(response, { ok: true, ignored: await readIgnoreMap() }, 200)
+          }
+          if (request.method !== 'POST') {
+            response.statusCode = 405
+            response.setHeader('allow', 'GET, POST')
+            response.end()
+            return undefined
+          }
+          const body = await readNodeJson(request)
+          const name = body && typeof body.name === 'string' ? body.name.trim() : ''
+          if (!name || name.length > 300) {
+            return sendNodeJson(response, { ok: false, error: '缺少插件名' }, 400)
+          }
+          const rawVersion = body.version
+          if (rawVersion !== null && rawVersion !== undefined && typeof rawVersion !== 'string') {
+            return sendNodeJson(response, { ok: false, error: 'version 必须是字符串或 null' }, 400)
+          }
+          const version = typeof rawVersion === 'string' && rawVersion.trim() ? rawVersion.trim().slice(0, 200) : null
+          const saved = await withStoreLock(IGNORE_FILE, async () => {
+            const map = await readIgnoreMap()
+            if (version) map[name] = version
+            else delete map[name]
+            await writeIgnoreMap(map)
+            return map
+          })
+          state.cache = null
+          return sendNodeJson(response, { ok: true, ignored: saved }, 200)
+        } catch (error) {
+          return sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+        }
+      }),
+    }),
+    'dsh-concierge: ignored versions route',
   )
 
   ctx.effect(
@@ -1813,12 +1927,8 @@ async function readSources() {
 }
 
 async function writeSources(list) {
-  try {
-    await mkdir(path.dirname(SOURCES_FILE), { recursive: true })
-    await writeFile(SOURCES_FILE, JSON.stringify(list, null, 2), 'utf8')
-  } catch {
-    /* best effort */
-  }
+  await mkdir(path.dirname(SOURCES_FILE), { recursive: true })
+  await writeFile(SOURCES_FILE, JSON.stringify(list, null, 2), 'utf8')
 }
 
 function normalizeSourceRepo(input) {
@@ -1894,6 +2004,7 @@ async function handleFeatures(request, response) {
       if (body && typeof body[key] === 'boolean') patch[key] = body[key]
     }
     const next = await writeFeatures(patch)
+    syncConciergeTools()
     sendNodeJson(response, { ok: true, ...next }, 200)
   } catch (error) {
     sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
@@ -2074,32 +2185,51 @@ function startupBoostPaths() {
   ].filter(Boolean)
 }
 
-function buildStartupBoostScript(enabled) {
-  const quoted = startupBoostPaths()
-    .map((item) => `'${String(item).replace(/'/g, "''")}'`)
-    .join(', ')
-  const action = enabled
-    ? 'Add-MpPreference -ExclusionPath $p -ErrorAction Stop'
-    : 'Remove-MpPreference -ExclusionPath $p -ErrorAction Stop'
+function buildStartupBoostScript(enabled, ownedPaths = []) {
+  const quote = (s) => `'${String(s).replace(/'/g, "''")}'`
+  const quoted = startupBoostPaths().map(quote).join(', ')
+  const owned = (Array.isArray(ownedPaths) ? ownedPaths : []).map(quote).join(', ')
   return `$ErrorActionPreference = 'Stop'
 $paths = @(${quoted})
+$owned = @(${owned})
 $result = [ordered]@{
   ok = $true
   enabled = ${enabled ? '$true' : '$false'}
   at = (Get-Date).ToString('o')
   paths = @()
+  owned = @()
   errors = @()
 }
+try { $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ }) } catch { $excluded = @(); $result.errors += "读取 Defender 排除项失败: $($_.Exception.Message)" }
 foreach ($p in $paths) {
   if (-not (Test-Path $p)) { $result.errors += "missing: $p"; continue }
-  try {
-    ${action}
-    $result.paths += $p
-  } catch {
-    $result.ok = $false
-    $result.errors += $_.Exception.Message
+  $present = $excluded -contains $p
+  if (${enabled ? '$true' : '$false'}) {
+    if ($present) { $result.paths += $p; continue }
+    try {
+      Add-MpPreference -ExclusionPath $p -ErrorAction Stop
+      if (-not ($owned -contains $p)) { $owned += $p }
+      $result.paths += $p
+      $excluded += $p
+    } catch {
+      $result.ok = $false
+      $result.errors += $_.Exception.Message
+    }
+  } else {
+    if (-not ($owned -contains $p)) { continue }
+    if (-not $present) { $owned = @($owned | Where-Object { $_ -ne $p }); continue }
+    try {
+      Remove-MpPreference -ExclusionPath $p -ErrorAction Stop
+      $owned = @($owned | Where-Object { $_ -ne $p })
+      $result.paths += $p
+      $excluded = @($excluded | Where-Object { $_ -ne $p })
+    } catch {
+      $result.ok = $false
+      $result.errors += $_.Exception.Message
+    }
   }
 }
+$result.owned = @($owned | Select-Object -Unique)
 $json = $result | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText('${STARTUP_BOOST_FILE.replace(/'/g, "''")}', $json, (New-Object System.Text.UTF8Encoding($false)))
 `
@@ -2128,10 +2258,18 @@ async function handleStartupBoost(request, response) {
       response.end()
       return
     }
+    if (process.platform !== 'win32') {
+      return sendNodeJson(response, { ok: false, error: '启动加速只支持 Windows' }, 400)
+    }
     const body = await readNodeJson(request)
-    const enabled = body.enabled === true
+    if (!body || typeof body.enabled !== 'boolean') {
+      return sendNodeJson(response, { ok: false, error: 'enabled 必须是布尔值' }, 400)
+    }
+    const enabled = body.enabled
+    const previousBoost = await readStartupBoost()
+    const ownedPaths = previousBoost && Array.isArray(previousBoost.owned) ? previousBoost.owned : []
     await mkdir(SAFE_DIR, { recursive: true })
-    await writeFile(STARTUP_BOOST_SCRIPT, `\uFEFF${buildStartupBoostScript(enabled)}`, 'utf8')
+    await writeFile(STARTUP_BOOST_SCRIPT, `\uFEFF${buildStartupBoostScript(enabled, ownedPaths)}`, 'utf8')
     // Elevation lives in its own .ps1: passing the whole Start-Process call as
     // a -Command string got mangled by Node's Windows argument quoting.
     await writeFile(
@@ -2148,8 +2286,17 @@ async function handleStartupBoost(request, response) {
       '-File',
       STARTUP_BOOST_LAUNCHER,
     ], { stdio: 'ignore', windowsHide: true })
-    child.on('error', () => {})
+    const started = await new Promise((resolve) => {
+      let settled = false
+      const done = (value) => { if (!settled) { settled = true; resolve(value) } }
+      child.once('spawn', () => done({ ok: true }))
+      child.once('error', (error) => done({ ok: false, error: messageOf(error) }))
+      setTimeout(() => done({ ok: true }), 1500)
+    })
     child.unref()
+    if (!started.ok) {
+      return sendNodeJson(response, { ok: false, error: started.error || '启动提升权限的脚本失败' }, 500)
+    }
     sendNodeJson(response, { ok: true, launched: true }, 200)
   } catch (error) {
     sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
@@ -2758,10 +2905,23 @@ async function handleWallpaper(request, response) {
     let start = 0
     let end = info.size - 1
     if (match) {
-      if (match[1] !== '') start = Number(match[1])
-      if (match[2] !== '') end = Number(match[2])
-      if (!Number.isFinite(start) || start < 0) start = 0
-      if (!Number.isFinite(end) || end >= info.size) end = info.size - 1
+      if (match[1] === '') {
+        // 后缀范围：bytes=-N 是「最后 N 个字节」，从文件尾部算起。
+        const suffix = Number(match[2])
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          response.statusCode = 416
+          response.setHeader('content-range', `bytes */${info.size}`)
+          response.end()
+          return
+        }
+        start = Math.max(0, info.size - suffix)
+        end = info.size - 1
+      } else {
+        start = Number(match[1])
+        if (match[2] !== '') end = Number(match[2])
+        if (!Number.isFinite(start) || start < 0) start = 0
+        if (!Number.isFinite(end) || end >= info.size) end = info.size - 1
+      }
       if (start > end) {
         response.statusCode = 416
         response.setHeader('content-range', `bytes */${info.size}`)
@@ -2899,6 +3059,8 @@ const WE_TEXT = new TextDecoder('utf-8')
 const WE_MAX_AREA = 100 * 1024 * 1024
 /** 压缩后超过这个数的条目 = 视频纹理 / 巨型图，打分和解码都跳过。 */
 const WE_MAX_ENTRY_BYTES = 64 * 1024 * 1024
+/** 单次 LZ4 解压输出上限：损坏/恶意的 scene.pkg 不能靠声明长度让宿主分配几个 GB。 */
+const WE_MAX_DECOMPRESSED = 256 * 1024 * 1024
 /** 最多尝试解码多少个候选（大纹理解码慢，不无限试）。 */
 const WE_MAX_TRIES = 14
 /** 候选分数下限：低于它说明主图全是视频纹理，剩下的只有粒子/流星碎片。 */
@@ -3016,6 +3178,7 @@ class WeReader {
  * 字面量之后是 u16 小端 offset，匹配长再 +4，overlap 必须逐字节复制。
  */
 function weLz4Block(src, dstSize) {
+  if (!Number.isFinite(dstSize) || dstSize < 0 || dstSize > WE_MAX_DECOMPRESSED) throw new Error('lz4: decompressed size too large')
   const dst = new Uint8Array(dstSize)
   let ip = 0
   let op = 0
@@ -3153,7 +3316,7 @@ function weReadPkgEntryHead(data, entry, maxBytes) {
   while (written < want) {
     const uncompressed = reader.i32()
     const compressed = reader.i32()
-    if (uncompressed <= 0 || compressed <= 0) throw new Error("pkg: corrupt compressed entry '" + entry.path + "'")
+    if (uncompressed <= 0 || compressed <= 0 || uncompressed > WE_MAX_DECOMPRESSED) throw new Error("pkg: corrupt compressed entry '" + entry.path + "'")
     const block = weLz4Block(reader.bytes(compressed), uncompressed)
     const take = Math.min(uncompressed, want - written)
     out.set(block.subarray(0, take), written)
@@ -3196,7 +3359,10 @@ function weReadMipmap(reader, containerVersion) {
   const isLz4 = reader.i32() === 1
   const decompressedCount = reader.i32()
   const stored = reader.bytes(reader.i32())
-  if (isLz4) return { width, height, bytes: weLz4Block(stored, decompressedCount) }
+  if (isLz4) {
+    if (decompressedCount <= 0 || decompressedCount > WE_MAX_DECOMPRESSED) throw new Error('tex: invalid decompressed size')
+    return { width, height, bytes: weLz4Block(stored, decompressedCount) }
+  }
   return { width, height, bytes: stored }
 }
 
@@ -3763,13 +3929,13 @@ function wePngQuality(bytes) {
     p += 12 + length
   }
   if (!idats.length) return null
+  const stride = width * channels + 1
   let raw
   try {
-    raw = inflateSync(Buffer.concat(idats))
+    raw = inflateSync(Buffer.concat(idats), { maxOutputLength: stride * height + 1024 })
   } catch {
     return null
   }
-  const stride = width * channels + 1
   if (raw.length < stride * height) return null
   const planes = Buffer.alloc(width * channels * height)
   const bpp = channels
@@ -3798,7 +3964,7 @@ function wePngQuality(bytes) {
   for (let i = 0; i < width * height; i++) {
     rgba[i * 4] = planes[i * channels]
     rgba[i * 4 + 1] = planes[i * channels + 1]
-    rgba[i * 4 + 2] = channels === 4 ? planes[i * channels + 2] : planes[i * channels + 1]
+    rgba[i * 4 + 2] = planes[i * channels + 2]
     rgba[i * 4 + 3] = channels === 4 ? planes[i * channels + 3] : 255
   }
   return weFrameQuality(width, height, rgba)
@@ -4072,6 +4238,22 @@ async function weStillBuild(id, dir) {
   await rename(temp, target)
 }
 
+function wePathInside(dir, name) {
+  const raw = String(name || '')
+  if (!raw) return ''
+  const base = path.resolve(dir)
+  const resolved = path.resolve(base, raw)
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) return ''
+  try {
+    const realBase = realpathSync.native(base)
+    const real = realpathSync.native(resolved)
+    if (real !== realBase && !real.startsWith(realBase + path.sep)) return ''
+    return real
+  } catch {
+    return resolved
+  }
+}
+
 async function listWeWallpapers() {
   const library = await findWeLibrary()
   if (!library) return { library: null, items: [] }
@@ -4084,7 +4266,8 @@ async function listWeWallpapers() {
     if (!project) continue
     const type = String(project.type || '').toLowerCase()
     const file = String(project.file || '')
-    const media = WE_MEDIA.test(file) ? path.join(dir, file) : ''
+    const filePath = wePathInside(dir, file)
+    const media = WE_MEDIA.test(file) && filePath ? filePath : ''
     // 优先 1440p（2560×1676），其次 1080p，最后原片。
     // 1440p 和 2560 宽的窗口是 1:1，不放大；1080p 要放大 1.33 倍，所以糊。
     // 原片 3300×2160 @60fps 实时解码撑不住（实测会顿），所以不用。
@@ -4102,8 +4285,10 @@ async function listWeWallpapers() {
     const mediaInfo = mediaPath ? await statOf(mediaPath).catch(() => null) : null
     const mediaOk = Boolean(mediaInfo && mediaInfo.isFile())
     const previewName = String(project.preview || '')
-    const preview = previewName ? path.join(dir, previewName) : ''
-    const previewOk = preview ? Boolean(await statOf(preview).catch(() => null)) : false
+    const preview = wePathInside(dir, previewName)
+    const previewOk = preview && WALLPAPER_TYPES[path.extname(previewName).toLowerCase()]
+      ? Boolean((await statOf(preview).catch(() => null) || {}).isFile?.())
+      : false
     // 分清「能动」和「只有静态图」。
     // project.json 里没有这个字段，但 WE 自己给了信号：只有壁纸真的会动时，
     // 它才生成动图封面（preview.gif）；静态壁纸的封面是 jpg/png。
@@ -4128,8 +4313,8 @@ async function listWeWallpapers() {
       const pkgInfo = await statOf(path.join(dir, 'scene.pkg')).catch(() => null)
       if (pkgInfo && pkgInfo.isFile()) {
         sceneBytes = pkgInfo.size
-      } else if (/\.json$/i.test(file)) {
-        const entryInfo = await statOf(path.join(dir, file)).catch(() => null)
+      } else if (/\.json$/i.test(file) && filePath) {
+        const entryInfo = await statOf(filePath).catch(() => null)
         if (entryInfo && entryInfo.isFile()) sceneBytes = entryInfo.size
       }
     }
@@ -4359,6 +4544,7 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
   }
 
   window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return
     var data = event.data || {}
     // 记下收到过哪些指令。排查「不动」时，第一个要看的就是这里 ——
     // 有没有 pause 进来，进来的话是谁发的。
@@ -4367,16 +4553,22 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
       if (window.__wwgState.received.length > 20) window.__wwgState.received.shift()
     }
     if (data.type === 'load') {
+      var base = ''
+      try {
+        var parsedBase = new URL(String(data.base || ''))
+        if (!/^(https?:|dsh-app:)$/.test(parsedBase.protocol) || parsedBase.username || parsedBase.password) return
+        base = parsedBase.origin && parsedBase.origin !== 'null' ? parsedBase.origin : (parsedBase.protocol + '//' + parsedBase.host)
+      } catch (error) { return }
       destroyInstance()
       currentId = String(data.id || '')
-      frameBase = String(data.base || '')
-      loadEngine(String(data.base || ''))
+      frameBase = base
+      loadEngine(base)
         .then(function (api) {
           if (typeof api.mount !== 'function' || typeof api.httpSource !== 'function') {
             throw new Error('引擎导出不完整（缺 mount / httpSource）')
           }
           return api.mount(stage, {
-            source: api.httpSource(String(data.base || '') + '${WE_SCENE_FILES}/' + encodeURIComponent(String(data.id || ''))),
+            source: api.httpSource(base + '${WE_SCENE_FILES}/' + encodeURIComponent(String(data.id || ''))),
             fps: Number(data.fps) || 30,
             fit: 'cover',
             volume: 0,
@@ -4916,12 +5108,12 @@ async function handleWeThumb(request, response) {
         response.setHeader('content-type', path.extname(still).toLowerCase() === '.jpg' ? 'image/jpeg' : 'image/png')
         response.setHeader('content-length', String(stillInfo.size))
         response.setHeader('cache-control', 'max-age=3600')
-        createReadStream(still).pipe(response)
+        createReadStream(still).on('error', () => { try { response.destroy() } catch { /* ignore */ } }).pipe(response)
         return
       }
     }
-    const preview = path.join(dir, String(project.preview || 'preview.jpg'))
-    const type = WALLPAPER_TYPES[path.extname(preview).toLowerCase()]
+    const preview = wePathInside(dir, String(project.preview || 'preview.jpg'))
+    const type = preview ? WALLPAPER_TYPES[path.extname(preview).toLowerCase()] : ''
     const info = await statOf(preview).catch(() => null)
     if (!type || !info || !info.isFile()) {
       response.statusCode = 404
@@ -4931,7 +5123,7 @@ async function handleWeThumb(request, response) {
     response.setHeader('content-type', type)
     response.setHeader('content-length', String(info.size))
     response.setHeader('cache-control', 'max-age=3600')
-    createReadStream(preview).pipe(response)
+    createReadStream(preview).on('error', () => { try { response.destroy() } catch { /* ignore */ } }).pipe(response)
   } catch (error) {
     response.statusCode = 500
     response.end(messageOf(error))
@@ -5233,11 +5425,14 @@ async function readPending() {
   try {
     const text = await readFile(PENDING_FILE, 'utf8')
     const parsed = JSON.parse(text)
-    if (Array.isArray(parsed.disabled)) return parsed.disabled
+    return {
+      disabled: Array.isArray(parsed.disabled) ? parsed.disabled : [],
+      failed: Array.isArray(parsed.failed) ? parsed.failed : [],
+    }
   } catch {
     /* no pending record */
   }
-  return []
+  return { disabled: [], failed: [] }
 }
 
 /**
@@ -5356,13 +5551,18 @@ async function runStartupCheck(ctx) {
     }
 
     const disabled = []
+    const accepted = (result) => Boolean(result) && result.application !== 'failed' && result.application !== 'cancelled'
     for (const row of failed) {
-      try {
-        await pm.setPluginEnabled(row.entryId, false)
-        disabled.push(row.moduleName)
-      } catch {
-        /* leave it; the next start reports the same failure */
+      let result = null
+      if (typeof pm.setBundleEnabled === 'function') {
+        try { result = await pm.setBundleEnabled(row.moduleName, false) } catch { result = null }
       }
+      // 旧版本用 setPluginEnabled(entryId,false) 有时只改条目、不影响实际加载，
+      // 且不检查返回值。这里和 togglePlugin 一样优先 bundle 级，失败才退回旧路径。
+      if (!accepted(result) && typeof pm.setPluginEnabled === 'function' && row.entryId) {
+        try { result = await pm.setPluginEnabled(row.entryId, false) } catch { result = null }
+      }
+      if (accepted(result)) disabled.push(row.moduleName)
     }
     await writeFile(PENDING_FILE, JSON.stringify({ checkedAt: Date.now(), disabled, autoDisabled: true }), 'utf8')
   } catch {
@@ -5489,22 +5689,38 @@ async function installVersion(ctx, state, body) {
   if (state.updating.has(name)) return { ok: false, error: `${name} 正在更新，请稍候` }
   const pm = ctx.get('pluginManager')
   if (!pm) return { ok: false, error: 'pluginManager 服务不可用' }
-
-  let bundle = null
-  try {
-    const bundles = await pm.listBundles()
-    bundle = bundles.find((item) => item && item.name === name) || null
-  } catch {
-    bundle = null
-  }
-  if (!bundle) return { ok: false, error: `未安装 ${name}` }
-  if (bundle.version === version) return { ok: false, error: '已经是这个版本' }
-  if (bundle.update === 'git') return installGitVersion(ctx, state, bundle, version, body)
-  if (bundle.update !== 'registry') return { ok: false, error: '本地安装的插件没有可回退的版本' }
-
-  const previous = bundle.version
   state.updating.add(name)
   try {
+    let bundle = null
+    try {
+      const bundles = await pm.listBundles()
+      bundle = bundles.find((item) => item && item.name === name) || null
+    } catch {
+      bundle = null
+    }
+    if (!bundle) return { ok: false, error: `未安装 ${name}` }
+    if (bundle.version === version) return { ok: false, error: '已经是这个版本' }
+    if (bundle.update === 'git') return await installGitVersion(ctx, state, bundle, version, body)
+    if (bundle.update !== 'registry') return { ok: false, error: '本地安装的插件没有可回退的版本' }
+
+    const previous = bundle.version
+    const restorePrevious = async () => {
+      try {
+        const restored = await pm.installBundle(`${name}@${previous}`, {
+          saveExact: true,
+          expected: { name, version: previous },
+        })
+        const app = restored && restored.application
+        return app !== 'failed' && app !== 'cancelled'
+      } catch {
+        return false
+      }
+    }
+    const failureText = (reason) => {
+      const message = reason || '安装失败'
+      return `${message}；旧版本 ${previous} 恢复失败，请检查插件列表`
+    }
+
     // updateBundle refuses anything but a newer version, so a rollback removes the
     // copy and installs the requested version, restoring the previous one on failure.
     const removed = await pm.removeBundle(name)
@@ -5520,18 +5736,24 @@ async function installVersion(ctx, state, body) {
       })
       state.cache = null
       const application = result && result.application
-      return { ok: application !== 'failed' && application !== 'cancelled', result }
-    } catch (error) {
-      try {
-        await pm.installBundle(`${name}@${previous}`, {
-          saveExact: true,
-          expected: { name, version: previous },
-        })
-      } catch {
-        /* restore failed; report the original error */
+      if (application === 'failed' || application === 'cancelled') {
+        const restored = await restorePrevious()
+        const detail = result && result.error && (result.error.diagnostic || result.error.message)
+        return {
+          ok: false,
+          error: restored
+            ? `${detail || '安装失败'}；已恢复旧版本 ${previous}`
+            : failureText(detail),
+        }
       }
+      return { ok: true, result }
+    } catch (error) {
       state.cache = null
-      return { ok: false, error: messageOf(error) }
+      const restored = await restorePrevious()
+      return {
+        ok: false,
+        error: restored ? `${messageOf(error)}；已恢复旧版本 ${previous}` : failureText(messageOf(error)),
+      }
     }
   } finally {
     state.updating.delete(name)
@@ -5542,14 +5764,26 @@ async function installGitVersion(ctx, state, bundle, version, body) {
   const name = bundle.name
   const spec = body && typeof body.spec === 'string' ? body.spec : ''
   if (!spec) return { ok: false, error: '缺少 Git 安装地址' }
-  if (state.updating.has(name)) return { ok: false, error: `${name} 正在更新，请稍候` }
   const pm = ctx.get('pluginManager')
   if (!pm) return { ok: false, error: 'pluginManager 服务不可用' }
 
   const previous = bundle.version
   const previousSpec = bundle.source || (bundle.installTarget && bundle.installTarget.spec) || null
-  state.updating.add(name)
-  try {
+  const restorePrevious = async () => {
+    if (!previousSpec) return false
+    try {
+      const restored = await pm.installBundle(previousSpec, { expected: { name, version: previous } })
+      const app = restored && restored.application
+      return app !== 'failed' && app !== 'cancelled'
+    } catch {
+      return false
+    }
+  }
+  const failureText = (reason) => {
+    const message = reason || '安装失败'
+    return `${message}；旧版本 ${previous} 恢复失败，请检查插件列表`
+  }
+  {
     const removed = await pm.removeBundle(name)
     if (removed && (removed.application === 'failed' || removed.application === 'cancelled')) {
       state.cache = null
@@ -5559,20 +5793,25 @@ async function installGitVersion(ctx, state, bundle, version, body) {
       const result = await pm.installBundle(spec, { expected: { name, version } })
       state.cache = null
       const application = result && result.application
-      return { ok: application !== 'failed' && application !== 'cancelled', result }
-    } catch (error) {
-      if (previousSpec) {
-        try {
-          await pm.installBundle(previousSpec, { expected: { name, version: previous } })
-        } catch {
-          /* restore failed; report the original error */
+      if (application === 'failed' || application === 'cancelled') {
+        const restored = await restorePrevious()
+        const detail = result && result.error && (result.error.diagnostic || result.error.message)
+        return {
+          ok: false,
+          error: restored
+            ? `${detail || '安装失败'}；已恢复旧版本 ${previous}`
+            : failureText(detail),
         }
       }
+      return { ok: true, result }
+    } catch (error) {
       state.cache = null
-      return { ok: false, error: messageOf(error) }
+      const restored = await restorePrevious()
+      return {
+        ok: false,
+        error: restored ? `${messageOf(error)}；已恢复旧版本 ${previous}` : failureText(messageOf(error)),
+      }
     }
-  } finally {
-    state.updating.delete(name)
   }
 }
 
@@ -5596,20 +5835,31 @@ function readNodeJson(request, maxBytes = 1_000_000) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
+    let tooLarge = false
     request.on('data', (chunk) => {
       size += chunk.length
       if (size > maxBytes) {
-        request.destroy()
-        reject(new Error('request body too large'))
+        tooLarge = true
+        chunks.length = 0
         return
       }
+      if (tooLarge) return
       chunks.push(chunk)
     })
     request.on('end', () => {
-      try {
-        resolve(chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {})
-      } catch {
+      if (tooLarge) {
+        reject(new Error('request body too large'))
+        return
+      }
+      const text = chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : ''
+      if (!text.trim()) {
         resolve({})
+        return
+      }
+      try {
+        resolve(JSON.parse(text))
+      } catch {
+        reject(new Error('请求体不是有效的 JSON'))
       }
     })
     request.on('error', reject)
@@ -5636,10 +5886,22 @@ function callerAllowed(request) {
   const headers = request && request.headers ? request.headers : {}
   if (String(headers['sec-fetch-site'] || '') === 'cross-site') return false
   const origin = headers.origin
-  if (!origin || origin === 'null') return true
-  if (origin.startsWith('dsh-app://')) return true
+  if (!origin) return true
+  if (origin === 'null') {
+    // 沙箱 scene iframe 的源是 opaque，取壁纸资源时会带 Origin: null。
+    // 只给它开只读资产 GET/HEAD（以及带 Range 时的 CORS 预检 OPTIONS），写操作一律拒绝。
+    if (request && request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') return false
+    try {
+      const pathname = new URL(request.url || '/', 'http://localhost').pathname
+      return /^\/dsh-concierge\/wallpaper-engine\/(scene-files|engine)\/?/.test(pathname)
+    } catch {
+      return false
+    }
+  }
   try {
-    return new URL(origin).host === String(headers.host || '')
+    const parsed = new URL(origin)
+    if (parsed.protocol === 'dsh-app:') return parsed.host === 'app'
+    return parsed.host === String(headers.host || '')
   } catch {
     return false
   }
@@ -5649,12 +5911,14 @@ function callerAllowed(request) {
 // cookie）。插件的路由不经过 /api 那条链，所以要显式调一次；没有 connection 服务
 // 的宿主（比如极简 profile）直接跳过，不让插件因此不可用。
 function connectionRejection(ctx, request) {
+  let connection = null
   try {
-    const connection = ctx && typeof ctx.get === 'function' ? ctx.get('connection') : null
+    connection = ctx && typeof ctx.get === 'function' ? ctx.get('connection') : null
     if (!connection || typeof connection.requestRejection !== 'function') return undefined
     return connection.requestRejection({ headers: (request && request.headers) || {} })
   } catch {
-    return undefined
+    // 有 connection 服务但校验本身出错时不能放行；没有该服务的极简 profile 仍保持兼容。
+    return connection ? 403 : undefined
   }
 }
 
@@ -5766,18 +6030,21 @@ async function scan(ctx, state) {
   ])
 
   state.targets = new Map()
+  const ignoredMap = await readIgnoreMap()
+  state.ignored = ignoredMap
   for (const row of plugins) {
+    row.ignored = row.updateAvailable === true && ignoredMap[row.name] === row.latest
     if (row.target) state.targets.set(row.name, row.target)
   }
 
-  const updatable = plugins.filter((row) => row.updateAvailable).length
+  const updatable = plugins.filter((row) => row.updateAvailable && !row.ignored).length
   const pending = await readPending()
   return {
     checkedAt: Date.now(),
     app,
     plugins,
     sources,
-    pending: { disabled: pending },
+    pending: { disabled: pending.disabled, failed: pending.failed },
     auto: state.autoEnabled,
     lastAuto: state.lastAuto,
     summary: {
@@ -6054,45 +6321,67 @@ async function writeLocalState(name, commit) {
   }
 }
 
+const LOCAL_CMD_TIMEOUT_MS = 15_000
+
 function tgzVersion(file) {
   return new Promise((resolve) => {
+    let settled = false
+    let timer = 0
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
     try {
       const child = spawn('tar', ['-xOf', file, 'package/package.json'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
       let out = ''
       child.stdout.on('data', (chunk) => {
         out += chunk.toString('utf8')
       })
-      child.on('error', () => resolve(null))
+      timer = setTimeout(() => { try { child.kill() } catch {} ; finish(null) }, LOCAL_CMD_TIMEOUT_MS)
+      timer.unref?.()
+      child.on('error', () => finish(null))
       child.on('close', (code) => {
         if (code !== 0 || !out) {
-          resolve(null)
+          finish(null)
           return
         }
         try {
           const pkg = JSON.parse(out)
-          resolve(pkg && typeof pkg.version === 'string' ? pkg.version : null)
+          finish(pkg && typeof pkg.version === 'string' ? pkg.version : null)
         } catch {
-          resolve(null)
+          finish(null)
         }
       })
     } catch {
-      resolve(null)
+      finish(null)
     }
   })
 }
 
 function gitOutput(dir, args) {
   return new Promise((resolve) => {
+    let settled = false
+    let timer = 0
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
     try {
       const child = spawn('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
       let out = ''
       child.stdout.on('data', (chunk) => {
         out += chunk.toString('utf8')
       })
-      child.on('error', () => resolve(null))
-      child.on('close', (code) => resolve(code === 0 ? out.trim() : null))
+      timer = setTimeout(() => { try { child.kill() } catch {} ; finish(null) }, LOCAL_CMD_TIMEOUT_MS)
+      timer.unref?.()
+      child.on('error', () => finish(null))
+      child.on('close', (code) => finish(code === 0 ? out.trim() : null))
     } catch {
-      resolve(null)
+      finish(null)
     }
   })
 }
@@ -6329,6 +6618,31 @@ async function updateOne(ctx, state, body) {
   }
 }
 
+async function rememberLocalBaseline(ctx, name) {
+  try {
+    const pm = ctx.get('pluginManager')
+    if (!pm || typeof pm.listBundles !== 'function') return
+    const bundles = await pm.listBundles()
+    const bundle = bundles.find((item) => item && item.name === name)
+    if (!bundle) return
+    const source = bundle.source || (bundle.installTarget && bundle.installTarget.spec) || ''
+    const dir = sourceToDir(source)
+    if (!dir) return
+    const info = await statOf(dir).catch(() => null)
+    if (!info) return
+    if (info.isDirectory()) {
+      if (existsSync(path.join(dir, '.git'))) {
+        const head = await gitOutput(dir, ['rev-parse', 'HEAD'])
+        if (head) await writeLocalState(name, head)
+      }
+    } else {
+      await writeLocalState(`${name}:file`, `${info.size}:${Math.round(info.mtimeMs)}`)
+    }
+  } catch {
+    /* best effort: the next scan will simply report the update again */
+  }
+}
+
 async function runUpdate(ctx, state, name) {
   const pm = ctx.get('pluginManager')
   if (!pm) return { ok: false, error: 'pluginManager 服务不可用' }
@@ -6354,17 +6668,23 @@ async function runUpdate(ctx, state, name) {
       } catch (error) {
         // A Git install may refuse a foreign spec form; reinstall from the pinned spec.
         const fallback = await reinstallFromSpec(ctx, state, bundle, target.spec, target.version)
-        if (fallback.ok) return fallback
+        if (fallback.ok) {
+          await rememberLocalBaseline(ctx, name)
+          return fallback
+        }
         throw error
       }
     } else if (!bundle.update && target.spec) {
-      return reinstallFromSpec(ctx, state, bundle, target.spec, target.version)
+      const outcome = await reinstallFromSpec(ctx, state, bundle, target.spec, target.version)
+      if (outcome.ok) await rememberLocalBaseline(ctx, name)
+      return outcome
     } else {
       return { ok: false, error: '该插件不是可更新的安装类型' }
     }
     state.cache = null
     const application = result && result.result ? result.result.application : undefined
     if (application === 'restart-required') await recordPending(name)
+    if (application !== 'failed' && application !== 'cancelled') await rememberLocalBaseline(ctx, name)
     return {
       ok: application !== 'failed' && application !== 'cancelled',
       result,
@@ -6388,7 +6708,25 @@ async function reinstallFromSpec(ctx, state, bundle, spec, version) {
       const result = await pm.installBundle(spec, { expected: { name: bundle.name, version } })
       state.cache = null
       const application = result && result.application
-      return { ok: application !== 'failed' && application !== 'cancelled', result }
+      if (application === 'failed' || application === 'cancelled') {
+        const previousSpec = bundle.source || (bundle.installTarget && bundle.installTarget.spec) || null
+        let restored = false
+        if (previousSpec) {
+          try {
+            const restoredResult = await pm.installBundle(previousSpec, { expected: { name: bundle.name, version: bundle.version } })
+            const restoredApp = restoredResult && restoredResult.application
+            restored = restoredApp !== 'failed' && restoredApp !== 'cancelled'
+          } catch {
+            restored = false
+          }
+        }
+        return {
+          ok: false,
+          error: restored ? '安装失败，已恢复旧版本' : '安装失败，旧版本恢复失败，请检查插件列表',
+        }
+      }
+      if (application === 'restart-required') await recordPending(bundle.name)
+      return { ok: true, result }
     } catch (error) {
       // Put the previous copy back so a failed reinstall never leaves a hole.
       const previousSpec = bundle.source || (bundle.installTarget && bundle.installTarget.spec) || null
@@ -6516,7 +6854,7 @@ function fetchWithTimeout(url, init = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(timeoutMs)
     : undefined
-  return fetch(url, { ...init, signal, redirect: 'follow' })
+  return fetch(url, { redirect: 'follow', ...init, signal })
 }
 
 // A dist-tag request is a few hundred bytes; the npm packument is ~150 KB and takes
@@ -6635,8 +6973,11 @@ async function readStore(file, fallback) {
   let text
   try {
     text = await readFile(file, 'utf8')
-  } catch {
-    return fallback
+  } catch (error) {
+    // 只有「文件本来就不存在」才能当成空库。EACCES / EBUSY / EIO 之类的临时读失败
+    // 如果也返回 fallback，接下来的保存会把原文件整份覆盖成只剩本次新写的内容。
+    if (error && error.code === 'ENOENT') return fallback
+    throw error
   }
   if (!text.trim()) return fallback
   let parsed
@@ -6675,7 +7016,7 @@ async function writeStore(file, value) {
   // 每次写都盖上当前格式版本。老文件没有这个字段，读的时候当成 v1 处理
   // （比当前小就不拦），写一次之后自然升级。
   const payload = value && typeof value === 'object' && !Array.isArray(value)
-    ? { schemaVersion: STORE_SCHEMA_VERSION, ...value }
+    ? { ...value, schemaVersion: STORE_SCHEMA_VERSION }
     : value
   const data = `${JSON.stringify(payload, null, 2)}\n`
 
@@ -7028,6 +7369,7 @@ async function readKbDoc(id) {
   const doc = await readStore(kbFile(id), null)
   if (!doc || typeof doc !== 'object') return null
   return {
+    ...doc,
     id: String(doc.id || id),
     title: String(doc.title || ''),
     text: String(doc.text || ''),
@@ -7099,8 +7441,28 @@ async function handleKbUpload(request, response) {
     // 相同分数占掉好几个名额 —— k=5 里有效结果可能只剩两三条，用户还以为
     // 「多传一份更保险」。
     const digest = digestText(text)
-    const existing = (await listKbDocs()).find((doc) => digestText(String(doc && doc.text) || '') === digest)
-    if (existing) {
+    const outcome = await withStoreLock(KB_WRITE_LOCK, async () => {
+      const existing = (await listKbDocs()).find((doc) => digestText(String(doc && doc.text) || '') === digest)
+      if (existing) return { existing }
+      const chunks = chunkText(text)
+      if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
+      const doc = {
+        id: randomUUID(),
+        title,
+        text,
+        chunks,
+        updatedAt: new Date().toISOString(),
+      }
+      await writeStore(kbFile(doc.id), doc)
+      return { doc, chunks }
+    })
+    if (outcome.existing) {
+      const existing = outcome.existing
+      let indexedCount = 0
+      try {
+        const [index, config] = await Promise.all([readIndex(), readEmbeddingConfig()])
+        indexedCount = indexMatchesConfig(index, config) ? countIndexed(index, existing.id) : 0
+      } catch { /* a broken index must not hide the duplicate */ }
       sendNodeJson(response, {
         ok: true,
         duplicate: true,
@@ -7109,7 +7471,7 @@ async function handleKbUpload(request, response) {
           title: existing.title,
           bytes: Buffer.byteLength(String(existing.text) || '', 'utf8'),
           chunks: Array.isArray(existing.chunks) ? existing.chunks.length : 0,
-          indexed: 0,
+          indexed: indexedCount,
           updatedAt: existing.updatedAt,
         },
         note: '同样的内容已经在知识库里了，没有再存一份。',
@@ -7117,19 +7479,12 @@ async function handleKbUpload(request, response) {
       return
     }
 
-    const chunks = chunkText(text)
-    if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
-    const doc = {
-      id: randomUUID(),
-      title,
-      text,
-      chunks,
-      updatedAt: new Date().toISOString(),
-    }
-    await writeStore(kbFile(doc.id), doc)
+    const { doc, chunks } = outcome
+    kbDocsCache = { stamp: null, docs: [] }
     // 自动补进向量索引：不补的话这份文档在检索里等于不存在。
     // 等它算完再回包 —— 一次请求而已，比让用户过几天发现「搜不到」强。
     const indexed = await ensureIndexed([doc.id])
+    const isIndexed = Boolean(indexed && indexed.ok && Array.isArray(indexed.indexedIds) && indexed.indexedIds.includes(doc.id))
     sendNodeJson(response, {
       ok: true,
       item: {
@@ -7137,10 +7492,10 @@ async function handleKbUpload(request, response) {
         title: doc.title,
         bytes: Buffer.byteLength(text, 'utf8'),
         chunks: chunks.length,
-        indexed: indexed.ok ? chunks.length : 0,
+        indexed: isIndexed ? chunks.length : 0,
         updatedAt: doc.updatedAt,
       },
-      ...indexed.ok ? {} : { indexNote: `已存进知识库，但向量索引没建成：${indexed.error}。按关键词照样能搜到。` },
+      ...isIndexed ? {} : { indexNote: `已存进知识库，但向量索引没建成：${(indexed && indexed.error) || '未写入'}。按关键词照样能搜到。` },
     }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -7160,18 +7515,20 @@ async function handleKbDelete(request, response) {
     // 最后整份覆写 kb-index.json。两边并发时：建索引拿着更早的快照，会把
     // 刚删掉的文档的向量又写回去 —— 幽灵向量。文档已经不存在，检索时被
     // 静默跳过，但 indexed 计数一直偏大，索引文件也只增不减。
-    const removed = await withStoreLock(KB_INDEX_FILE, async () => {
-      const had = existsSync(file)
-      if (had) await rm(file, { force: true })
-      // 索引里这份文档的向量也一起清掉，免得 status 里数出已经不存在的块。
+    const removed = await withStoreLock(KB_WRITE_LOCK, () => withStoreLock(KB_INDEX_FILE, async () => {
+      // 先在索引里摘掉这份文档的向量，再删文件：反过来先删文件、写索引失败，
+      // 就会留下文档不存在但向量还在的残渣。
       const index = await readIndex()
       if (index.vectors[id]) {
         const vectors = { ...index.vectors }
         delete vectors[id]
         await writeStore(KB_INDEX_FILE, { ...index, vectors })
       }
+      const had = existsSync(file)
+      if (had) await rm(file, { force: true })
       return had
-    })
+    }))
+    kbDocsCache = { stamp: null, docs: [] }
 
     sendNodeJson(response, { ok: true, removed }, 200)
   } catch (error) {
@@ -7231,21 +7588,25 @@ async function handleKbSave(request, response) {
     const body = await readNodeJson(request, KB_TEXT_MAX)
     const id = safeKbId(body && body.id)
     const file = kbFile(id)
-    const previous = await readKbDoc(id)
-    if (!previous) throw new Error('没有这份文档（可能已经删了）')
 
-    const title = body && body.title !== undefined ? String(body.title || '').trim() : previous.title
-    if (!title) throw new Error('title 不能为空')
-    if (title.length > 300) throw new Error('title 太长（最多 300 字）')
-    const text = body && typeof body.text === 'string' ? body.text : previous.text
-    if (!text.trim()) throw new Error('text 不能为空')
-    const chunks = chunkText(text)
-    if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
+    const doc = await withStoreLock(KB_WRITE_LOCK, async () => {
+      const previous = await readKbDoc(id)
+      if (!previous) throw new Error('没有这份文档（可能已经删了）')
 
-    // 保留 id / source / sessionId / keywords：编辑正文不该丢掉「这条是模型自己
-    // 记的」这类来源信息。
-    const doc = { ...previous, title, text, chunks, updatedAt: new Date().toISOString() }
-    await writeStore(file, doc)
+      const title = body && body.title !== undefined ? String(body.title || '').trim() : previous.title
+      if (!title) throw new Error('title 不能为空')
+      if (title.length > 300) throw new Error('title 太长（最多 300 字）')
+      const text = body && typeof body.text === 'string' ? body.text : previous.text
+      if (!text.trim()) throw new Error('text 不能为空')
+      const chunks = chunkText(text)
+      if (!chunks.length) throw new Error('切块后没有内容，检查一下 text')
+
+      // previous 现在带上了 readKbDoc 透传的全部字段：source/sessionId/keywords 等
+      // 来源标记不会因为编辑正文而消失。
+      const next = { ...previous, title, text, chunks, updatedAt: new Date().toISOString() }
+      await writeStore(file, next)
+      return next
+    })
 
     // 内容变了，旧向量不能再用：块数、块边界都可能变，留着会让检索命中一段
     // 已经不存在的文本。和删除一样，在锁里把这份文档的向量摘掉。
@@ -7260,17 +7621,21 @@ async function handleKbSave(request, response) {
 
     // 文档缓存要失效，否则下一轮注入还拿旧正文。
     kbDocsCache = { stamp: null, docs: [] }
+    // 保存完直接补这份文档的向量（和上传走同一条增量索引路径）。
+    const indexed = await ensureIndexed([doc.id])
+    const isIndexed = Boolean(indexed && indexed.ok && Array.isArray(indexed.indexedIds) && indexed.indexedIds.includes(doc.id))
     sendNodeJson(response, {
       ok: true,
-      needsReindex: true,
+      needsReindex: !isIndexed,
       item: {
         id: doc.id,
         title: doc.title,
-        bytes: Buffer.byteLength(text, 'utf8'),
-        chunks: chunks.length,
-        indexed: 0,
+        bytes: Buffer.byteLength(doc.text, 'utf8'),
+        chunks: doc.chunks.length,
+        indexed: isIndexed ? doc.chunks.length : 0,
         updatedAt: doc.updatedAt,
       },
+      ...isIndexed ? {} : { indexNote: `已保存，但向量索引没补上：${(indexed && indexed.error) || '未写入'}。可点「重建索引」。` },
     }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -7300,16 +7665,21 @@ async function handleAutoMemoryRun(request, response, ctx) {
     const store = await readAutoMemory()
     syncAutoMemoryTiming(store)
     if (store.enabled === false) throw new Error('自动记忆是关的，先在页面上打开')
+    if (!featureOn('prompts')) throw new Error('提示词/全局记忆总开关关着，先打开总开关')
     const targets = []
     for (const [sessionId, entry] of autoMemoryTimers.entries()) {
       if (entry && entry.session) targets.push({ sessionId, session: entry.session })
     }
     if (!targets.length) {
-      sendNodeJson(response, { ok: true, ran: 0, note: '当前没有正在计时的会话，聊几句之后再来。' }, 200)
+      sendNodeJson(response, { ok: true, ran: 0, failed: 0, results: [], note: '当前没有正在计时的会话，聊几句之后再来。' }, 200)
       return
     }
     const results = []
     for (const target of targets.slice(0, 5)) {
+      // 手动跑完就不再让原定时器到点再蒸同一段：从计时表拿掉。
+      const entry = autoMemoryTimers.get(target.sessionId)
+      if (entry && entry.timer) clearTimeout(entry.timer)
+      autoMemoryTimers.delete(target.sessionId)
       let events = []
       try {
         events = typeof target.session.snapshotEvents === 'function' ? target.session.snapshotEvents() : []
@@ -7324,7 +7694,9 @@ async function handleAutoMemoryRun(request, response, ctx) {
         results.push({ sessionId: target.sessionId, ok: false, error: messageOf(error) })
       }
     }
-    sendNodeJson(response, { ok: true, ran: results.length, results }, 200)
+    const ran = results.filter((item) => item.ok && !item.skipped).length
+    const failed = results.filter((item) => item.ok === false).length
+    sendNodeJson(response, { ok: true, ran, failed, results }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
   }
@@ -7564,16 +7936,29 @@ async function requestEmbeddings(config, inputs) {
   if (!rows) {
     return { ok: false, error: redactSecret(`embedding 接口没有返回 data 数组：${String(text).slice(0, 200)}`, key) }
   }
-  const vectors = []
-  for (const row of rows) {
+  if (rows.length !== inputs.length) {
+    return { ok: false, error: `embedding 返回条数不对：发了 ${inputs.length} 条，回来 ${rows.length} 条` }
+  }
+  // OpenAI 兼容接口用 data[].index 标识它对应哪条输入，数组顺序不保证。
+  // 只有当所有行都带合法 index 时才按 index 排；否则保持原来的数组顺序。
+  const byIndex = rows.every((row) => row && Number.isInteger(row.index) && row.index >= 0 && row.index < inputs.length)
+  const vectors = new Array(inputs.length)
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at]
     const vec = row && Array.isArray(row.embedding) ? row.embedding : null
     if (!vec || !vec.length || !vec.every((value) => Number.isFinite(Number(value)))) {
       return { ok: false, error: 'embedding 返回的向量格式不对：data[].embedding 应该是数字数组' }
     }
-    vectors.push(vec.map(Number))
+    const pos = byIndex ? row.index : at
+    if (vectors[pos]) return { ok: false, error: 'embedding 返回了重复的 index' }
+    vectors[pos] = vec.map(Number)
   }
-  if (vectors.length !== inputs.length) {
-    return { ok: false, error: `embedding 返回条数不对：发了 ${inputs.length} 条，回来 ${vectors.length} 条` }
+  if (vectors.some((vec) => !vec)) {
+    return { ok: false, error: 'embedding 返回的 index 不完整' }
+  }
+  const dim = vectors[0].length
+  if (vectors.some((vec) => vec.length !== dim)) {
+    return { ok: false, error: 'embedding 返回的向量维度不一致' }
   }
   return { ok: true, vectors }
 }
@@ -7603,20 +7988,22 @@ async function handleEmbeddingConfig(request, response) {
   }
   try {
     const body = await readNodeJson(request)
-    const current = await readEmbeddingConfig()
-    const next = { ...current }
-    if (body && typeof body.baseUrl === 'string') {
-      const baseUrl = body.baseUrl.trim()
-      if (baseUrl && !/^https?:\/\//i.test(baseUrl)) throw new Error('baseUrl 要以 http:// 或 https:// 开头')
-      next.baseUrl = baseUrl
-    }
-    if (body && typeof body.model === 'string') next.model = body.model.trim()
-    // key 省略（或空串）表示不改：页面永远拿不到旧密钥，也就不可能回填它。
-    if (body && typeof body.key === 'string' && body.key.trim()) next.key = body.key.trim()
-    // 地址或模型换了，之前探测的维度就不作数；索引文件里记着自己的 model/dim，
-    // 检索时一比对就知道要不要重建。
-    if (next.baseUrl !== current.baseUrl || next.model !== current.model) next.dim = 0
-    await writeStore(EMBEDDING_FILE, next)
+    await withStoreLock(EMBEDDING_FILE, async () => {
+      const current = await readEmbeddingConfig()
+      const next = { ...current }
+      if (body && typeof body.baseUrl === 'string') {
+        const baseUrl = body.baseUrl.trim()
+        if (baseUrl && !/^https?:\/\//i.test(baseUrl)) throw new Error('baseUrl 要以 http:// 或 https:// 开头')
+        next.baseUrl = baseUrl
+      }
+      if (body && typeof body.model === 'string') next.model = body.model.trim()
+      // key 省略（或空串）表示不改：页面永远拿不到旧密钥，也就不可能回填它。
+      if (body && typeof body.key === 'string' && body.key.trim()) next.key = body.key.trim()
+      // 地址或模型换了，之前探测的维度就不作数；索引文件里记着自己的 model/dim，
+      // 检索时一比对就知道要不要重建。
+      if (next.baseUrl !== current.baseUrl || next.model !== current.model) next.dim = 0
+      await writeStore(EMBEDDING_FILE, next)
+    })
     sendNodeJson(response, { ok: true }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -7636,7 +8023,12 @@ async function handleEmbeddingTest(request, response) {
     }
     const dim = result.vectors[0] ? result.vectors[0].length : 0
     // 探测成功就把维度记下来，页面不用再跑一次才知道 dim。
-    await writeStore(EMBEDDING_FILE, { ...config, dim }).catch(() => {})
+    // 只写回给「刚测的那份配置」——测的二十秒里用户可能已经改了地址或模型。
+    await withStoreLock(EMBEDDING_FILE, async () => {
+      const current = await readEmbeddingConfig()
+      if (current.baseUrl !== config.baseUrl || current.model !== config.model) return
+      await writeStore(EMBEDDING_FILE, { ...current, dim })
+    }).catch(() => {})
     sendNodeJson(response, { ok: true, dim, ms }, 200)
   } catch (error) {
     sendNodeJson(response, { ok: false, dim: 0, ms: 0, error: messageOf(error) }, 500)
@@ -7689,80 +8081,117 @@ function countIndexed(index, docId) {
  */
 let autoIndexRunning = null
 let autoIndexLastError = ''
+const autoIndexQueue = []
 
-// 找出「文档里有、索引里没有（或块数对不上）」的文档。
-function missingIndexDocs(docs, index, config) {
-  if (!config.baseUrl || !config.model || !config.key) return []
-  // 模型或维度变了，旧向量全部作废 —— 这种情况必须全量重建，不是增量能修的。
-  if (index.model && index.model !== config.model) return []
-  if (index.dim && config.dim && index.dim !== config.dim) return []
-  return docs.filter((doc) => {
-    const rows = index.vectors[doc.id]
-    const have = Array.isArray(rows) ? rows.length : 0
-    const want = doc.chunks.length || chunkText(doc.text).length
-    return want > 0 && have !== want
+// 把指定文档的块补进索引。
+//
+// 并发调用会排队合并 ids：以前「有任务在跑就直接返回它的 promise」，后到的
+// 新文档拿到的其实是别人的结果，接口还回报 indexed，实际上一条向量都没写。
+function ensureIndexed(ids) {
+  return new Promise((resolve) => {
+    autoIndexQueue.push({ ids: Array.from(new Set(ids)), resolve })
+    kickAutoIndex()
   })
 }
 
-// 把指定文档的块补进索引。并发调用共用同一次执行，不会重复打接口。
-function ensureIndexed(ids) {
-  if (autoIndexRunning) return autoIndexRunning
-  autoIndexRunning = (async () => {
-    const config = await readEmbeddingConfig()
-    if (!config.baseUrl || !config.model || !config.key) return { ok: false, error: 'embedding 没配置' }
-    const index = await readIndex()
-    const wanted = new Set(ids)
-    const docs = (await listKbDocs()).filter((doc) => wanted.has(doc.id))
-    const tasks = []
-    for (const doc of docs) {
-      const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
-      chunks.forEach((text, seq) => tasks.push({ docId: doc.id, seq, text }))
-    }
-    if (!tasks.length) return { ok: true, added: 0 }
-    const vectors = {}
-    let dim = index.dim || 0
-    for (let offset = 0; offset < tasks.length; offset += EMBED_BATCH) {
-      const batch = tasks.slice(offset, offset + EMBED_BATCH)
-      const result = await requestEmbeddings(config, batch.map((task) => task.text))
-      if (!result.ok) return { ok: false, error: result.error }
-      result.vectors.forEach((vec, at) => {
-        const task = batch[at]
-        if (!vectors[task.docId]) vectors[task.docId] = []
-        vectors[task.docId].push({ seq: task.seq, vec })
-        dim = vec.length
-      })
-    }
-    // 写回前在锁里重新核对文档还在不在，别把已删文档的向量复活。
-    const kept = await withStoreLock(KB_INDEX_FILE, async () => {
-      const fresh = await readIndex()
-      const alive = new Set((await listKbDocs()).map((doc) => doc.id))
-      const merged = { ...fresh.vectors }
-      for (const [docId, rows] of Object.entries(vectors)) {
-        if (alive.has(docId)) merged[docId] = rows
-      }
-      const now = new Date().toISOString()
-      await writeStore(KB_INDEX_FILE, {
-        model: config.model,
-        dim,
-        updatedAt: now,
-        vectors: merged,
-      })
-      return Object.keys(merged).length
-    })
-    return { ok: true, added: tasks.length, docs: kept }
-  })()
-    .catch((error) => {
+function kickAutoIndex() {
+  if (autoIndexRunning) return
+  const run = drainAutoIndexQueue()
+  autoIndexRunning = run
+  const cleanup = () => {
+    if (autoIndexRunning === run) autoIndexRunning = null
+    if (autoIndexQueue.length) kickAutoIndex()
+  }
+  run.then(cleanup, cleanup)
+}
+
+async function drainAutoIndexQueue() {
+  while (autoIndexQueue.length) {
+    const waiters = autoIndexQueue.splice(0)
+    const ids = [...new Set(waiters.flatMap((item) => item.ids))]
+    let result
+    try {
+      result = await indexDocsNow(ids)
+    } catch (error) {
       autoIndexLastError = messageOf(error)
       wiringWarn(`自动补索引失败：${autoIndexLastError}`)
-      return { ok: false, error: autoIndexLastError }
+      result = { ok: false, error: autoIndexLastError }
+    }
+    for (const waiter of waiters) waiter.resolve(result)
+  }
+}
+
+async function indexDocsNow(ids) {
+  const config = await readEmbeddingConfig()
+  if (!config.baseUrl || !config.model || !config.key) return { ok: false, error: 'embedding 没配置' }
+  const index = await readIndex()
+  // 旧模型的向量不能贴上当前模型的新标签：模型/维度变了只能全量重建。
+  if (index.model && index.model !== config.model) {
+    return { ok: false, error: 'embedding 模型变了，需要重建索引' }
+  }
+  if (index.dim && config.dim && index.dim !== config.dim) {
+    return { ok: false, error: 'embedding 维度变了，需要重建索引' }
+  }
+  const wanted = new Set(ids)
+  const docs = (await listKbDocs()).filter((doc) => wanted.has(doc.id))
+  const snapshots = new Map(docs.map((doc) => [doc.id, {
+    updatedAt: String(doc.updatedAt || ''),
+    digest: digestText(doc.text),
+  }]))
+  const tasks = []
+  for (const doc of docs) {
+    const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
+    chunks.forEach((text, seq) => tasks.push({ docId: doc.id, seq, text }))
+  }
+  if (!tasks.length) return { ok: true, added: 0, indexedIds: [] }
+  const vectors = {}
+  let dim = index.dim || 0
+  for (let offset = 0; offset < tasks.length; offset += EMBED_BATCH) {
+    const batch = tasks.slice(offset, offset + EMBED_BATCH)
+    const result = await requestEmbeddings(config, batch.map((task) => task.text))
+    if (!result.ok) return { ok: false, error: result.error }
+    result.vectors.forEach((vec, at) => {
+      const task = batch[at]
+      if (!vectors[task.docId]) vectors[task.docId] = []
+      vectors[task.docId].push({ seq: task.seq, vec })
+      dim = vec.length
     })
-    .finally(() => { autoIndexRunning = null })
-  return autoIndexRunning
+  }
+  // 写回前在锁里重新核对：
+  //   - 文档还在（别把已删文档的向量复活）
+  //   - 正文/更新时间没变（别把旧正文算的向量配到新正文上）
+  //   - 索引没被别的操作（全量重建/清空/另外一批）改过（否则本次结果作废）
+  const kept = await withStoreLock(KB_INDEX_FILE, async () => {
+    const fresh = await readIndex()
+    if (String(fresh.updatedAt || '') !== String(index.updatedAt || '')) return { aborted: true }
+    if ((fresh.model && fresh.model !== config.model) || (fresh.dim && config.dim && fresh.dim !== config.dim)) return { aborted: true }
+    const live = new Map((await listKbDocs()).map((doc) => [doc.id, doc]))
+    const merged = { ...fresh.vectors }
+    const indexedIds = []
+    for (const [docId, rows] of Object.entries(vectors)) {
+      const current = live.get(docId)
+      const snap = snapshots.get(docId)
+      if (!current || !snap) continue
+      if (String(current.updatedAt || '') !== snap.updatedAt || digestText(current.text) !== snap.digest) continue
+      merged[docId] = rows
+      indexedIds.push(docId)
+    }
+    await writeStore(KB_INDEX_FILE, {
+      model: config.model,
+      dim,
+      updatedAt: new Date().toISOString(),
+      vectors: merged,
+    })
+    return { docs: Object.keys(merged).length, indexedIds }
+  })
+  if (kept.aborted) return { ok: false, error: '索引在补全期间被其他操作更新了，本次结果已丢弃，请重试' }
+  autoIndexLastError = ''
+  return { ok: true, added: tasks.length, docs: kept.docs, indexedIds: kept.indexedIds }
 }
 
 // 后台补齐缺失的文档，不阻塞调用方。检索时用。
 function ensureIndexedInBackground() {
-  if (autoIndexRunning) return
+  if (autoIndexRunning || autoIndexQueue.length) return
   Promise.resolve()
     .then(async () => {
       const [docs, index, config] = await Promise.all([listKbDocs(), readIndex(), readEmbeddingConfig()])
@@ -7785,15 +8214,25 @@ async function handleIndexBuild(request, response) {
     if (!config.baseUrl || !config.model || !config.key) {
       throw new Error('还没有配置 embedding（baseUrl / model / key），没法建索引')
     }
+    const before = await readIndex()
     const docs = await listKbDocs()
+    const snapshots = new Map(docs.map((doc) => [doc.id, {
+      updatedAt: String(doc.updatedAt || ''),
+      digest: digestText(doc.text),
+    }]))
     // 先把所有块摊平成任务表，再分批向量化；中途失败就整份不写，旧索引原样留着。
     const tasks = []
     for (const doc of docs) {
       const chunks = doc.chunks.length ? doc.chunks : chunkText(doc.text)
       if (!chunks.length) continue
       if (chunks.length !== doc.chunks.length) {
-        // 老文件可能没存 chunks（或切块规则变过），顺手补上，检索时就不用再切。
-        await writeStore(kbFile(doc.id), { ...doc, chunks })
+        // 老文件可能没存 chunks。在锁里确认还是同一版正文才写回，免得覆盖正在编辑的新正文。
+        await withStoreLock(KB_WRITE_LOCK, async () => {
+          const fresh = await readKbDoc(doc.id)
+          if (!fresh) return
+          if (String(fresh.updatedAt || '') !== String(doc.updatedAt || '') || digestText(fresh.text) !== digestText(doc.text)) return
+          await writeStore(kbFile(doc.id), { ...fresh, chunks })
+        })
       }
       chunks.forEach((text, seq) => tasks.push({ docId: doc.id, seq, text }))
     }
@@ -7813,24 +8252,31 @@ async function handleIndexBuild(request, response) {
         dim = vec.length
       })
     }
-    // 写回前在锁里重新核对一遍文档还在不在。
-    //
-    // 建索引可能跑几十秒（每批 16 块、串行请求），这期间用户完全可能删掉
-    // 一份文档。tasks 是用开工那一刻的快照算出来的，直接整份写回就会把
-    // 已删文档的向量复活 —— 幽灵向量。
-    //
-    // 锁只包住「核对 + 写」这一小段，不能包住整个建索引过程，否则删除
-    // 请求要等几十秒。
     const kept = await withStoreLock(KB_INDEX_FILE, async () => {
-      const alive = new Set((await listKbDocs()).map((doc) => doc.id))
+      const fresh = await readIndex()
+      // 构建期间若索引被其他操作（单篇保存、增量补齐、清空）改过，说明手里的
+      // 全量快照已经过时；不要整份覆写掉别人的新结果。
+      if (String(fresh.updatedAt || '') !== String(before.updatedAt || '')) {
+        throw new Error('索引在构建期间被其他操作更新了，请重试')
+      }
+      const currentConfig = await readEmbeddingConfig()
+      if (currentConfig.model !== config.model || currentConfig.baseUrl !== config.baseUrl) {
+        throw new Error('embedding 配置在构建期间改变了，请重试')
+      }
+      const live = new Map((await listKbDocs()).map((doc) => [doc.id, doc]))
       const pruned = {}
       for (const [docId, list] of Object.entries(vectors)) {
-        if (alive.has(docId)) pruned[docId] = list
+        const current = live.get(docId)
+        const snap = snapshots.get(docId)
+        if (!current || !snap) continue
+        if (String(current.updatedAt || '') !== snap.updatedAt || digestText(current.text) !== snap.digest) continue
+        pruned[docId] = list
       }
       await writeStore(KB_INDEX_FILE, { model: config.model, dim, updatedAt: new Date().toISOString(), vectors: pruned })
-      await writeStore(EMBEDDING_FILE, { ...config, dim }).catch(() => {})
+      await writeStore(EMBEDDING_FILE, { ...currentConfig, dim }).catch(() => {})
       return Object.keys(pruned).length
     })
+    autoIndexLastError = ''
     sendNodeJson(response, { ok: true, chunks: tasks.length, docs: kept, ms: Date.now() - started }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -8023,6 +8469,13 @@ function rankByVector(docs, index, queryVec, k, deadline) {
     const doc = byId.get(docId)
     if (!doc || !Array.isArray(rows)) continue
     for (const row of rows) {
+      // 预算按「实际扫描的向量数」算：以前 scanned 只在命中之后加，低分查询
+      // 一个都不中时 deadline 永远不检查，会把整个库扫完，300ms 预算形同虚设。
+      scanned += 1
+      if (deadline !== undefined && (scanned & 511) === 0 && Date.now() > deadline) {
+        scored.sort((a, b) => b.score - a.score)
+        return scored.slice(0, k).map(roundHit)
+      }
       if (!row || !Array.isArray(row.vec)) continue
       const text = doc.chunks[Number(row.seq)]
       if (!text) continue
@@ -8030,12 +8483,6 @@ function rankByVector(docs, index, queryVec, k, deadline) {
       // 阈值在这里就丢掉，免得下游还要判一次
       if (score < KB_VECTOR_MIN_SCORE) continue
       scored.push({ docId, title: doc.title, text, score })
-      // deadline 只有每轮注入会传（检索页不传，行为不变）：扫到预算就停，
-      // 返回已经找到的命中，别把这一轮对话拖死。
-      if (deadline !== undefined && ((scanned += 1) & 511) === 0 && Date.now() > deadline) {
-        scored.sort((a, b) => b.score - a.score)
-        return scored.slice(0, k).map(roundHit)
-      }
     }
   }
   scored.sort((a, b) => b.score - a.score)
@@ -8150,7 +8597,18 @@ async function handlePromptsSearch(request, response) {
     if (configured && indexMatchesConfig(index, config)) {
       const embedded = await requestEmbeddings(config, [query])
       if (embedded.ok) {
-        sendNodeJson(response, { ok: true, hits: dedupeHits(rankByVector(docs, index, embedded.vectors[0], k)), mode: 'vector' }, 200)
+        const vectorHits = dedupeHits(rankByVector(docs, index, embedded.vectors[0], k))
+        if (vectorHits.length) {
+          sendNodeJson(response, { ok: true, hits: vectorHits, mode: 'vector' }, 200)
+          return
+        }
+        // 向量没命中不代表没有：专有名词/编号正是向量的盲区，这轮改用关键词。
+        sendNodeJson(response, {
+          ok: true,
+          hits: dedupeHits(rankByKeyword(docs, query, k)),
+          mode: 'keyword',
+          note: '向量检索没有命中，本次改用关键词匹配',
+        }, 200)
         return
       }
       // 向量这一路走不通就降级，但把原因带回去，页面可以提示「本次是关键词结果」。
@@ -8471,20 +8929,46 @@ function autoMemoryDefaults() {
     lastResult: '',
     pending: {},
     digesting: {},
+    sessions: {},
   }
 }
 
 async function readAutoMemory() {
-  try {
-    const store = await readStore(AUTO_MEMORY_FILE, autoMemoryDefaults())
-    return { ...autoMemoryDefaults(), ...(store && typeof store === 'object' ? store : {}) }
-  } catch {
-    return autoMemoryDefaults()
-  }
+  const store = await readStore(AUTO_MEMORY_FILE, autoMemoryDefaults())
+  return { ...autoMemoryDefaults(), ...(store && typeof store === 'object' ? store : {}) }
 }
 
 async function writeAutoMemory(value) {
   await writeStore(AUTO_MEMORY_FILE, { ...autoMemoryDefaults(), ...(value || {}) })
+}
+
+// Single read-modify-write helper: long LLM calls must not write back an old full
+// store and undo settings the user changed in the meantime.
+async function updateAutoMemory(mutator) {
+  return withStoreLock(AUTO_MEMORY_FILE, async () => {
+    const current = await readAutoMemory()
+    const next = typeof mutator === 'function' ? await mutator(current) : { ...current, ...(mutator || {}) }
+    await writeStore(AUTO_MEMORY_FILE, { ...autoMemoryDefaults(), ...(next || {}) })
+    return next
+  })
+}
+
+function sessionCursorOf(store, sessionId) {
+  const row = store && store.sessions && store.sessions[sessionId]
+  const n = Number(row && row.processedTurns)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
+function withSessionCursor(store, sessionId, processedTurns) {
+  const sessions = { ...(store && store.sessions && typeof store.sessions === 'object' ? store.sessions : {}) }
+  sessions[sessionId] = { processedTurns, updatedAt: new Date().toISOString() }
+  const entries = Object.entries(sessions)
+  let kept = sessions
+  if (entries.length > 400) {
+    entries.sort((a, b) => String((b[1] || {}).updatedAt || '').localeCompare(String((a[1] || {}).updatedAt || '')))
+    kept = Object.fromEntries(entries.slice(0, 400))
+  }
+  return { ...store, sessions: kept }
 }
 
 /* 蒸馏用哪个模型。
@@ -8555,13 +9039,30 @@ function turnsFromEvents(events) {
 }
 
 function renderTurns(turns) {
-  const parts = []
-  for (const turn of turns) {
+  const rendered = turns.map((turn) => {
+    const parts = []
     if (turn.user) parts.push(`用户：${turn.user}`)
     if (turn.assistant.length) parts.push(`助手：${turn.assistant.join('\n')}`)
+    return parts.join('\n\n')
+  }).filter(Boolean)
+  let used = 0
+  let text = ''
+  for (const part of rendered) {
+    const next = text ? `${text}\n\n${part}` : part
+    if (next.length <= AUTO_MEMORY_MAX_CHARS) {
+      text = next
+      used += 1
+      continue
+    }
+    if (used === 0) {
+      // A single turn larger than the budget: keep its newest part so the
+      // freshest content is not the part that gets dropped.
+      const marker = '（前文省略）\n'
+      return { text: marker + part.slice(-(AUTO_MEMORY_MAX_CHARS - marker.length)), count: 1 }
+    }
+    break
   }
-  const text = parts.join('\n\n')
-  return text.length > AUTO_MEMORY_MAX_CHARS ? text.slice(0, AUTO_MEMORY_MAX_CHARS) + '\n\n（后文省略）' : text
+  return { text, count: used }
 }
 
 /* 蒸馏用的提示词。
@@ -8652,17 +9153,40 @@ async function distillTranscript(transcript, ctx) {
  *
  * 模型经常把 JSON 包在 ```json 里，或者前后带一段解释 —— 所以取第一个
  * 完整的大括号块，而不是直接 JSON.parse 整段。 */
+function extractJsonObject(text) {
+  for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i]
+      if (inString) {
+        if (escaped) escaped = false
+        else if (ch === '\\') escaped = true
+        else if (ch === '"') inString = false
+        continue
+      }
+      if (ch === '"') {
+        inString = true
+        continue
+      }
+      if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth === 0) {
+          try { return JSON.parse(text.slice(start, i + 1)) } catch { break }
+        }
+      }
+    }
+  }
+  return null
+}
+
 function parseDistillOutput(content) {
   const text = String(content || '').trim()
   if (!text) return { ok: false, error: '蒸馏返回空内容' }
-  const match = text.match(/\{[\s\S]*\}/)
-  if (!match) return { ok: false, error: '蒸馏返回里没有 JSON' }
-  let parsed
-  try {
-    parsed = JSON.parse(match[0])
-  } catch {
-    return { ok: false, error: '蒸馏返回的 JSON 解析失败' }
-  }
+  const parsed = extractJsonObject(text)
+  if (!parsed) return { ok: false, error: '蒸馏返回里没有可解析的 JSON' }
   if (!parsed || parsed.worth !== true) return { ok: true, worth: false }
   const title = String(parsed.title || '').trim()
   const summary = String(parsed.summary || '').trim()
@@ -8705,39 +9229,63 @@ const autoMemoryTimers = new Map()
  * 任何一步失败都要留下痕迹（noteHealthIssue），不能静默 —— 用户以为记下了
  * 其实没记，是这类系统最坏的一种失败。
  */
+const digestingSessions = new Set()
+
 async function digestSession(sessionId, events, ctx) {
+  // Two timers/manual runs for the same session must not distill the same tail twice.
+  if (digestingSessions.has(sessionId)) return { ok: true, skipped: 'busy' }
+  digestingSessions.add(sessionId)
+  try {
+    return await digestSessionInner(sessionId, events, ctx)
+  } finally {
+    digestingSessions.delete(sessionId)
+  }
+}
+
+async function digestSessionInner(sessionId, events, ctx) {
   // 总开关关着：不蒸馏，也不往 archive/ 写原文。
-  //
-  // 以前是「关掉蒸馏、归档照写」—— 用户以为关了就没事了，其实整段对话还在
-  // 被抄一份到磁盘上。关了就该一个字节都不落。
   if (!featureOn('prompts')) return { ok: true, skipped: 'feature-off' }
 
   const turns = turnsFromEvents(events)
   if (!turns.length) return { ok: true, skipped: 'no-turns' }
 
-  const slice = turns.slice(-autoMemoryTiming.maxTurns)
-  const transcript = renderTurns(slice)
-  if (!transcript.trim()) return { ok: true, skipped: 'empty' }
-
   const store = await readAutoMemory()
   if (!store.enabled) return { ok: true, skipped: 'disabled' }
+
+  // 已处理到第几轮记在 auto-memory.json 的 sessions 里。每轮只蒸新增的轮次；
+  // 旧的不会重复归档/重复花钱，也不会因为 maxTurns 把中间某段漏掉。
+  const cursor = Math.min(turns.length, sessionCursorOf(store, sessionId))
+  if (cursor >= turns.length) return { ok: true, skipped: 'up-to-date' }
+  const slice = turns.slice(cursor, cursor + autoMemoryTiming.maxTurns)
+  if (!slice.length) return { ok: true, skipped: 'empty' }
+  const rendered = renderTurns(slice)
+  const transcript = rendered.text
+  if (!transcript.trim() || rendered.count < 1) return { ok: true, skipped: 'empty' }
+  const nextCursor = cursor + rendered.count
 
   // 归档只在「用户真的开了自动记忆」时才写。
   await appendArchive({
     at: new Date().toISOString(),
     sessionId,
-    turns: slice.length,
+    turns: rendered.count,
     transcript,
   })
+
+  const record = async (lastResult, advanceCursor) => {
+    await updateAutoMemory((latest) => {
+      const next = { ...latest, lastRunAt: new Date().toISOString(), lastResult }
+      return advanceCursor ? withSessionCursor(next, sessionId, nextCursor) : next
+    })
+  }
 
   const result = await distillTranscript(transcript, ctx)
   if (!result.ok) {
     noteHealthIssue('自动记忆蒸馏失败', result.error)
-    await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: `失败：${result.error}` })
+    await record(`失败：${result.error}`, false)
     return { ok: false, error: result.error }
   }
   if (!result.worth) {
-    await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: '这段对话没有值得长期保留的内容' })
+    await record('这段对话没有值得长期保留的内容', true)
     return { ok: true, worth: false }
   }
 
@@ -8748,7 +9296,7 @@ async function digestSession(sessionId, events, ctx) {
     const docs = await listKbDocs()
     const existing = docs.find((doc) => digestText(String(doc && doc.text) || '') === digest)
     if (existing) {
-      await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: '这段内容和已有条目重复，没有重复入库' })
+      await record('这段内容和已有条目重复，没有重复入库', true)
       return { ok: true, worth: true, duplicated: true }
     }
 
@@ -8759,16 +9307,19 @@ async function digestSession(sessionId, events, ctx) {
       text,
       chunks,
       updatedAt: new Date().toISOString(),
-      // 来源标记：让用户能区分「模型自己记的」和「我手动加的」，也方便批量清理。
       source: 'auto',
       sessionId,
       keywords: result.keywords,
     }
     await writeStore(kbFile(doc.id), doc)
-    await writeAutoMemory({ ...store, lastRunAt: new Date().toISOString(), lastResult: `已入库：${result.title}` })
+    await ensureIndexed([doc.id]).catch((error) => {
+      wiringWarn(`自动记忆已入库但补索引失败：${messageOf(error)}`)
+    })
+    await record(`已入库：${result.title}`, true)
     return { ok: true, worth: true, id: doc.id, title: result.title }
   } catch (error) {
     noteHealthIssue('自动记忆入库失败', messageOf(error))
+    await record(`失败：${messageOf(error)}`, false)
     return { ok: false, error: messageOf(error) }
   }
 }
@@ -9131,6 +9682,7 @@ function createRememberTool() {
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
     async execute(args) {
+      if (!featureOn('prompts')) return '没有写入：提示词/全局记忆总开关关着。'
       const text = String((args && args.text) || '').trim()
       if (!text) return '没有写入：text 不能为空。'
       const name = (String((args && args.name) || '').trim() || defaultMemoryName(text)).slice(0, 200)
@@ -9182,6 +9734,7 @@ function createAddKnowledgeTool() {
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
     async execute(args) {
+      if (!featureOn('prompts')) return '没有写入：提示词/全局记忆总开关关着。'
       const title = String((args && args.title) || '').trim()
       const text = typeof (args && args.text) === 'string' ? args.text : ''
       if (!title) return '没有写入：title 不能为空。'
@@ -9192,14 +9745,24 @@ function createAddKnowledgeTool() {
       if (!chunks.length) return '没有写入：切块后没有内容。'
       const doc = { id: randomUUID(), title, text, chunks, updatedAt: new Date().toISOString() }
       try {
+        const digest = digestText(text)
+        const docs = await listKbDocs()
+        const existing = docs.find((item) => digestText(String(item && item.text) || '') === digest)
+        if (existing) {
+          return `知识库里已有相同内容（「${existing.title || existing.id}」），没有重复写入。`
+        }
         await writeStore(kbFile(doc.id), doc)
       } catch (error) {
         return `没有写入：${messageOf(error)}`
       }
+      const indexed = await ensureIndexed([doc.id]).catch((error) => ({ ok: false, error: messageOf(error) }))
+      if (indexed && indexed.ok) {
+        return `已加入知识库「${title}」，共 ${chunks.length} 块，并已加入检索索引。`
+      }
       const config = await readEmbeddingConfig().catch(() => null)
       const configured = Boolean(config && config.baseUrl && config.model && config.key)
       return configured
-        ? `已加入知识库「${title}」，共 ${chunks.length} 块。向量索引还没包含它，可在 Concierge 设置页点「重建索引」；在那之前关键词检索也能命中。`
+        ? `已加入知识库「${title}」，共 ${chunks.length} 块。向量索引这次没加上（${indexed && indexed.error ? indexed.error : '未知原因'}），可在 Concierge 设置页点「重建索引」；在那之前关键词检索也能命中。`
         : `已加入知识库「${title}」，共 ${chunks.length} 块。现在按关键词检索；配置 embedding 并重建索引后可以向量检索。`
     },
   }
@@ -9209,18 +9772,55 @@ function createAddKnowledgeTool() {
 // 否则等于让模型去调一个不存在的工具。
 let imageToolRegistered = false
 
-function installConciergeTools(ctx) {
-  const registry = ctx && ctx.tools
+let conciergeToolCtx = null
+const registeredConciergeTools = new Map()
+
+// Register / unregister AI tools to match the live settings. Called at startup and
+// again whenever the feature switches or the image config change.
+function syncConciergeTools(ctx) {
+  if (ctx) conciergeToolCtx = ctx
+  const use = ctx || conciergeToolCtx
+  const registry = use && use.tools
   if (!registry || typeof registry.register !== 'function') return
-  imageToolRegistered = false
-  // 生图工具单独判断：它不看「记忆」那个总开关，有自己的开关。
-  // 没配接口时不注册 —— 注册了模型会去调，调了必然失败，白白浪费一轮。
-  const tools = [createRememberTool, createAddKnowledgeTool]
+
+  let imageConfig = null
   try {
-    const imageConfig = readImageConfigSync()
-    const imageReady = Boolean(imageConfig.enabled && imageConfig.baseUrl && imageConfig.model && imageConfig.key)
-    // 把判断结果写进日志：注册不注册是启动时一次性决定的，
-    // 光看界面看不出来 —— 配好了却没注册，表现就是「模型不知道有这个工具」。
+    imageConfig = readImageConfigSync()
+  } catch (error) {
+    wiringWarn('读生图配置失败：' + messageOf(error))
+  }
+  const imageReady = Boolean(imageConfig && imageConfig.enabled && imageConfig.baseUrl && imageConfig.model && imageConfig.key)
+  const desired = new Map()
+  if (featureOn('prompts')) {
+    desired.set('concierge_remember', createRememberTool)
+    desired.set('concierge_add_knowledge', createAddKnowledgeTool)
+  }
+  if (imageReady) desired.set('generate_image', () => createGenerateImageTool(use))
+
+  for (const [name, dispose] of [...registeredConciergeTools]) {
+    if (desired.has(name)) continue
+    registeredConciergeTools.delete(name)
+    try {
+      if (typeof dispose === 'function') dispose()
+      wiringWarn(`工具已注销：${name}`)
+    } catch (error) {
+      wiringWarn(`工具注销失败（${name}）：${messageOf(error)}`)
+    }
+  }
+  for (const [name, make] of desired) {
+    if (registeredConciergeTools.has(name)) continue
+    try {
+      const tool = make()
+      const dispose = registry.register({ ...tool, parameters: compileToolSpec(tool.parameters) })
+      registeredConciergeTools.set(name, typeof dispose === 'function' ? dispose : () => {})
+      wiringWarn(`工具已注册：${name}`)
+    } catch (error) {
+      wiringWarn(`工具注册失败（${name}，不影响其他功能）：${messageOf(error)}`)
+    }
+  }
+  imageToolRegistered = registeredConciergeTools.has('generate_image')
+  // 注册结果写进日志：光看界面看不出来，配好了却没注册的现象就是「模型不知道有这个工具」。
+  if (imageConfig) {
     wiringWarn(
       '生图工具' + (imageReady ? '已注册' : '未注册')
       + '（enabled=' + imageConfig.enabled
@@ -9228,21 +9828,6 @@ function installConciergeTools(ctx) {
       + ' 模型=' + (imageConfig.model || '无')
       + ' 密钥=' + (imageConfig.key ? '有' : '无') + '）',
     )
-    if (imageReady) tools.push(() => createGenerateImageTool(ctx))
-  } catch (error) {
-    wiringWarn('读生图配置失败：' + messageOf(error))
-  }
-  for (const make of tools) {
-    try {
-      const tool = make()
-      const dispose = registry.register({ ...tool, parameters: compileToolSpec(tool.parameters) })
-      if (tool.name === 'generate_image') imageToolRegistered = true
-      if (typeof dispose === 'function' && typeof ctx.effect === 'function') {
-        ctx.effect(() => dispose, `dsh-concierge: ${tool.name} tool`)
-      }
-    } catch (error) {
-      wiringWarn(`工具注册失败（不影响其他功能）：${messageOf(error)}`)
-    }
   }
 }
 
@@ -9250,7 +9835,21 @@ function registerConversationWiring(ctx) {
   if (!ctx || typeof ctx.on !== 'function') return
   wiringLogger = ctx.logger || null
   // 总开关关着就不注册两个写入工具：模型连调都调不到，不只是「调了不生效」。
-  if (featureOn('prompts')) installConciergeTools(ctx)
+  // 之后每次改 features / 生图配置都会再 sync 一次，不需要重启。
+  syncConciergeTools(ctx)
+  if (typeof ctx.effect === 'function') {
+    try {
+      ctx.effect(() => () => {
+        for (const dispose of registeredConciergeTools.values()) {
+          try { if (typeof dispose === 'function') dispose() } catch { /* best effort */ }
+        }
+        registeredConciergeTools.clear()
+        imageToolRegistered = false
+      }, 'dsh-concierge: AI tools')
+    } catch (error) {
+      wiringWarn(`工具清理挂钩失败：${messageOf(error)}`)
+    }
+  }
 
   // ① 系统提示词。
   //
@@ -9463,10 +10062,13 @@ async function readImageConfig() {
 }
 
 async function writeImageConfig(patch) {
-  const current = await readImageConfig()
-  const next = normalizeImageConfig({ ...current, ...(patch || {}) })
-  await writeStore(IMAGE_CONFIG_FILE, next)
-  return next
+  return withStoreLock(IMAGE_CONFIG_FILE, async () => {
+    // 用 readStore 而不是 readImageConfig：坏文件要报错，不能当成默认配置再覆盖回去。
+    const current = normalizeImageConfig(await readStore(IMAGE_CONFIG_FILE, IMAGE_DEFAULT_CONFIG))
+    const next = normalizeImageConfig({ ...current, ...(patch || {}) })
+    await writeStore(IMAGE_CONFIG_FILE, next)
+    return next
+  })
 }
 
 // 给页面看的版本：key 只回有没有，不回明文。
@@ -9522,9 +10124,10 @@ function imageEditsEndpointOf(baseUrl) {
 
 // 把 baseUrl 补成 /v1/responses 端点。
 function responsesEndpointOf(baseUrl) {
-  const value = String(baseUrl || '').trim().replace(/\/+$/, '')
+  let value = String(baseUrl || '').trim().replace(/\/+$/, '')
   if (!value) return ''
   if (/\/responses$/i.test(value)) return value
+  value = value.replace(/\/images\/(generations|edits)$/i, '')
   if (/\/v\d+$/i.test(value)) return value + '/responses'
   if (!/\/v\d+\//i.test(value)) return value + '/v1/responses'
   return value + '/responses'
@@ -9729,32 +10332,80 @@ async function requestImageGeneration(config, prompt, options) {
   return { ok: true, images }
 }
 
+function isPrivateNetAddress(address) {
+  let ip = String(address || '').toLowerCase()
+  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1)
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7)
+  const v = isIP(ip)
+  if (v === 4) {
+    const [a, b] = ip.split('.').map(Number)
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+      || (a === 100 && b >= 64 && b <= 127) || a >= 224
+  }
+  if (v === 6) return ip === '::' || ip === '::1' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80')
+  return false
+}
+
+async function assertPublicDownloadUrl(raw) {
+  let url
+  try { url = new URL(String(raw)) } catch { throw new Error('生图返回的图片地址不是合法 URL') }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('生图返回的图片地址只能是 http/https')
+  const host = url.hostname.toLowerCase()
+  if (!host || host === 'localhost' || host.endsWith('.localhost')) throw new Error('不允许从本机地址下载生图结果')
+  if (isIP(host.replace(/^\[|\]$/g, '')) && isPrivateNetAddress(host)) throw new Error('不允许从内网地址下载生图结果')
+  let addresses
+  try { addresses = await lookup(host, { all: true }) } catch { throw new Error('生图返回的图片域名无法解析') }
+  if (!addresses || !addresses.length) throw new Error('生图返回的图片域名无法解析')
+  for (const item of addresses) {
+    if (isPrivateNetAddress(item && item.address)) throw new Error('不允许从内网地址下载生图结果')
+  }
+  return url
+}
+
 async function downloadImage(link) {
-  let response
-  try {
-    response = await fetchWithTimeout(link, { method: 'GET' }, IMAGE_TIMEOUT_MS)
-  } catch (error) {
-    return { ok: false, error: `下载生成的图片失败：${messageOf(error)}` }
+  let current = String(link || '')
+  for (let hop = 0; hop < 4; hop += 1) {
+    let safe
+    try { safe = await assertPublicDownloadUrl(current) } catch (error) { return { ok: false, error: error.message } }
+    let response
+    try {
+      response = await fetchWithTimeout(safe.toString(), { method: 'GET', redirect: 'manual' }, IMAGE_TIMEOUT_MS)
+    } catch (error) {
+      return { ok: false, error: `下载生成的图片失败：${messageOf(error)}` }
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location')
+      if (!location) return { ok: false, error: '下载生成的图片失败：重定向没有 Location' }
+      if (hop === 3) return { ok: false, error: '下载生成的图片失败：重定向次数过多' }
+      try { current = new URL(location, safe).toString() } catch { return { ok: false, error: '下载生成的图片失败：重定向地址无效' } }
+      continue
+    }
+    if (!response.ok) return { ok: false, error: `下载生成的图片失败：HTTP ${response.status}` }
+    const declared = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declared) && declared > IMAGE_MAX_BYTES) return { ok: false, error: '图片太大，超过 24MB' }
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (!buffer.length) return { ok: false, error: '下载到的图片是空的' }
+    if (buffer.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片太大，超过 24MB' }
+    const mediaType = detectImageType(buffer)
+    if (!mediaType) return { ok: false, error: '下载到的内容不是支持的图片格式（PNG / JPEG / GIF / WebP）' }
+    return { ok: true, mediaType, data: buffer }
   }
-  if (!response.ok) return { ok: false, error: `下载生成的图片失败：HTTP ${response.status}` }
-  const declared = Number(response.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > IMAGE_MAX_BYTES) {
-    return { ok: false, error: '图片太大，超过 24MB' }
-  }
-  const buffer = Buffer.from(await response.arrayBuffer())
-  if (!buffer.length) return { ok: false, error: '下载到的图片是空的' }
-  if (buffer.length > IMAGE_MAX_BYTES) return { ok: false, error: '图片太大，超过 24MB' }
-  return { ok: true, mediaType: sniffImageType(buffer), data: buffer }
+  return { ok: false, error: '下载生成的图片失败：重定向次数过多' }
 }
 
 // 按文件头判断格式，不信 content-type —— 很多网关把它写成 octet-stream。
-function sniffImageType(buffer) {
-  if (!buffer || buffer.length < 12) return 'image/png'
+function detectImageType(buffer) {
+  if (!buffer || buffer.length < 12) return null
   if (buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg'
   if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png'
   if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) return 'image/gif'
   if (buffer.slice(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
-  return 'image/png'
+  return null
+}
+
+function sniffImageType(buffer) {
+  return detectImageType(buffer) || 'image/png'
 }
 
 function imageExtensionOf(mediaType) {
@@ -10064,6 +10715,8 @@ function createGenerateImageTool(ctx) {
               const data = Buffer.from(stored.data)
               if (!data.length) return { text: '参考图加载失败：附件是空的' }
               if (data.length > IMAGE_MAX_BYTES) return { text: '参考图太大，超过 24MB' }
+              const refType = detectImageType(data) || (stored && stored.mediaType) || ''
+              if (!/^image\/(png|jpeg|gif|webp)$/i.test(String(refType))) return { text: '参考图不是可识别的图片' }
               refs.push({ mediaType: sniffImageType(data), data })
             } catch (error) {
               return { text: '参考图加载失败：' + messageOf(error) }
@@ -10114,7 +10767,9 @@ async function loadImageReference(raw) {
     const data = Buffer.from(m[2], 'base64')
     if (!data.length) return { ok: false, error: 'data URL 里没有图片数据' }
     if (data.length > IMAGE_MAX_BYTES) return { ok: false, error: '参考图太大，超过 24MB' }
-    return { ok: true, mediaType: sniffImageType(data), data }
+    const mediaType = detectImageType(data)
+    if (!mediaType) return { ok: false, error: '参考图不是可识别的图片（支持 PNG / JPEG / GIF / WebP）' }
+    return { ok: true, mediaType, data }
   }
   try {
     const absolute = path.resolve(value)
@@ -10123,7 +10778,9 @@ async function loadImageReference(raw) {
     if (info.size > IMAGE_MAX_BYTES) return { ok: false, error: '参考图太大，超过 24MB' }
     const data = await readFile(absolute)
     if (!data.length) return { ok: false, error: '参考图是空文件：' + value }
-    return { ok: true, mediaType: sniffImageType(data), data }
+    const mediaType = detectImageType(data)
+    if (!mediaType) return { ok: false, error: '参考图不是可识别的图片（支持 PNG / JPEG / GIF / WebP）：' + value }
+    return { ok: true, mediaType, data }
   } catch (error) {
     return { ok: false, error: '读不到参考图 ' + value + '：' + messageOf(error) }
   }
@@ -10154,6 +10811,7 @@ async function handleImageConfig(request, response) {
     // 用户没改就保存，不该把已有密钥清掉。
     if (body && typeof body.key === 'string' && body.key.trim()) patch.key = body.key
     const next = await writeImageConfig(patch)
+    syncConciergeTools()
     sendNodeJson(response, { ok: true, config: publicImageConfig(next) }, 200)
   } catch (error) {
     sendJsonError(response, 400, messageOf(error))
@@ -10289,6 +10947,7 @@ async function handleImageHistory(request, response) {
 // 除非一个 image 都没有（有些网关的模型名不带 image），那时全列出来。
 async function handleImageModels(request, response) {
   if (!allowMethod(request, response, 'POST')) return
+  let keyForRedaction = ''
   try {
     const body = await readNodeJson(request)
     const baseUrl = String((body && body.baseUrl) || '').trim()
@@ -10300,6 +10959,7 @@ async function handleImageModels(request, response) {
       key = String(saved.key || '').trim()
     }
     if (!key) throw new Error('先填密钥')
+    keyForRedaction = key
     const url = modelsEndpointOf(baseUrl)
     const result = await fetchWithTimeout(url, {
       method: 'GET',
@@ -10324,15 +10984,16 @@ async function handleImageModels(request, response) {
     const list = imageOnly.length ? imageOnly : ids
     sendNodeJson(response, { ok: true, models: list, total: ids.length, filtered: Boolean(imageOnly.length) }, 200)
   } catch (error) {
-    sendJsonError(response, 400, messageOf(error))
+    sendJsonError(response, 400, redactSecret(messageOf(error), keyForRedaction))
   }
 }
 
 // 把地址补成 /models 端点。
 function modelsEndpointOf(baseUrl) {
-  const value = String(baseUrl || '').trim().replace(/\/+$/, '')
+  let value = String(baseUrl || '').trim().replace(/\/+$/, '')
   if (!value) return ''
   if (/\/models$/i.test(value)) return value
+  value = value.replace(/\/images\/(generations|edits)$/i, '')
   if (/\/v\d+$/.test(value)) return value + '/models'
   if (/\/v\d+\//.test(value)) return value.replace(/\/[^/]+$/, '/models')
   return value + '/v1/models'

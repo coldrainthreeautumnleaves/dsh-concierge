@@ -57,16 +57,22 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function loadFeatures() {
+    let featuresRetryTimer = 0
+
+    async function loadFeatures(attempt = 0) {
       try {
         const response = await fetch(`${API}/features`, { cache: 'no-store' })
-        const body = await response.json()
-        if (body && body.ok) {
-          featuresReady = true
-          featureUpdate(body)
-        }
+        const body = await response.json().catch(() => null)
+        if (!response.ok || !body || body.ok !== true) throw new Error('features unavailable')
+        featuresReady = true
+        featureUpdate(body)
       } catch {
-        /* 读不到就保持全关 */
+        // 读不到就保持全关（不偷偷开），但不能因为一次启动抖动整个会话都当关闭：
+        // 过几秒自动重试几次，宿主起来后功能自己恢复。
+        if (attempt < 3 && typeof setTimeout === 'function') {
+          if (featuresRetryTimer) clearTimeout(featuresRetryTimer)
+          featuresRetryTimer = setTimeout(() => { void loadFeatures(attempt + 1) }, 2000 * (attempt + 1))
+        }
       }
     }
 
@@ -3285,7 +3291,7 @@ function measurePageFps(ms, done) {
       // 场景壁纸不是 <video>，也不吃 background-image：它的存活条件是「选中的还是
       // 这张、而且还在 scene 模式」。不满足就先拆掉引擎（WebGL 上下文 + 音频节点 + 心跳）。
       if (sceneLive) {
-        const keepScene = look.enabled && look.skin === 'glass' && look.wall && look.wall.mode === 'scene'
+        const keepScene = look.enabled && look.skin === 'glass' && look.wall && look.wall.mode === 'scene' && dynamicWallpapersAllowed()
         if (!keepScene || String(look.wall.sceneId || '') !== sceneLive.id) disposeSceneLive()
       }
 
@@ -3309,7 +3315,7 @@ function measurePageFps(ms, done) {
 
         const same = wanted && video.getAttribute('src') === wanted
 
-        if (same && look.enabled && look.skin === 'glass') return
+        if (same && look.enabled && look.skin === 'glass' && dynamicWallpapersAllowed()) return
 
         // 必须显式释放解码器，不能只 remove()。
         // pause() + removeAttribute('src') + load() 三件套才会让 Chromium
@@ -3375,7 +3381,7 @@ function measurePageFps(ms, done) {
 
         // 只有「真的会动」才打这个标记。动态被关掉时下面会退回静态图，
         // 那就不该让面板继续按每帧重绘的代价处理。
-        if (look.wall && (look.wall.mode === 'video' || look.wall.mode === 'scene') && dynamicWallpapersAllowed()) document.documentElement.dataset.dshWallVideo = '1'
+        if (look.enabled && look.skin === 'glass' && look.wall && (look.wall.mode === 'video' || look.wall.mode === 'scene') && dynamicWallpapersAllowed()) document.documentElement.dataset.dshWallVideo = '1'
 
         else delete document.documentElement.dataset.dshWallVideo
 
@@ -3746,6 +3752,23 @@ function measurePageFps(ms, done) {
 
                   media.style.backgroundPosition = 'center'
 
+                  markCustom(true)
+
+                } else if (previousBg && previousBg !== 'none') {
+
+                  // 没有 poster 时不能只摘掉视频：那会把底下的渐变/光斑一起留空。
+                  media.style.backgroundImage = previousBg
+
+                  media.style.backgroundSize = previousSize || 'cover'
+
+                  media.style.backgroundPosition = previousPos || 'center'
+
+                  markCustom(true)
+
+                } else {
+
+                  markCustom(false)
+
                 }
 
                 if (typeof document !== 'undefined') delete document.documentElement.dataset.dshWallVideo
@@ -4081,19 +4104,25 @@ window.addEventListener('resize', () => {
         applyWallpaper()
       } else {
         removeLookCss()
+        if (lookCtx) applyLook()
+        // 先让壁纸层自己拆（场景心跳/看门狗、视频解码器释放），再把容器摘掉。
+        // applyWallpaper 在 look.enabled=false 时会走拆除分支后提前返回。
+        applyWallpaper()
+        stopFpsProbe()
         // 全屏壁纸层和磨砂条直接摘出文档，而不是留着用 display:none 藏着。
         const glass = document.getElementById('dsh-concierge-glass')
         if (glass && glass.parentNode) glass.parentNode.removeChild(glass)
-        if (lookCtx) applyLook()
       }
 
       /* ---- 性能 ---- */
       if (featureOn('perf')) {
         installPerfCss()
         startLongTasks()
+        startPerfMonitor()
       } else {
         removePerfCss()
         stopLongTasks()
+        stopPerfMonitor()
       }
       applyNoAnim()
       applyOffscreen()
@@ -4667,6 +4696,14 @@ window.addEventListener('resize', () => {
 
       const observer = new MutationObserver((records) => {
 
+        if (!featureOn('perf')) {
+
+          observer.disconnect()
+
+          return
+
+        }
+
         for (const record of records) {
 
           for (const node of record.addedNodes) {
@@ -4682,6 +4719,8 @@ window.addEventListener('resize', () => {
         floatingTimer = setTimeout(() => {
 
           floatingTimer = 0
+
+          if (!featureOn('perf')) return
 
           // 诊断够用就收工：这个观察者挂在 document.body 上、subtree: true，
 
@@ -4720,6 +4759,8 @@ window.addEventListener('resize', () => {
       })
 
       observer.observe(document.body, { childList: true, subtree: true })
+
+      return observer
 
     }
 
@@ -5039,6 +5080,8 @@ window.addEventListener('resize', () => {
 
         () => {
 
+          if (!featureOn('perf')) return
+
           // 原来每来一个 resize 事件就起一段 900ms 的 rAF 爆发。拖窗口时
 
           // resize 连续触发，等于同时跑好几段爆发，自己把自己拖慢。
@@ -5051,11 +5094,15 @@ window.addEventListener('resize', () => {
 
             resizeProbeTimer = 0
 
+            if (!featureOn('perf')) return
+
             const started = Date.now()
 
             sampleResizeFrame('sync')
 
             const tick = () => {
+
+              if (!featureOn('perf')) return
 
               sampleResizeFrame('raf')
 
@@ -5381,7 +5428,23 @@ window.addEventListener('resize', () => {
 
     }
 
+    let perfMonitorStop = null
+
+    function stopPerfMonitor() {
+
+      if (!perfMonitorStop) return
+
+      const stop = perfMonitorStop
+
+      perfMonitorStop = null
+
+      try { stop() } catch { /* best effort */ }
+
+    }
+
     function startPerfMonitor() {
+
+      if (perfMonitorStop) return
 
       if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return
 
@@ -5552,7 +5615,7 @@ window.addEventListener('resize', () => {
 
         frames = 0
 
-        last = 0
+        last = performance.now()
 
         prevFrameAt = 0
 
@@ -5564,7 +5627,7 @@ window.addEventListener('resize', () => {
 
       // 窗口重新可见」时把采样重新拉起来。
 
-      setInterval(ensureSampling, 1000)
+      const samplingTimer = setInterval(ensureSampling, 1000)
 
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
 
@@ -5576,17 +5639,19 @@ window.addEventListener('resize', () => {
 
       // 浮层是按需插入的，挂个观察者把它们记下来。
 
-      startFloatingWatch()
+      const floatingObserver = startFloatingWatch()
 
       // 加载 4 秒后补一份诊断：即使没有长帧、没有流式，也能拿到「谁还在模糊」的清单。
 
-      setTimeout(() => {
+      const diagTimer = setTimeout(() => {
 
-        if (probeBlurList === null) probeSend()
+        if (featureOn('perf') && probeBlurList === null) probeSend()
 
       }, 4000)
 
-      setInterval(() => {
+      const statsTimer = setInterval(() => {
+
+        if (!featureOn('perf')) return
 
         let rows = 0
 
@@ -5661,6 +5726,38 @@ window.addEventListener('resize', () => {
         applyPerfMode()
 
       }, 2000)
+
+      perfMonitorStop = () => {
+
+        clearInterval(samplingTimer)
+
+        clearInterval(statsTimer)
+
+        clearTimeout(diagTimer)
+
+        if (floatingObserver && typeof floatingObserver.disconnect === 'function') floatingObserver.disconnect()
+
+        if (floatingTimer) {
+
+          clearTimeout(floatingTimer)
+
+          floatingTimer = 0
+
+        }
+
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+
+          document.removeEventListener('visibilitychange', ensureSampling)
+
+        }
+
+        if (rafId) cancelAnimationFrame(rafId)
+
+        rafId = 0
+
+        sampling = false
+
+      }
 
     }
 
@@ -6633,6 +6730,8 @@ window.addEventListener('resize', () => {
 
           wall: look.wall,
 
+          wallDynamic: look.wallDynamic,
+
           preference: look.preference,
 
           fontStep: look.fontStep,
@@ -6889,56 +6988,54 @@ function sampleWallEdgeColor() {
 
       if (!look.enabled || !isGlassSkin()) return
 
-      const key = `${look.squareWindow}:${look.edgeGlass ? 1 : 0}`
+      // 把影响边框颜色的设置都算进 key。以前只算直角/留边，换了壁纸也不重发，
+      // 边框色停在旧值；而且服务端 watcher 只维持 600 秒，没人续期。
+      const edgeColor = sampleWallEdgeColor()
+      const key = [
+        look.squareWindow,
+        look.edgeGlass ? 1 : 0,
+        edgeColor,
+        look.brand || '',
+        look.palette || '',
+        look.wall && look.wall.mode || '',
+        look.wall && look.wall.src || '',
+        (Array.isArray(look.wallColors) ? look.wallColors : []).join(','),
+      ].join(':')
 
       if (!force && appliedWindowChrome === key) return
 
       appliedWindowChrome = key
 
       // 每次都传 watch，不只在第一次传。
-      // 原来用 windowChromeWatched 做了「只传一次」的限制，watcher 20 秒退出后
-      // 就没人维持边框色了 —— 表现就是点一下窗口内，边框立刻散掉。
       const wantWatch = true
 
       wireWindowChromeReapply()
 
-      // 采样壁纸层边缘的实际颜色，交给后端当窗口边框色。
-      // 拿不到就传空字符串，后端退回默认值。
-      const edgeColor = sampleWallEdgeColor()
-
-
       fetch(`${API}/window-corners`, {
-
         method: 'POST',
-
         headers: { 'content-type': 'application/json' },
-
-
         body: JSON.stringify({
-
           square: look.squareWindow,
-
           borderless: look.edgeGlass === true,
-
           // 600 秒（10 分钟）。窗口一重绘边框就被系统覆盖，得有人一直维持；
           // 换壁纸、改设置时都会重新调用这里，等于不断续期。
           watch: 600,
-      edgeColor,
-
-
+          edgeColor,
         }),
-
       })
-
         .then((response) => response.json())
-
         .then((body) => {
-
-          if (!body || body.ok !== true) appliedWindowChrome = null
-
-
+          if (!body || body.ok !== true) {
+            appliedWindowChrome = null
+            return
+          }
+          // 服务端 watcher 600 秒后退出；在到期前重发一次，一直续着。
+          if (windowChromeTimer) clearTimeout(windowChromeTimer)
+          windowChromeTimer = setTimeout(() => {
+            windowChromeTimer = 0
+            if (look.enabled && isGlassSkin()) applyWindowCorners(true)
+          }, 4 * 60 * 1000)
         })
-
         .catch(() => { appliedWindowChrome = null })
 
     }
@@ -7137,6 +7234,12 @@ function applyLook() {
 
         delete root.dataset.dshSkin
 
+        delete root.dataset.dshWall
+
+        delete root.dataset.dshWallImage
+
+        delete root.dataset.dshWallVideo
+
         root.style.removeProperty('--dsh-solid-alpha')
 
         applyGrainImage()
@@ -7262,6 +7365,9 @@ function applyLook() {
       } else {
 
         clearGlassLayer()
+
+        // clearGlassLayer 会清掉 dshSkin；原生皮肤也需要这个标记来涂实根层。
+        if (root) root.dataset.dshSkin = look.skin
 
       }
 
@@ -7679,6 +7785,17 @@ function applyLook() {
 
     }
 
+    function replaceIgnoreMap(value) {
+      for (const key of Object.keys(ignoreMap)) delete ignoreMap[key]
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [key, version] of Object.entries(value)) {
+          if (typeof version === 'string' && version) ignoreMap[key] = version
+        }
+      }
+    }
+
+    const isIgnoredRow = (row) => Boolean(row && ignoreMap[row.name] === row.latest)
+
     function readIgnore() {
 
       try {
@@ -7705,9 +7822,26 @@ function applyLook() {
 
       }
 
+      // The host file is the shared source: it is what the timer and the automatic
+      // updater read. The localStorage copy above is only a fast first paint.
+      void fetch(`${API}/ignore`, { cache: 'no-store' })
+        .then((response) => response.json())
+        .then((body) => {
+          if (!body || body.ok !== true || !body.ignored) return
+          replaceIgnoreMap(body.ignored)
+          ignoreUpdate()
+        })
+        .catch(() => {})
+
     }
 
-    function saveIgnore() {
+    async function setIgnore(name, version) {
+
+      const previous = ignoreMap[name]
+
+      if (version) ignoreMap[name] = version
+
+      else delete ignoreMap[name]
 
       try {
 
@@ -7715,19 +7849,34 @@ function applyLook() {
 
       } catch {
 
-        /* storage unavailable */
+        /* storage unavailable: the host copy below is authoritative */
 
       }
 
-    }
+      ignoreUpdate()
 
-    function setIgnore(name, version) {
+      try {
 
-      if (version) ignoreMap[name] = version
+        const response = await fetch(`${API}/ignore`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name, version: version || null }),
+        })
+        const body = await response.json().catch(() => null)
+        if (!response.ok || !body || body.ok !== true) {
+          throw new Error((body && body.error) || `HTTP ${response.status}`)
+        }
+        replaceIgnoreMap(body.ignored)
 
-      else delete ignoreMap[name]
+      } catch (error) {
 
-      saveIgnore()
+        if (previous) ignoreMap[name] = previous
+
+        else delete ignoreMap[name]
+
+        try { console.warn('[dsh-concierge] 忽略版本保存失败：', error) } catch {}
+
+      }
 
       ignoreUpdate()
 
@@ -7735,65 +7884,80 @@ function applyLook() {
 
     // Common plugin-manager error codes, translated into what to do about them.
 
-    function diagnose(code) {
-
+    function diagnose(code, lang) {
       if (!code) return null
-
-      const map = {
-
+      const english = String(lang || '').toLowerCase().startsWith('en')
+      const map = english ? {
+        'invalid-spec': 'Invalid address: use owner/repo for Git, or the package name / name@version for npm',
+        'already-installed': 'This plugin is already installed',
+        'incompatible-version': 'Incompatible with this DSH version; pick a compatible version',
+        pendingBuilds: 'Build scripts need approval: click "Allow" on the Plugins page and try again',
+        'not-removable': 'This plugin cannot be removed (bundled with DSH or protected)',
+        'bundle-in-use': 'The plugin is in use; restart the app and try again',
+        'not-bundle': 'This package is not a DSH plugin (missing dsh.bundle)',
+        'stale-approval': 'The approval has expired; click once more',
+        'unsupported-platform': 'This platform is not supported',
+        'management-required': 'This plugin is managed externally and cannot be changed here',
+      } : {
         'invalid-spec': '地址格式不对：Git 用 owner/repo，npm 用 包名 或 包名@版本',
-
         'already-installed': '这个插件已经装过了',
-
         'incompatible-version': '与当前 DSH 版本不兼容，换一个兼容版本',
-
         pendingBuilds: '需要批准构建脚本：去插件页点「允许」再重试',
-
         'not-removable': '这个插件不能卸载（随 DSH 提供或受保护）',
-
         'bundle-in-use': '插件正在使用中，重启应用后再试',
-
         'not-bundle': '这个包不是 DSH 插件（缺少 dsh.bundle 声明）',
-
         'stale-approval': '授权已过期，再点一次即可',
-
         'unsupported-platform': '不支持当前平台',
-
         'management-required': '这个插件由外部管理，不能在这里改',
-
       }
-
       const known = map[code]
       if (known) return known
       // 认不出的错误码，再按文本特征认一遍常见情况。
-      // pnpm 的原始输出是一大段英文，直接显示给用户看不懂。
       const text = String(code)
       if (/ERR_PNPM_FETCH_404|404 Not Found|is not in the npm registry/i.test(text)) {
-        return 'npm 上没有这个包。检查包名是否写对（注意有没有多余的横线），或者换成 GitHub 地址安装。'
+        return english
+          ? 'No such package on npm. Check the name (extra dashes?) or install from a GitHub URL.'
+          : 'npm 上没有这个包。检查包名是否写对（注意有没有多余的横线），或者换成 GitHub 地址安装。'
       }
       if (/ERR_PNPM_FETCH_401|ERR_PNPM_FETCH_403|401 Unauthorized|403 Forbidden/i.test(text)) {
-        return '没有权限下载这个包。如果是私有包，先在插件页配置 GitHub Token。'
+        return english
+          ? 'No permission to download this package. For a private package, configure a GitHub token on the Plugins page first.'
+          : '没有权限下载这个包。如果是私有包，先在插件页配置 GitHub Token。'
       }
       if (/ERR_PNPM_NO_MATCHING_VERSION|No matching version/i.test(text)) {
-        return '这个包没有你要的版本。换一个版本号，或者不写版本号装最新版。'
+        return english
+          ? 'No such version. Try another version or omit the version to install the latest.'
+          : '这个包没有你要的版本。换一个版本号，或者不写版本号装最新版。'
       }
       if (/ERR_PNPM_PEER_DEP_ISSUES|unmet peer/i.test(text)) {
-        return '这个插件依赖的其它包版本对不上，装上可能出问题。建议换一个兼容版本。'
+        return english
+          ? 'Peer dependency versions do not match; it may break. Pick a compatible version.'
+          : '这个插件依赖的其它包版本对不上，装上可能出问题。建议换一个兼容版本。'
       }
       if (/ERR_PNPM_NETWORK|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/i.test(text)) {
-        return '网络连不上 npm 源。检查网络，或者稍后重试。'
+        return english
+          ? 'Cannot reach the npm registry. Check the network or try again later.'
+          : '网络连不上 npm 源。检查网络，或者稍后重试。'
       }
       if (/ERR_PNPM_TARBALL_INTEGRITY|integrity check/i.test(text)) {
-        return '下载的文件校验不通过，可能是网络传输出错。重试一次。'
+        return english
+          ? 'Downloaded file failed its integrity check. Try again.'
+          : '下载的文件校验不通过，可能是网络传输出错。重试一次。'
       }
       if (/ERR_PNPM_UNEXPECTED_STORE|store.*corrupt/i.test(text)) {
-        return '本地包缓存坏了。清一下缓存再重试。'
+        return english
+          ? 'The local package cache is corrupt. Clear the cache and try again.'
+          : '本地包缓存坏了。清一下缓存再重试。'
       }
       if (/approve-builds|build scripts/i.test(text)) {
-        return '这个插件需要执行构建脚本，pnpm 默认拦截。到插件页点「允许构建脚本并重试」。'
+        return english
+          ? 'This plugin needs build scripts, which pnpm blocks by default. On the Plugins page choose "Allow build scripts and retry".'
+          : '这个插件需要执行构建脚本，pnpm 默认拦截。到插件页点「允许构建脚本并重试」。'
       }
       if (/No authorization header/i.test(text)) {
-        return '缺少授权信息。如果是私有包，先在插件页配置 GitHub Token。'
+        return english
+          ? 'Missing authorization. For a private package, configure a GitHub token on the Plugins page first.'
+          : '缺少授权信息。如果是私有包，先在插件页配置 GitHub Token。'
       }
       return null
 
@@ -7860,6 +8024,9 @@ function applyLook() {
           const updatable = Number(body.summary.updatable) || 0
 
           if (updatable <= 0) return
+
+          const currentBanner = bannerStore.get()
+          if (currentBanner && currentBanner.kind && currentBanner.kind !== 'update') return
 
           if (Date.now() - lastNotice < 60 * 60 * 1000) return
 
@@ -8079,7 +8246,7 @@ function applyLook() {
 
       boostWaiting: '等待 UAC 确认…',
 
-      boostTimeout: '没等到提权结果：UAC 可能被取消，或系统不允许弹窗。可以双击 E:\\全局\\fix_startup_speed.cmd 手动执行。',
+      boostTimeout: '没等到提权结果：UAC 可能被取消，或系统不允许弹窗。可以稍后重试，或手动把应用目录、~/.dsh 和插件目录加入 Windows Defender 排除项。',
 
       perfTitle: '聊天性能',
 
@@ -8130,8 +8297,11 @@ function applyLook() {
       perfRefreshAuto: '自动识别',
 
       pendingDisabled: '上次启动时有 {count} 个插件加载失败被禁用：{names}',
+      pendingFailed: '上次启动时有 {count} 个插件加载失败：{names}',
 
       enableAll: '全部启用',
+      enableAllFailed: '启用失败：{error}',
+      enableAllRestart: '已全部启用，重启应用后生效',
 
       safetyTitle: '安全',
 
@@ -8585,6 +8755,7 @@ function applyLook() {
       kbSave: "保存并重新切块",
       kbSaving: "保存中…",
       kbSavedReindex: "已保存，重新切成 {n} 块；索引要重建一次才会生效",
+      kbSavedIndexed: "已保存，重新切成 {n} 块，并已更新索引",
       idxClear: "清空索引",
       idxClearing: "清空中…",
       idxClearTitle: "清空索引？",
@@ -8597,6 +8768,9 @@ function applyLook() {
       autoMemoryRunNow: "立即整理一次",
       autoMemoryRunning: "整理中…",
       autoMemoryRan: "已整理 {n} 个会话",
+      autoMemoryRunFailed: "整理失败（{n} 个会话）",
+      tabCrashedTitle: "这个页面出错了",
+      tabCrashedBody: "可以尝试刷新界面或重启应用；仍然出错就截图反馈。",
       injectTitle: "注入预览",
       injectHint: "每轮真正会拼进系统提示词的文本，以及它占了多少预算。",
       injectRatio: "占 {pct}%",
@@ -8675,6 +8849,8 @@ function applyLook() {
       searchAction: '检索',
       searchSearching: '检索中…',
       searchNoHits: '没有命中',
+      searchKeywordFallback: '本次是关键词匹配',
+      searchNeedsRebuild: '索引与当前 embedding 配置不一致，需要重建索引',
       searchScore: '相似度 {score}',
 
       tabPerf: '性能',
@@ -9041,8 +9217,11 @@ function applyLook() {
       perfRefreshAuto: 'Auto detect',
 
       pendingDisabled: '{count} plugin(s) failed to load after the last start and were disabled: {names}',
+      pendingFailed: '{count} plugin(s) failed to load after the last start: {names}',
 
       enableAll: 'Enable all',
+      enableAllFailed: 'Could not enable: {error}',
+      enableAllRestart: 'All enabled; restart the app to apply',
 
       safetyTitle: 'Safety',
 
@@ -9377,7 +9556,7 @@ function applyLook() {
       autoMemoryPickModel: 'Model',
       autoMemoryPickPlaceholder: '— none selected —',
       autoMemoryModelHint: "Only models already connected in DSH are listed. To add another service, configure it in the DSH model settings — it then appears here automatically.",
-      autoMemoryNoModels: 'No models were listed. Configure a service in the Index card above, or switch to your own endpoint.',
+      autoMemoryNoModels: 'No models were listed. First configure a chat-capable model in DSH model settings.',
       autoMemoryDiag: 'Why it is empty:',
       autoMemoryRetryModels: 'Read again',
       autoMemoryBaseUrl: 'Endpoint',
@@ -9496,6 +9675,7 @@ function applyLook() {
       kbSave: "Save and re-chunk",
       kbSaving: "Saving…",
       kbSavedReindex: "Saved, re-chunked into {n} chunks; rebuild the index for it to take effect",
+      kbSavedIndexed: "Saved, re-chunked into {n} chunks; the index is up to date",
       idxClear: "Clear index",
       idxClearing: "Clearing…",
       idxClearTitle: "Clear the index?",
@@ -9508,6 +9688,9 @@ function applyLook() {
       autoMemoryRunNow: "Digest now",
       autoMemoryRunning: "Digesting…",
       autoMemoryRan: "Digested {n} sessions",
+      autoMemoryRunFailed: "Digest failed ({n} sessions)",
+      tabCrashedTitle: "This page crashed",
+      tabCrashedBody: "Try reloading the UI or restarting the app; if it still fails, send a screenshot.",
       injectTitle: "Injection preview",
       injectHint: "The text that actually gets merged into the system prompt each turn, and how much budget it uses.",
       injectRatio: "{pct}% of budget",
@@ -9586,6 +9769,8 @@ function applyLook() {
       searchAction: 'Search',
       searchSearching: 'Searching…',
       searchNoHits: 'No matches',
+      searchKeywordFallback: 'This search used keyword matching',
+      searchNeedsRebuild: 'The index does not match the current embedding config; rebuild it',
       searchScore: 'Score {score}',
 
       tabPerf: 'Performance',
@@ -11101,6 +11286,12 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
   padding: 9px 12px;
 }
 
+/* textarea 的高度由 rows 决定；上面那条 height: var(--uc-h-md) 是给单行控件的。 */
+.uc-field textarea {
+  height: auto;
+  min-height: var(--uc-h-md);
+}
+
 /* select 用 32px 高 + 上下 0 内边距，文字才不会被裁；右侧留出箭头的位置。 */
 .uc-field select {
   padding: 0 30px 0 12px;
@@ -12450,7 +12641,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
     /* 提示词面板包一层错误边界：它里面有很多请求和状态，
      * 任何一处抛错都不该拖垮整个维护中心。 */
     function PromptsPanel(props) {
-      return h(TabBoundary, { tab: 'prompts' }, h(PromptsPanelInner, props))
+      return h(TabBoundary, { tab: 'prompts', t: props.t }, h(PromptsPanelInner, props))
     }
     function PromptsPanelInner(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -12496,6 +12687,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
       const [searchBusy, setSearchBusy] = React.useState(false)
       const [searchHits, setSearchHits] = React.useState(null)
       const [searchError, setSearchError] = React.useState(null)
+      const [searchNotice, setSearchNotice] = React.useState('')
 
       // 删除确认（提示词 / 记忆 / 文档共用一张弹层）
       const [confirm, setConfirm] = React.useState(null)
@@ -12726,8 +12918,8 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         try {
           await promptsApi('/auto-memory/save', { enabled: next })
           await loadAutoMemory()
-        } catch {
-          /* 失败就保持原样，下次刷新会显示真实状态 */
+        } catch (error) {
+          setTimingNotice({ kind: 'err', text: promptsErrorText(error) })
         } finally {
           setAutoBusy(false)
         }
@@ -12988,9 +13180,17 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         if (!query || searchBusy) return
         setSearchBusy(true)
         setSearchError(null)
+        setSearchNotice('')
         try {
           const body = await promptsApi('/search', { query, k: 8 })
           setSearchHits(Array.isArray(body.hits) ? body.hits : [])
+          const notes = []
+          if (body.mode === 'keyword') {
+            notes.push(body.note || t('searchKeywordFallback'))
+            if (body.error) notes.push(body.error)
+          }
+          if (body.needsRebuild) notes.push(t('searchNeedsRebuild'))
+          setSearchNotice([...new Set(notes)].join(' · '))
         } catch (error) {
           setSearchHits(null)
           setSearchError(promptsErrorText(error))
@@ -13156,7 +13356,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         try {
           const body = await promptsApi('/kb/save', { id: kbView.id, title, text })
           const chunks = Number(body && body.item && body.item.chunks) || 0
-          setKbViewNotice({ kind: 'ok', text: t('kbSavedReindex', { n: chunks }) })
+          setKbViewNotice({ kind: 'ok', text: t(body && body.needsReindex === false ? 'kbSavedIndexed' : 'kbSavedReindex', { n: chunks }) })
           await loadKb()
           await loadIndex()
           // 保存后重新拉一遍：分块和字数都变了，界面上要立刻反映出来。
@@ -13199,9 +13399,14 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         setAutoBusy(true)
         setTimingNotice(null)
         try {
-          await promptsApi('/auto-memory/save', {
+          const body = await promptsApi('/auto-memory/save', {
             idleMinutes: Number(timingDraft.idleMinutes),
             maxTurns: Number(timingDraft.maxTurns),
+          })
+          // 服务端会 clamp：把保存后的真实值写回输入框，别让人以为 9999 分钟存进去了。
+          setTimingDraft({
+            idleMinutes: Number(body.idleMinutes) || 30,
+            maxTurns: Number(body.maxTurns) || 40,
           })
           setTimingNotice({ kind: 'ok', text: t('autoMemorySaved') })
           await loadAutoMemory()
@@ -13219,7 +13424,13 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         try {
           const body = await promptsApi('/auto-memory/run', {})
           const ran = Number(body && body.ran) || 0
-          if (!ran) {
+          const failedCount = Number(body && body.failed) || 0
+          const results = Array.isArray(body && body.results) ? body.results : []
+          const firstFailure = results.find((item) => item && item.ok === false)
+          if (failedCount > 0) {
+            const detail = firstFailure && firstFailure.error ? '：' + firstFailure.error : ''
+            setTimingNotice({ kind: 'err', text: t('autoMemoryRunFailed', { n: failedCount }) + detail })
+          } else if (!ran) {
             const note = body && typeof body.note === 'string' ? body.note : ''
             setTimingNotice({ kind: 'err', text: note || t('autoMemoryNever') })
           } else {
@@ -13227,6 +13438,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
           }
           await loadAutoMemory()
           await loadKb()
+          await loadIndex()
         } catch (error) {
           setTimingNotice({ kind: 'err', text: promptsErrorText(error) })
         } finally {
@@ -13481,8 +13693,10 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 
       const renderAutoMemoryCard = () => {
         const state = autoMemory || {}
-        const ready = state.distillReady === true
-        const enabled = state.enabled !== false
+        // 还没读到时不能假装「已开启」：加载失败时用户点开关会误存成关闭。
+        const loaded = Boolean(autoMemory && autoMemory.ok !== false && typeof autoMemory.enabled === 'boolean')
+        const ready = loaded && state.distillReady === true
+        const enabled = loaded && state.enabled === true
         const draft = distillDraft || { viaLlm: true, provider: '', model: '', baseUrl: '', key: '', hasKey: false }
         const models = Array.isArray(distillModels) ? distillModels : []
 
@@ -13497,10 +13711,10 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
           selected: draft.provider === m.provider && draft.model === m.model,
         }, m.name))
 
-        return pcard('auto-memory', t('autoMemoryTitle'), h('span', { className: 'uc-chip' }, featureOff ? t('autoMemoryBlocked') : enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
+        return pcard('auto-memory', t('autoMemoryTitle'), h('span', { className: 'uc-chip' }, featureOff ? t('autoMemoryBlocked') : !loaded ? t('loading') : enabled ? t('autoMemoryOn') : t('autoMemoryOff')),
           h('p', { className: 'uc-note' }, t('autoMemoryHint', { n: state.idleMinutes || 30 })),
 
-          ready
+          !loaded || ready
             ? null
             : h('div', { className: 'uc-notice uc-notice-inline uc-notice-err' }, t('autoMemoryNoModel')),
 
@@ -13509,7 +13723,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
               h('input', {
                 type: 'checkbox',
                 checked: enabled,
-                disabled: autoBusy,
+                disabled: autoBusy || !loaded,
                 onChange: (ev) => toggleAutoMemory(ev.target.checked),
               }),
               h('span', null, t('autoMemoryToggle')),
@@ -13607,7 +13821,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
             h('button', {
               type: 'button',
               className: 'uc-btn',
-              disabled: autoBusy || !enabled,
+              disabled: autoBusy || !enabled || !ready,
               onClick: runAutoNow,
             }, autoBusy ? t('autoMemoryRunning') : t('autoMemoryRunNow')),
           ),
@@ -13982,6 +14196,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
               }, searchBusy ? t('searchSearching') : t('searchAction')),
             ),
             searchError ? noticeNode({ kind: 'err', text: searchError }, 'search-notice') : null,
+            searchNotice ? h('p', { className: 'uc-note uc-muted' }, searchNotice) : null,
             searchHits === null
               ? null
               : searchHits.length === 0
@@ -14293,12 +14508,13 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 
       render() {
         if (this.state.error) {
+          const t = typeof this.props.t === 'function' ? this.props.t : (key) => key
           return h('section', { className: 'uc-card' },
             h('div', { className: 'uc-card-head' },
-              h('div', { className: 'uc-card-title' }, '这个标签页出错了'),
+              h('div', { className: 'uc-card-title' }, t('tabCrashedTitle')),
             ),
             h('p', { className: 'uc-note' },
-              '其他标签页不受影响，可以切过去继续用。',
+              t('tabCrashedBody'),
             ),
             h('pre', {
               className: 'uc-note',
@@ -15423,7 +15639,7 @@ function NpmInstallCard(props) {
                                 className: 'uc-btn uc-btn-ghost',
                                 disabled: restarting,
                                 onClick: restartNow,
-                              }, restarting ? t('restarting') : t('restartNow'))
+                              }, restarting ? t('restartingApp') : t('restartApp'))
                             : null,
                         )
                       : null,
@@ -15787,7 +16003,7 @@ function SourcesCard(props) {
  * 模块级直接可用的：renderRow, ignoreMap, setIgnore。
  */
 function PluginsListCard(props) {
-  const { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion } = props
+  const { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion, isIgnoredRow } = props
   return (
               h('section', { className: 'uc-card' },
     
@@ -15863,7 +16079,7 @@ function PluginsListCard(props) {
     
                         groups.map((group) => {
     
-                          const hot = group.rows.filter((row) => row.updateAvailable).length
+                          const hot = group.rows.filter((row) => row.updateAvailable && !isIgnoredRow(row)).length
     
                           return h('div', { key: group.key, className: 'uc-group' },
     
@@ -15899,7 +16115,7 @@ function PluginsListCard(props) {
     
                                 onUninstall: uninstallRow,
     
-                                ignored: ignoreMap[row.name] === row.latest,
+                                ignored: isIgnoredRow(row),
     
                                 onIgnore: () => setIgnore(row.name, row.latest),
     
@@ -16007,7 +16223,7 @@ function SafeModeCard(props) {
  * 从 UpdateCenter 里抽出来的独立组件。
  */
 function UpdateSettingsCard(props) {
-  const { t, autoUpdate, toggleAutoUpdate, channelState, changeChannel } = props
+  const { t, autoUpdate, autoLoaded, toggleAutoUpdate, channelState, changeChannel } = props
   return (
               h('section', { className: 'uc-card' },
     
@@ -16019,7 +16235,7 @@ function UpdateSettingsCard(props) {
     
                   h('div', { className: 'uc-perf' },
     
-                    settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate, toggleAutoUpdate)),
+                    settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate === true, toggleAutoUpdate, autoLoaded === false)),
     
                     // 正式版 / 开发版官方设置里已经有了，这里只补它没有的那一个：
                     // 开 = 去内部测试版查，关 = 回到官方默认。同一件事不摆两个入口。
@@ -16137,7 +16353,7 @@ function MaintenanceCard(props) {
  * 从 UpdateCenter 里抽出来的独立组件。全量列表在「插件」页。
  */
 function PendingUpdatesCard(props) {
-  const { t, rows, updatable, active, busy, updateOne } = props
+  const { t, rows, updatable, active, busy, updateOne, isIgnoredRow } = props
   return (
               h('section', { className: 'uc-card' },
     
@@ -16151,7 +16367,7 @@ function PendingUpdatesCard(props) {
     
                   h('div', { className: 'uc-rows' },
     
-                    rows.filter((row) => row.updateAvailable).map((row) =>
+                    rows.filter((row) => row.updateAvailable && !isIgnoredRow(row)).map((row) =>
     
                       h('div', { key: row.name, className: 'uc-row' },
     
@@ -17206,7 +17422,7 @@ function UpdateHero(props) {
     
                       : null,
     
-                    appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && (app.packageUrl || app.downloadUrl))) && app.downloadUrl
+                    appNew && !appDismissed && (!DESKTOP_UPDATES || (app.channelOverride && (app.packageUrl || app.downloadUrl))) && (app.packageUrl || app.downloadUrl)
     
                       ? h('a', {
     
@@ -17534,45 +17750,21 @@ function ResetDialog(props) {
 
       }, [])
 
-      const [autoUpdate, setAutoUpdate] = React.useState(() => {
-
-        try {
-
-          return typeof localStorage === 'undefined' || localStorage.getItem('dsh-concierge:auto') !== '0'
-
-        } catch {
-
-          return true
-
-        }
-
-      })
-
-      // 把开关同步给宿主：自动安装现在由宿主的定时器执行，不依赖这个页面开着。
+      // 宿主保存的开关是唯一真相源；先读出来，再允许用户切换。
+      const [autoUpdate, setAutoUpdate] = React.useState(null)
 
       React.useEffect(() => {
-
-        try {
-
-          fetch(`${API}/auto`, {
-
-            method: 'POST',
-
-            headers: { 'content-type': 'application/json' },
-
-            body: JSON.stringify({ enabled: autoUpdate }),
-
-          }).catch(() => {})
-
-        } catch {
-
-          /* bridge unavailable */
-
-        }
-
-      }, [autoUpdate])
-
-      const autoKeyRef = React.useRef('')
+        let cancelled = false
+        fetch(`${API}/auto`, { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((body) => {
+            if (cancelled) return
+            if (body && body.ok !== false) setAutoUpdate(body.enabled === true)
+            else setAutoUpdate(false)
+          })
+          .catch(() => { if (!cancelled) setAutoUpdate(false) })
+        return () => { cancelled = true }
+      }, [])
 
       const announceRef = React.useRef((() => {
 
@@ -17855,11 +18047,14 @@ function ResetDialog(props) {
 
         const src = next && typeof next.src === 'string' ? next.src.trim() : wallDraft.trim()
 
-        const mode = next && typeof next.mode === 'string'
+        let mode = next && typeof next.mode === 'string'
           ? next.mode
           : (look.wall.mode === 'preset' ? 'image' : look.wall.mode)
 
-        look.wall = { mode, src }
+        // 手输路径只有 src，没有 sceneId；保留 scene 模式会让当次会话变成空白。
+        if (mode === 'scene' && !(next && next.sceneId)) mode = 'image'
+
+        look.wall = next && next.sceneId ? { mode, src, sceneId: next.sceneId } : { mode, src }
 
         // 不再在这里偷偷把 look.enabled 打开：外观开不开只由总开关决定。
         // 总开关关着时换背景，设置照样存下来，等打开总开关再生效。
@@ -18305,7 +18500,7 @@ function ResetDialog(props) {
 
         if (!data || lockRef.current || busy !== null) return
 
-        const pending = data.plugins.filter((row) => row.updateAvailable)
+        const pending = data.plugins.filter((row) => row.updateAvailable && !isIgnoredRow(row))
 
         if (pending.length === 0) return
 
@@ -18381,15 +18576,21 @@ function ResetDialog(props) {
 
       // Rollback only for npm-installed plugins, and only one update flow at a time.
 
+      const rollbackReqRef = React.useRef(0)
+
       const openRollback = React.useCallback(async (row) => {
 
         if (rollbackName === row.name) {
+
+          rollbackReqRef.current += 1
 
           setRollbackName(null)
 
           return
 
         }
+
+        const seq = ++rollbackReqRef.current
 
         setRollbackName(row.name)
 
@@ -18411,15 +18612,15 @@ function ResetDialog(props) {
 
           }
 
-          setRollbackData(body)
+          if (seq === rollbackReqRef.current) setRollbackData(body)
 
         } catch (error) {
 
-          setRollbackError(error && error.message ? error.message : String(error))
+          if (seq === rollbackReqRef.current) setRollbackError(error && error.message ? error.message : String(error))
 
         } finally {
 
-          setRollbackLoading(false)
+          if (seq === rollbackReqRef.current) setRollbackLoading(false)
 
         }
 
@@ -18546,39 +18747,40 @@ function ResetDialog(props) {
       }, [busy, load, t])
 
       const enablePending = React.useCallback(async () => {
-
-      if (enableBusy) return
-
-      setEnableBusy(true)
-
+        if (enableBusy) return
+        setEnableBusy(true)
+        setNotice(null)
         const names = data && data.pending && Array.isArray(data.pending.disabled) ? data.pending.disabled : []
-
-        for (const name of names) {
-
-          try {
-
-            await fetch(`${API}/toggle`, {
-
-              method: 'POST',
-
-              headers: { 'content-type': 'application/json' },
-
-              body: JSON.stringify({ name, enabled: true }),
-
-            })
-
-          } catch {
-
-            /* keep going */
-
+        const failed = []
+        let needsRestart = false
+        try {
+          for (const name of names) {
+            try {
+              const response = await fetch(`${API}/toggle`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ name, enabled: true }),
+              })
+              const body = await response.json().catch(() => null)
+              if (!response.ok || !body || body.ok !== true) {
+                failed.push(`${name}: ${(body && body.error) || `HTTP ${response.status}`}`)
+                continue
+              }
+              if (body.application === 'restart-required') needsRestart = true
+            } catch (error) {
+              failed.push(`${name}: ${(error && error.message) || String(error)}`)
+            }
           }
-
+          if (failed.length) {
+            setNotice({ kind: 'err', text: t('enableAllFailed', { error: failed.join('；') }), restart: needsRestart })
+          } else if (needsRestart) {
+            setNotice({ kind: 'ok', text: t('enableAllRestart'), restart: true })
+          }
+          await load(true)
+        } finally {
+          setEnableBusy(false)
         }
-
-        await load(true)
-
-      setEnableBusy(false)
-    }, [data, load, enableBusy])
+      }, [data, load, enableBusy, t])
 
       const addSource = React.useCallback(async () => {
 
@@ -18657,15 +18859,21 @@ function ResetDialog(props) {
       setRemovingSource('')
     }, [load, removingSource])
 
+      const guideReqRef = React.useRef(0)
+
       const loadGuide = React.useCallback(async (repo) => {
 
         if (guideRepo === repo) {
+
+          guideReqRef.current += 1
 
           setGuideRepo(null)
 
           return
 
         }
+
+        const seq = ++guideReqRef.current
 
         setGuideRepo(repo)
 
@@ -18679,15 +18887,15 @@ function ResetDialog(props) {
 
           const body = await response.json().catch(() => null)
 
-          setGuideData(body)
+          if (seq === guideReqRef.current) setGuideData(body)
 
         } catch (error) {
 
-          setGuideData({ ok: false, error: error && error.message ? error.message : String(error) })
+          if (seq === guideReqRef.current) setGuideData({ ok: false, error: error && error.message ? error.message : String(error) })
 
         } finally {
 
-          setGuideLoading(false)
+          if (seq === guideReqRef.current) setGuideLoading(false)
 
         }
 
@@ -18922,7 +19130,7 @@ function ResetDialog(props) {
 
           if (!response.ok || !body || body.ok === false) {
 
-            const hint = diagnose(body && body.error)
+            const hint = diagnose(body && body.error, active)
 
             setNpmNotice({ kind: 'err', text: hint || (body && body.error) || `HTTP ${response.status}` })
 
@@ -18972,7 +19180,7 @@ function ResetDialog(props) {
 
           if (!response.ok || !body || body.ok === false) {
 
-            const hint = diagnose(body && body.error)
+            const hint = diagnose(body && body.error, active)
 
             setNotice({ kind: 'err', text: hint || (body && body.error) || `HTTP ${response.status}` })
 
@@ -19109,26 +19317,25 @@ function ResetDialog(props) {
           setChannelState({ value: previous, busy: false, error: error && error.message ? error.message : String(error) })
         }
       }
-      const toggleAutoUpdate = () => {
-
+      const toggleAutoUpdate = async () => {
+        if (autoUpdate === null) return
         const next = !autoUpdate
-
         setAutoUpdate(next)
-
         try {
-
-          if (typeof localStorage !== 'undefined') {
-
-            localStorage.setItem('dsh-concierge:auto', next ? '1' : '0')
-
+          const response = await fetch(`${API}/auto`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: next }),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body || body.ok !== true) {
+            throw new Error((body && body.error) || `HTTP ${response.status}`)
           }
-
-        } catch {
-
-          /* storage unavailable: the switch still works for this session */
-
+          setAutoUpdate(body.enabled === true)
+        } catch (error) {
+          setAutoUpdate(!next)
+          setNotice({ kind: 'err', text: (error && error.message) || String(error) })
         }
-
       }
 
       const refreshDesktop = () => {
@@ -19146,24 +19353,6 @@ function ResetDialog(props) {
         }
 
       }
-
-      const autoKey = data
-
-        ? data.plugins.filter((row) => row.updateAvailable).map((row) => `${row.name}@${row.latest}`).join('|')
-
-        : ''
-
-      React.useEffect(() => {
-
-        if (!autoUpdate || !data || loading || busy !== null || lockRef.current) return
-
-        if (!autoKey || autoKey === autoKeyRef.current) return
-
-        autoKeyRef.current = autoKey
-
-        updateAll()
-
-      }, [autoUpdate, data, loading, busy, autoKey, updateAll])
 
       // A detected update is announced as the top banner, never as a popup.
 
@@ -19191,13 +19380,16 @@ function ResetDialog(props) {
 
         const appVersion = appNew && desktopState && desktopState.version ? desktopState.version : (data.app ? data.app.latest : null)
 
-        const pending = data.plugins.filter((row) => row.updateAvailable)
+        const pending = data.plugins.filter((row) => row.updateAvailable && !isIgnoredRow(row))
 
-        if (!appNew && (pending.length === 0 || autoUpdate)) return
+        if (!appNew && (pending.length === 0 || autoUpdate !== false)) return
 
         const key = `${appNew ? appVersion : ''}|${pending.map((row) => `${row.name}@${row.latest}`).join(',')}`
 
         if (announceRef.current === key) return
+
+        const currentBanner = bannerStore.get()
+        if (currentBanner && currentBanner.kind && currentBanner.kind !== 'update') return
 
         announceRef.current = key
 
@@ -19227,7 +19419,7 @@ function ResetDialog(props) {
 
           // 选了非官方通道（内部测试版）时，官方更新入口装不了那个包 —— 它只认
           // 自己的通道。这种情况下按钮改成打开下载页，让用户自己下。
-          action: appNew && data.app && data.app.channelOverride && data.app.downloadUrl
+          action: appNew && data.app && data.app.channelOverride && (data.app.packageUrl || data.app.downloadUrl)
 
             ? {
 
@@ -19259,7 +19451,7 @@ function ResetDialog(props) {
 
       const rows = data ? data.plugins : []
 
-      const updatable = rows.filter((row) => row.updateAvailable).length
+      const updatable = rows.filter((row) => row.updateAvailable && !isIgnoredRow(row)).length
 
       // 「关于」页折叠头部的摘要：「最近 3 版 · 展开全部 N 版」
 
@@ -19271,7 +19463,7 @@ function ResetDialog(props) {
 
       const needle = query.trim().toLowerCase()
 
-      const visible = (filter === 'updates' ? rows.filter((row) => row.updateAvailable) : rows)
+      const visible = (filter === 'updates' ? rows.filter((row) => row.updateAvailable && !isIgnoredRow(row)) : rows)
 
         .filter((row) => {
 
@@ -19364,13 +19556,20 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
       const TAB_ORDER = [...BASE_TABS, ...extTabs.map((entry) => entry.key)]
 
+      // 外部 key 可能带空格/点/中文；不能直接拼进 querySelector 或 id。
+      const tabDomId = (key) => 'uc-tab-' + String(key).replace(/[^A-Za-z0-9_-]/g, '_')
+
+      React.useEffect(() => {
+        if (!TAB_ORDER.includes(tab)) setTab('update')
+      }, [tab, extTabs.length])
+
       const tabButton = (key, label) => h('button', {
 
         type: 'button',
 
         className: 'uc-tab',
 
-        id: 'uc-tab-' + key,
+        id: tabDomId(key),
 
         role: 'tab',
 
@@ -19404,7 +19603,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           setTab(TAB_ORDER[next])
 
-          const el = host ? host.querySelector('#uc-tab-' + TAB_ORDER[next]) : null
+          const el = host ? document.getElementById(tabDomId(TAB_ORDER[next])) : null
 
           if (el) el.focus()
 
@@ -19531,6 +19730,22 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
+        data && data.pending && Array.isArray(data.pending.failed) && data.pending.failed.length > 0
+
+          ? h('div', { className: 'uc-notice uc-notice-err' },
+
+              h('span', null, t('pendingFailed', {
+
+                count: data.pending.failed.length,
+
+                names: data.pending.failed.join('、'),
+
+              })),
+
+            )
+
+          : null,
+
         notice
 
           ? h('div', { className: notice.kind === 'ok' ? 'uc-notice uc-notice-ok' : 'uc-notice uc-notice-err' },
@@ -19559,7 +19774,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        tab === 'update' && loadError && !data
+        loadError
 
           ? h('div', { className: 'uc-card' },
 
@@ -19580,7 +19795,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
         tab === 'update' ? h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }) : null,
         tab === 'update' ? h(StartupCard, { t, autostartState, toggleAutostart }) : null,
-        tab === 'update' ? h(UpdateSettingsCard, { t, autoUpdate, toggleAutoUpdate, channelState, changeChannel }) : null,
+        tab === 'update' ? h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel }) : null,
 
         tab === 'prompts' ? h(PromptsPanel, { t, locale: loc, settingRow, switchControl }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
 
@@ -19630,7 +19845,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         // 「更新」页只列有更新的那几行；全量列表在「插件」页。
 
-        data && tab === 'update' && updatable > 0 ? h(PendingUpdatesCard, { t, rows, updatable, active, busy, updateOne }) : null,
+        data && tab === 'update' && updatable > 0 ? h(PendingUpdatesCard, { t, rows, updatable, active, busy, updateOne, isIgnoredRow }) : null,
 
         tab === 'look'
 
@@ -19648,7 +19863,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         tab === 'look' ? h(LookPanel, { t, lookSnapshot, grainRef, colorRefs, transparencyRef, wallDraft, setWallDraft, applyWallDraft, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, applyWe, fmtBytes }) : null,
 
-        data && tab === 'plugins' ? h(PluginsListCard, { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion }) : null,
+        data && tab === 'plugins' ? h(PluginsListCard, { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion, isIgnoredRow }) : null,
 
         data && tab === 'plugins' ? h(SourcesCard, { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow }) : null,
 
@@ -19724,7 +19939,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
      * 注意：这是「最后一道防线」。单个标签页的错误边界（TabBoundary）
      * 会更早接住错误，不会走到这里。 */
     function SafeUpdateCenter(props) {
-      return h(TabBoundary, { tab: 'update-center' }, h(UpdateCenter, props))
+      return h(TabBoundary, { tab: 'update-center', t: props.t }, h(UpdateCenter, props))
     }
 
 
@@ -20419,6 +20634,8 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
       const [restarting, setRestarting] = React.useState(false)
 
+      const [restartError, setRestartError] = React.useState('')
+
       const wrapRef = React.useRef(null)
 
       const btnRef = React.useRef(null)
@@ -20509,9 +20726,27 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         setRestarting(true)
 
-        const result = await requestRestart()
+        setRestartError('')
 
-        if (!result.ok) setRestarting(false)
+        try {
+
+          const result = await requestRestart()
+
+          if (!result || result.ok !== true) {
+
+            setRestarting(false)
+
+            setRestartError(t('restartRefused', { reason: (result && result.error) || 'unknown' }))
+
+          }
+
+        } catch (error) {
+
+          setRestarting(false)
+
+          setRestartError(t('restartRefused', { reason: (error && error.message) || String(error) }))
+
+        }
 
       }
 
@@ -20629,8 +20864,6 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
                 onClick: () => {
 
-                  setOpen(false)
-
                   restart()
 
                 },
@@ -20664,6 +20897,12 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
                 ),
 
               ),
+
+              restartError
+
+                ? h('div', { role: 'alert', className: 'uc-help-hint', style: { padding: '2px 16px 10px', color: 'var(--dsw-alias-state-error-primary, #b42318)' } }, restartError)
+
+                : null,
 
             )
 
@@ -20714,8 +20953,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         applyOffscreen()
 
-        // 长任务观察器不再无条件启动：它归功能总开关「性能」管，见 applyFeatureState()。
-        startPerfMonitor()
+        // 性能监控（长任务、诊断、采样）归「性能」总开关管，由 applyFeatureState() 启停。
 
         installResizeShield()
 

@@ -501,14 +501,14 @@ async function handleAutoMemorySave(request, response) {
     const next = await updateAutoMemory((store) => {
       const next = { ...store }
 
-    if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
+      if (body && typeof body.enabled === 'boolean') next.enabled = body.enabled
 
-    // 静默阈值与每段轮数。范围由 clampNumber 兜住，页面上填离谱的值也不会
-    // 让定时器变成一个小时后才响或者 0 秒就响。
-    if (body && body.idleMinutes !== undefined) next.idleMinutes = clampNumber(body.idleMinutes, 1, 1440, readIdleMinutes(store))
-    if (body && body.maxTurns !== undefined) next.maxTurns = clampNumber(body.maxTurns, AUTO_MEMORY_MAX_TURNS_MIN, AUTO_MEMORY_MAX_TURNS_MAX, readMaxTurns(store))
+      // 静默阈值与每段轮数。范围由 clampNumber 兜住，页面上填离谱的值也不会
+      // 让定时器变成一个小时后才响或者 0 秒就响。
+      if (body && body.idleMinutes !== undefined) next.idleMinutes = clampNumber(body.idleMinutes, 1, 1440, readIdleMinutes(store))
+      if (body && body.maxTurns !== undefined) next.maxTurns = clampNumber(body.maxTurns, AUTO_MEMORY_MAX_TURNS_MIN, AUTO_MEMORY_MAX_TURNS_MAX, readMaxTurns(store))
 
-    // 蒸馏模型：只存 provider + model，两者都来自 DSH 已经连上的模型。
+      // 蒸馏模型：只存 provider + model，两者都来自 DSH 已经连上的模型。
       if (body && body.distill && typeof body.distill === 'object') {
         const own = body.distill
         const previous = store.distill && typeof store.distill === 'object' ? store.distill : {}
@@ -1017,6 +1017,8 @@ export function apply(ctx) {
     autoBusy: false,
     lastAuto: null,
     autoTimer: null,
+    // name -> { failures, nextAt }: 自动更新失败退避，成功一次即清掉。
+    autoFailures: new Map(),
   }
 
   // 自动更新的开关存在磁盘上：以前它只是页面里的一个 localStorage 标志，
@@ -1043,12 +1045,26 @@ export function apply(ctx) {
 
   // 宿主侧定时检查：不依赖任何页面开着。启动 90 秒后先跑一次（避开启动高峰），
   // 之后每 30 分钟一次。
+  const autoFailureList = (state) => Array.from(state.autoFailures.entries()).map(([name, row]) => ({
+    name,
+    failures: row.failures,
+    nextAt: row.nextAt,
+  }))
+
   const autoTick = async () => {
     if (!state.autoEnabled || state.autoBusy) return
     state.autoBusy = true
     try {
       const data = await getStatus(ctx, state, true)
-      const rows = (data.plugins || []).filter((row) => row.updateAvailable && !row.ignored)
+      const now = Date.now()
+      const restartPending = new Set(Array.isArray(data.pending && data.pending.names) ? data.pending.names : [])
+      const rows = (data.plugins || []).filter((row) => (
+        row.updateAvailable
+        && !row.ignored
+        && row.enabled !== false
+        && !restartPending.has(row.name)
+        && !(state.autoFailures.get(row.name) && state.autoFailures.get(row.name).nextAt > now)
+      ))
       if (!rows.length) return
       const results = []
       for (const row of rows) {
@@ -1062,9 +1078,19 @@ export function apply(ctx) {
         } finally {
           state.updating.delete(row.name)
         }
+        const ok = Boolean(result && result.ok)
+        if (ok) {
+          state.autoFailures.delete(row.name)
+        } else {
+          const prev = state.autoFailures.get(row.name)
+          const failures = (prev ? prev.failures : 0) + 1
+          // 1、2、4、8… 轮，最长 24 小时后再试；成功后清零。
+          const waitMs = Math.min(24 * 60 * 60 * 1000, 30 * 60 * 1000 * Math.pow(2, Math.min(failures - 1, 6)))
+          state.autoFailures.set(row.name, { failures, nextAt: Date.now() + waitMs })
+        }
         results.push({
           name: row.name,
-          ok: Boolean(result && result.ok),
+          ok,
           error: result && result.error ? String(result.error) : null,
         })
       }
@@ -1092,7 +1118,7 @@ export function apply(ctx) {
       path: `${ROUTE}/auto`,
       handler: withGuard(ctx, async (request, response) => {
         if (request.method === 'GET') {
-          return sendNodeJson(response, { ok: true, enabled: state.autoEnabled, lastAuto: state.lastAuto }, 200)
+          return sendNodeJson(response, { ok: true, enabled: state.autoEnabled, lastAuto: state.lastAuto, autoFailures: autoFailureList(state) }, 200)
         }
         if (request.method !== 'POST') {
           response.statusCode = 405
@@ -5428,6 +5454,8 @@ async function readPending() {
     return {
       disabled: Array.isArray(parsed.disabled) ? parsed.disabled : [],
       failed: Array.isArray(parsed.failed) ? parsed.failed : [],
+      // 更新成功、等重启才生效的插件（recordPending 写的就是 names）。
+      names: Array.isArray(parsed.names) ? parsed.names : [],
     }
   } catch {
     /* no pending record */
@@ -6044,9 +6072,10 @@ async function scan(ctx, state) {
     app,
     plugins,
     sources,
-    pending: { disabled: pending.disabled, failed: pending.failed },
+    pending: { disabled: pending.disabled, failed: pending.failed, names: pending.names },
     auto: state.autoEnabled,
     lastAuto: state.lastAuto,
+    autoFailures: autoFailureList(state),
     summary: {
       total: plugins.length,
       updatable,
@@ -6612,7 +6641,9 @@ async function updateOne(ctx, state, body) {
   }
   state.updating.add(name)
   try {
-    return await runUpdate(ctx, state, name)
+    const result = await runUpdate(ctx, state, name)
+    if (result && result.ok) state.autoFailures.delete(name)
+    return result
   } finally {
     state.updating.delete(name)
   }
@@ -8936,10 +8967,6 @@ function autoMemoryDefaults() {
 async function readAutoMemory() {
   const store = await readStore(AUTO_MEMORY_FILE, autoMemoryDefaults())
   return { ...autoMemoryDefaults(), ...(store && typeof store === 'object' ? store : {}) }
-}
-
-async function writeAutoMemory(value) {
-  await writeStore(AUTO_MEMORY_FILE, { ...autoMemoryDefaults(), ...(value || {}) })
 }
 
 // Single read-modify-write helper: long LLM calls must not write back an old full

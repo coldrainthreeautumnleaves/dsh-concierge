@@ -8588,20 +8588,6 @@ function applyLook() {
 
       maintenanceTitle: '刷新与重启',
 
-      aboutVersionLabel: '当前版本',
-
-      dangerTitle: '重置',
-
-      dangerResetHint: '把外观、性能与打字机设置恢复成默认值。已安装的插件不会被卸载。',
-
-      dangerResetAction: '恢复全部默认设置',
-
-      resetTitle: '恢复全部默认设置？',
-
-      resetBody: '以下设置将恢复默认：外观（主题、皮肤、颜色、字号、透明度、颗粒）、性能（全部渲染开关与刷新率上限）、打字机。已安装的插件和 GitHub Token 不会被删除。此操作不可撤销。',
-
-      resetConfirm: '恢复默认',
-
       tabPlugins: '插件',
 
       tabLook: '外观',
@@ -9508,20 +9494,6 @@ function applyLook() {
 
       maintenanceTitle: 'Reload and restart',
 
-      aboutVersionLabel: 'Current version',
-
-      dangerTitle: 'Reset',
-
-      dangerResetHint: 'Restore appearance, performance and typewriter settings to their defaults. Installed plugins are not removed.',
-
-      dangerResetAction: 'Restore all defaults',
-
-      resetTitle: 'Restore all defaults?',
-
-      resetBody: 'These settings will be reset: appearance (theme, skin, colours, font size, transparency, grain), performance (all rendering switches and the refresh cap) and the typewriter. Installed plugins and the GitHub token are not deleted. This cannot be undone.',
-
-      resetConfirm: 'Restore defaults',
-
       tabPlugins: 'Plugins',
 
       tabLook: 'Appearance',
@@ -10223,18 +10195,6 @@ function applyLook() {
 
 .uc-tab:active { background: transparent; }
 
-/* 强调按钮必须自己写清底和字。
-   之前这里只有 :hover 一条规则，基础态就落回 .uc-btn 的
-   surface-1 + label-primary —— 浅色主题下是浅底深字，配上品牌色底之后
-   变成「深底深字」，禁用态再叠一层 55% 透明，字直接看不见了。
-   底色和文字一起定义，才不会随主题撞色。 */
-.uc-btn-accent { background: var(--dsw-alias-state-business-primary, #4f46e5); color: #ffffff; border-color: transparent; box-shadow: 0 1px 2px rgba(16, 24, 40, .12); font-weight: 550; }
-
-/* 禁用态不用整体 opacity：那会连文字一起变淡。底色保持够深、只把文字
-   压到半透明 —— 「不能点」要看得出来，但不该变成看不清。 */
-.uc-btn-accent:disabled { opacity: 1; background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 40%, var(--dsw-alias-settings-card-fill)); color: rgba(255, 255, 255, .92); }
-
-.uc-btn-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 88%, #000); filter: none; }
 
 .uc-btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); padding: 8px; }
 
@@ -10676,14 +10636,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 @keyframes uc-progress-slide { 0% { left: -35%; } 100% { left: 100%; } }
 
-/* 页内标签页：官方是「下划线式」，不是胶囊分段条。
-
-   胶囊条会和设置面板自己的导航撞风格，下划线才是官方 section 页的做法。 */
-
-/* 页头、标签栏、内容之间原来全靠 root 的 12px gap，页头到标签栏太挤。
-   这里给标签栏单独加点上下留白，标题区才不贴着标签。 */
-.uc-tabs { display: flex; align-items: flex-end; gap: var(--uc-sp-5); width: 100%; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; border-bottom: var(--uc-hairline) solid var(--uc-sep); margin-top: 6px; margin-bottom: 4px; }
-
 /* 外部插件注册的标签页容器。内容完全由插件自己画，这里只管留白和宽度，
    不预设任何内部结构 —— 对方的 DOM 我们不该有意见。 */
 .uc-ext-tab { display: flex; flex-direction: column; gap: var(--uc-sp-3); min-width: 0; max-width: 100%; }
@@ -11060,16 +11012,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 
 .uc-we-card[data-playable="1"] .uc-we-badge { color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 76%, var(--dsw-alias-label-primary)); }
 
-.uc-danger-zone { margin-top: 36px; display: flex; flex-direction: column; gap: var(--uc-sp-2); padding: 16px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); border-radius: var(--uc-r-card); }
-
-.uc-danger-title { font-size: var(--uc-fs-lead); line-height: var(--uc-lh-lead); font-weight: 500; color: var(--dsw-alias-state-error-primary); }
-
-.uc-danger-hint { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
-
-.uc-btn-danger-outline { align-self: flex-start; margin-top: 4px; border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent); color: var(--dsw-alias-state-error-primary); }
-
-.uc-btn-danger-outline:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
-
 /* ---- 骨架屏：首次加载用等高骨架，不要空转圈 ---- */
 
 .uc-skeleton { display: flex; flex-direction: column; gap: var(--uc-sp-2); }
@@ -11211,61 +11153,6 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
   color: var(--dsw-alias-label-secondary);
 }
 
-/* 分段选择：两个互斥选项，选中的那个有明确的底色和边框。
- * 原生 radio 在这一堆卡片里几乎看不出区别，用户会以为两个都是普通文字。 */
-.uc-seg {
-  display: flex;
-  gap: 0;
-  border: 1px solid var(--dsw-alias-border-secondary);
-  border-radius: var(--uc-r-chip);
-  overflow: hidden;
-  width: fit-content;
-  max-width: 100%;
-}
-.uc-seg-item {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  /* 显式给色。不给的话会继承到面板里别处的深色，配合下面的深底就成黑块。 */
-  color: #1f2328;
-  font: inherit;
-  font-size: var(--uc-fs-small);
-  line-height: 1.4;
-  padding: 6px 14px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.uc-seg-item + .uc-seg-item {
-  border-left: 1px solid rgba(0, 0, 0, 0.12);
-}
-.uc-seg-item:hover {
-  background: rgba(0, 0, 0, 0.06);
-}
-/* 选中态：深底 + 白字。
- *
- * 这里用**固定色**而不是主题变量。主题里 label-primary 在玻璃皮肤下可能是
- * 深色、bg-base 也可能是深色，两个撞在一起就成了「黑底黑字」—— 上一版
- * 正是这么坏的。固定色在任何主题下都能读。 */
-.uc-seg-on,
-.uc-seg-on:hover {
-  background: #1f2328;
-  color: #ffffff;
-  font-weight: 600;
-}
-html[data-dsh-glass-scheme="dark"] .uc-seg-item {
-  color: #e6e8eb;
-}
-html[data-dsh-glass-scheme="dark"] .uc-seg-item + .uc-seg-item {
-  border-left-color: rgba(255, 255, 255, 0.18);
-}
-html[data-dsh-glass-scheme="dark"] .uc-seg-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-html[data-dsh-glass-scheme="dark"] .uc-seg-on,
-html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
-  background: #e6e8eb;
-  color: #1f2328;
-}
 .uc-field input,
 .uc-field textarea,
 .uc-field select {
@@ -11462,6 +11349,20 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
+.uc-root .uc-tabs {
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 22%, var(--uc-sep)),
+    0 3px 10px -6px color-mix(in srgb, var(--uc-brand) 38%, transparent);
+  background:
+    linear-gradient(90deg,
+      color-mix(in srgb, var(--uc-brand) 10%, var(--dsw-alias-settings-card-fill)) 0%,
+      color-mix(in srgb, #8b5cf6 6%, var(--dsw-alias-settings-card-fill)) 28%,
+      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 50%,
+      color-mix(in srgb, #8b5cf6 6%, var(--dsw-alias-settings-card-fill)) 72%,
+      color-mix(in srgb, var(--uc-brand) 10%, var(--dsw-alias-settings-card-fill)) 100%);
+}
+
 .uc-tabs::-webkit-scrollbar { display: none; }
 
 .uc-tab {
@@ -11550,15 +11451,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 .uc-icon-btn { width: 30px; border-radius: 9px; }
 .uc-btn-ghost { padding: 0 10px; }
 
-.uc-btn-accent {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--uc-brand) 86%, #ffffff) 0%, var(--uc-brand) 46%, color-mix(in srgb, var(--uc-brand) 84%, #000000) 100%);
-  border-color: transparent;
-  color: #ffffff;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .12), 0 8px 18px -10px color-mix(in srgb, var(--uc-brand) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .22);
-}
-.uc-btn-accent:hover:not(:disabled) { background: linear-gradient(135deg, color-mix(in srgb, var(--uc-brand) 78%, #ffffff) 0%, color-mix(in srgb, var(--uc-brand) 92%, #000000) 100%); border-color: transparent; filter: none; }
-.uc-btn-accent:disabled { background: color-mix(in srgb, var(--uc-brand) 38%, var(--dsw-alias-settings-card-fill)); color: rgba(255, 255, 255, .92); box-shadow: none; }
+
 
 .uc-chip { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; letter-spacing: .01em; }
 .uc-tag { height: 22px; padding: 0 9px; border-radius: 999px; font-weight: 600; }
@@ -11767,18 +11660,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
    排版美化 v3 —— 标签栏底色、按钮手感、折叠区交互
    ═══════════════════════════════════════════════════════════════════ */
 
-/* ── 标签栏：换成淡蓝紫渐变底，不再是灰条 ─────────────────── */
 
-.uc-tabs {
-  background:
-    linear-gradient(120deg,
-      color-mix(in srgb, var(--uc-brand) 12%, var(--dsw-alias-settings-card-fill)) 0%,
-      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 48%,
-      color-mix(in srgb, #8b5cf6 12%, var(--dsw-alias-settings-card-fill)) 100%);
-  box-shadow:
-    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 22%, var(--uc-sep)),
-    0 3px 10px -6px color-mix(in srgb, var(--uc-brand) 38%, transparent);
-}
 .uc-tab[data-active="true"] {
   box-shadow: 0 1px 2px rgba(15, 23, 42, .10), 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 16%, var(--dsw-alias-label-primary) 6%);
 }
@@ -11944,6 +11826,7 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
 }
 .uc-btn-accent:active:not(:disabled) { transform: translateY(0.5px); }
 .uc-btn-accent:disabled {
+  opacity: 1;
   background: color-mix(in srgb, var(--uc-brand) 38%, var(--dsw-alias-settings-card-fill));
   color: rgba(255, 255, 255, .92);
   box-shadow: none;
@@ -11963,18 +11846,6 @@ html[data-dsh-glass-scheme="dark"] .uc-seg-on:hover {
   box-shadow: 0 2px 4px rgba(15, 23, 42, .14), 0 10px 22px -10px color-mix(in srgb, var(--dsw-alias-state-error-primary) 70%, transparent);
 }
 .uc-btn-danger-solid:active:not(:disabled) { transform: translateY(0.5px); }
-
-.uc-btn-danger-outline {
-  background: transparent;
-  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent);
-  color: var(--dsw-alias-state-error-primary);
-  box-shadow: none;
-}
-.uc-btn-danger-outline:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, transparent);
-  box-shadow: none;
-}
 
 /* ═══════════════════════════════════════════════════════════════════
    折叠箭头与下拉箭头统一成线性 SVG，不再用 > / v / ⌄ 文本字符和渐变拼出来的箭头
@@ -12110,12 +11981,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 }
 
 /* 标签栏：回到中性的半透明底，跟所在面板的底色一致；选中胶囊仍抬一层 */
-.uc-root .uc-tabs {
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
-  box-shadow:
-    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent),
-    0 1px 2px rgba(15, 23, 42, .04);
-}
+
 
 .uc-root .uc-tab[data-active="true"] {
   background: var(--dsw-alias-settings-card-fill);
@@ -12143,16 +12009,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
   background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--uc-brand) 28%, transparent), transparent 66%);
 }
 
-.uc-root .uc-tabs {
-  background:
-    linear-gradient(120deg,
-      color-mix(in srgb, var(--uc-brand) 12%, var(--dsw-alias-settings-card-fill)) 0%,
-      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 48%,
-      color-mix(in srgb, #8b5cf6 12%, var(--dsw-alias-settings-card-fill)) 100%);
-  box-shadow:
-    inset 0 0 0 var(--uc-hairline) color-mix(in srgb, var(--uc-brand) 22%, var(--uc-sep)),
-    0 3px 10px -6px color-mix(in srgb, var(--uc-brand) 38%, transparent);
-}
+
 
 /* 内容卡片：顶部淡蓝、向下过渡到一点淡紫，最后回到卡片底 */
 .uc-root .uc-card {
@@ -12272,16 +12129,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
    2) 顶部柔光左右用同一种品牌蓝、同强度；中间只留一层很淡的紫，不再左紫右蓝一轻一重。
    ═══════════════════════════════════════════════════════════════════ */
 
-.uc-root .uc-tabs {
-  box-sizing: border-box;
-  background:
-    linear-gradient(90deg,
-      color-mix(in srgb, var(--uc-brand) 10%, var(--dsw-alias-settings-card-fill)) 0%,
-      color-mix(in srgb, #8b5cf6 6%, var(--dsw-alias-settings-card-fill)) 28%,
-      color-mix(in srgb, var(--dsw-alias-settings-card-fill) 96%, #ffffff 4%) 50%,
-      color-mix(in srgb, #8b5cf6 6%, var(--dsw-alias-settings-card-fill)) 72%,
-      color-mix(in srgb, var(--uc-brand) 10%, var(--dsw-alias-settings-card-fill)) 100%);
-}
+
 
 .uc-root .uc-head {
   background:
@@ -17545,80 +17393,6 @@ function UninstallDialog(props) {
 }
 
 
-/* 恢复默认设置弹窗 —— 确认对话框。
- *
- * 从 UpdateCenter 里抽出来的独立组件（65 行）。
- */
-function ResetDialog(props) {
-  const { t, resetOpen, setResetOpen, resetAllPrefs } = props
-  return (
-              h('div', {
-    
-                  className: 'uc-modal-mask',
-    
-                  onClick: (event) => {
-    
-                    if (event.target === event.currentTarget) setResetOpen(false)
-    
-                  },
-    
-                },
-    
-                  h('div', {
-    
-                    className: 'uc-modal',
-    
-                    role: 'alertdialog',
-    
-                    'aria-modal': 'true',
-    
-                    'aria-labelledby': 'uc-reset-title',
-    
-                    'aria-describedby': 'uc-reset-body',
-    
-                    onKeyDown: (event) => {
-    
-                      if (event.key === 'Escape') setResetOpen(false)
-    
-                    },
-    
-                  },
-    
-                    h('div', { className: 'uc-modal-title', id: 'uc-reset-title' }, t('resetTitle')),
-    
-                    h('div', { className: 'uc-modal-body', id: 'uc-reset-body' }, t('resetBody')),
-    
-                    h('div', { className: 'uc-modal-actions' },
-    
-                      h('button', {
-    
-                        type: 'button',
-    
-                        className: 'uc-btn',
-    
-                        onClick: () => setResetOpen(false),
-    
-                      }, t('cancel')),
-    
-                      h('button', {
-    
-                        type: 'button',
-    
-                        className: 'uc-btn uc-btn-danger-solid',
-    
-                        onClick: resetAllPrefs,
-    
-                      }, t('resetConfirm')),
-    
-                    ),
-    
-                  ),
-    
-                )
-  )
-}
-
-
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17684,47 +17458,6 @@ function ResetDialog(props) {
       // 行内「更多操作」展开的是哪一行（一次只开一行）
 
       const [extraOpen, setExtraOpen] = React.useState(null)
-
-      // 「恢复全部默认设置」的确认弹窗
-
-      const [resetOpen, setResetOpen] = React.useState(false)
-
-      const resetAllPrefs = () => {
-
-        try {
-
-          // 'dsh-concierge:perf' 是个从来没被写过的旧键，真正在用的是带 :v2 的那个；
-          // 只删旧键等于这个按钮一直没生效。两代键都删，外加只记手动开关的那份。
-          for (const key of [
-            'dsh-concierge:look',
-            'dsh-concierge:perf',
-            'dsh-concierge:perf:v2',
-            'dsh-concierge:perf:toggles:v1',
-            'dsh-concierge:typer',
-            'dsh-concierge:announced',
-          ]) {
-
-            localStorage.removeItem(key)
-
-          }
-
-        } catch {
-
-          /* 存储不可用时也要能继续重载 */
-
-        }
-
-        try {
-
-          window.location.reload()
-
-        } catch {
-
-          /* bridge 不可用就什么都不做 */
-
-        }
-
-      }
 
       // 确认弹窗打开时把焦点放到「取消」上：破坏性按钮不该是默认焦点
 
@@ -19919,10 +19652,6 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
         // 之前是原地两步（点一下变「确认卸载？」），既没说明后果，也没有取消路径。
 
         uninstallTarget ? h(UninstallDialog, { t, uninstallTarget, setUninstallTarget, cancelRef, busy, uninstallRow }) : null,
-
-        // 恢复全部默认设置：破坏性但可重建，说明里只列会被清掉的项
-
-        resetOpen ? h(ResetDialog, { t, resetOpen, setResetOpen, resetAllPrefs }) : null,
 
       )
 

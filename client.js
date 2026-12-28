@@ -4119,6 +4119,7 @@ window.addEventListener('resize', () => {
         installPerfCss()
         startLongTasks()
         startPerfMonitor()
+        installResizeShield()
       } else {
         removePerfCss()
         stopLongTasks()
@@ -4690,78 +4691,48 @@ window.addEventListener('resize', () => {
 
     }
 
+    let floatingObserver = null
+    let floatingWatchTimer = 0
+
+    function stopFloatingWatch() {
+      if (floatingWatchTimer) { clearTimeout(floatingWatchTimer); floatingWatchTimer = 0 }
+      if (floatingTimer) { clearTimeout(floatingTimer); floatingTimer = 0 }
+      pendingFloating = new Set()
+      if (floatingObserver && typeof floatingObserver.disconnect === 'function') floatingObserver.disconnect()
+      floatingObserver = null
+    }
+
     function startFloatingWatch() {
-
-      if (typeof MutationObserver !== 'function' || typeof document === 'undefined') return
-
+      if (floatingObserver) return floatingObserver
+      if (!featureOn('perf')) return null
+      if (typeof MutationObserver !== 'function' || typeof document === 'undefined') return null
       const observer = new MutationObserver((records) => {
-
-        if (!featureOn('perf')) {
-
-          observer.disconnect()
-
-          return
-
-        }
-
+        if (!featureOn('perf')) { stopFloatingWatch(); return }
         for (const record of records) {
-
           for (const node of record.addedNodes) {
-
             if (node.nodeType === 1) pendingFloating.add(node)
-
           }
-
         }
-
         if (!pendingFloating.size || floatingTimer) return
-
         floatingTimer = setTimeout(() => {
-
           floatingTimer = 0
-
           if (!featureOn('perf')) return
-
-          // 诊断够用就收工：这个观察者挂在 document.body 上、subtree: true，
-
-          // 每轮还要对最多 40 个节点各下钻 40 个后代 —— 一次最多 1640 次
-
-          // getComputedStyle + getBoundingClientRect，全是强制样式重算和强制布局。
-
-          // 记录封顶（20 条）之后再观察没有任何收益，只会一直偷帧。
-
-          if (floatingLog.length >= 20) {
-
-            observer.disconnect()
-
-            return
-
-          }
-
+          if (floatingLog.length >= 20) { stopFloatingWatch(); return }
           const nodes = [...pendingFloating].slice(0, 6)
-
           pendingFloating = new Set()
-
           for (const node of nodes) {
-
             noteFloating(node)
-
             const kids = node.querySelectorAll ? node.querySelectorAll('*') : []
-
             for (let i = 0; i < kids.length && i < 8; i++) noteFloating(kids[i])
-
           }
-
-          if (floatingLog.length >= 20) observer.disconnect()
-
+          if (floatingLog.length >= 20) stopFloatingWatch()
         }, 500)
-
       })
-
       observer.observe(document.body, { childList: true, subtree: true })
-
+      floatingObserver = observer
+      // 诊断只需要启动后的一小段窗口；到点主动断开，避免长期观察整页 DOM。
+      floatingWatchTimer = setTimeout(stopFloatingWatch, 15000)
       return observer
-
     }
 
     // 主窗口布局树：#root 往下两层，用来确认「外壳 + 内窗口」该挂在哪一层。
@@ -5293,6 +5264,10 @@ window.addEventListener('resize', () => {
 
     let resizeShieldTimer = 0
 
+    let resizeShieldObserver = null
+
+    let resizeShieldRetry = 0
+
     function installResizeShield() {
 
       if (resizeShieldInstalled || typeof ResizeObserver !== 'function') return
@@ -5309,7 +5284,7 @@ window.addEventListener('resize', () => {
 
         lastWidth = region.getBoundingClientRect().width
 
-        const observer = new ResizeObserver((entries) => {
+        resizeShieldObserver = new ResizeObserver((entries) => {
 
           if (!perf.resizeShield) return
 
@@ -5335,7 +5310,7 @@ window.addEventListener('resize', () => {
 
         })
 
-        observer.observe(region)
+        resizeShieldObserver.observe(region)
 
         return true
 
@@ -5343,9 +5318,15 @@ window.addEventListener('resize', () => {
 
       if (!attach()) {
 
-        const retry = setInterval(() => {
+        resizeShieldRetry = setInterval(() => {
 
-          if (attach()) clearInterval(retry)
+          if (attach()) {
+
+            clearInterval(resizeShieldRetry)
+
+            resizeShieldRetry = 0
+
+          }
 
         }, 2000)
 
@@ -5639,8 +5620,6 @@ window.addEventListener('resize', () => {
 
       // 浮层是按需插入的，挂个观察者把它们记下来。
 
-      const floatingObserver = startFloatingWatch()
-
       // 加载 4 秒后补一份诊断：即使没有长帧、没有流式，也能拿到「谁还在模糊」的清单。
 
       const diagTimer = setTimeout(() => {
@@ -5735,15 +5714,21 @@ window.addEventListener('resize', () => {
 
         clearTimeout(diagTimer)
 
-        if (floatingObserver && typeof floatingObserver.disconnect === 'function') floatingObserver.disconnect()
+        stopFloatingWatch()
 
-        if (floatingTimer) {
+        if (resizeShieldObserver && typeof resizeShieldObserver.disconnect === 'function') resizeShieldObserver.disconnect()
 
-          clearTimeout(floatingTimer)
+        resizeShieldObserver = null
 
-          floatingTimer = 0
+        if (resizeShieldRetry) {
+
+          clearInterval(resizeShieldRetry)
+
+          resizeShieldRetry = 0
 
         }
+
+        resizeShieldInstalled = false
 
         if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
 
@@ -5758,6 +5743,8 @@ window.addEventListener('resize', () => {
         sampling = false
 
       }
+
+      if (perfListeners.size > 0) startFloatingWatch()
 
     }
 
@@ -17987,7 +17974,15 @@ function UninstallDialog(props) {
 
         perfListeners.add(listener)
 
-        return () => perfListeners.delete(listener)
+        startFloatingWatch()
+
+        return () => {
+
+          perfListeners.delete(listener)
+
+          if (!perfListeners.size) stopFloatingWatch()
+
+        }
 
       }, [])
 
@@ -20683,8 +20678,6 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
         applyOffscreen()
 
         // 性能监控（长任务、诊断、采样）归「性能」总开关管，由 applyFeatureState() 启停。
-
-        installResizeShield()
 
 
 

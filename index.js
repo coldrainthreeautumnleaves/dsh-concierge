@@ -30,6 +30,7 @@
  * failure and restart reporting stay owned by the plugin manager.
  */
 import { spawn } from 'node:child_process'
+import { Worker } from 'node:worker_threads'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { createHash, randomUUID } from 'node:crypto'
@@ -4252,13 +4253,75 @@ async function weStillDrain() {
   weStillDraining = false
 }
 
+const WE_STILL_WORKER_CODE = [
+  "const { parentPort, workerData } = require('node:worker_threads')",
+  "import(workerData.moduleUrl).then((mod) => {",
+  "  try {",
+  "    const still = mod.weExtractMainStill(Buffer.from(workerData.data))",
+  "    parentPort.postMessage({",
+  "      ok: true,",
+  "      still: {",
+  "        mime: still.mime,",
+  "        bytes: still.bytes,",
+  "        width: still.width,",
+  "        height: still.height,",
+  "        texturePath: still.texturePath,",
+  "      },",
+  "    })",
+  "  } catch (error) {",
+  "    parentPort.postMessage({ ok: false, error: error && error.message ? error.message : String(error) })",
+  "  }",
+  "}).catch((error) => {",
+  "  parentPort.postMessage({ ok: false, error: error && error.message ? error.message : String(error) })",
+  "})",
+].join('\n')
+
+function weExtractMainStillOffThread(data) {
+  return new Promise((resolve, reject) => {
+    let worker = null
+    try {
+      const payload = new Uint8Array(data)
+      worker = new Worker(WE_STILL_WORKER_CODE, {
+        eval: true,
+        workerData: { moduleUrl: import.meta.url, data: payload.buffer },
+        transferList: [payload.buffer],
+      })
+    } catch (error) {
+      reject(error)
+      return
+    }
+    let settled = false
+    const finish = (error, still) => {
+      if (settled) return
+      settled = true
+      try { worker.terminate() } catch { /* already gone */ }
+      if (error) reject(error)
+      else resolve(still)
+    }
+    worker.once('message', (message) => {
+      if (message && message.ok) finish(null, message.still)
+      else finish(new Error(message && message.error ? message.error : 'WE still worker failed'))
+    })
+    worker.once('error', (error) => finish(error))
+    worker.once('exit', (code) => {
+      if (!settled) finish(new Error('WE still worker exited with code ' + code))
+    })
+  })
+}
+
 async function weStillBuild(id, dir) {
   const pkg = path.join(dir, 'scene.pkg')
   const info = await statOf(pkg).catch(() => null)
   if (!info || !info.isFile() || info.size <= 0) throw new Error('no scene.pkg')
   if (info.size > WE_STILL_MAX_PKG_BYTES) throw new Error('scene.pkg too big')
   const data = await readFile(pkg)
-  const still = weExtractMainStill(data)
+  let still
+  try {
+    still = await weExtractMainStillOffThread(data)
+  } catch {
+    // Worker 不可用时退回同步解码，功能不丢。
+    still = weExtractMainStill(data)
+  }
   await mkdir(WE_STILL_DIR, { recursive: true })
   const ext = still.mime === 'image/jpeg' ? '.jpg' : '.png'
   const target = path.join(WE_STILL_DIR, id + ext)
@@ -4523,7 +4586,9 @@ const WE_SCENE_FRAME_HTML = `<!doctype html>
       // 画布上真取几个像素。fps 说的是「渲染了多少帧」，取像素说的是
       // 「画面有没有变」—— 这两件事不一样，判断「不动」必须看后者。
       var pixels = null
-      try {
+      // readPixels 会同步 GPU 管线；诊断只在每 5 拍上报前采一次（5 秒），
+      // 其余拍只发轻量心跳，供宿主判断暂停/恢复。
+      if (beatTick % 5 === 0) try {
         var gl = canvas && canvas.getContext('webgl2')
         if (gl && canvas.width > 0) {
           var w = canvas.width

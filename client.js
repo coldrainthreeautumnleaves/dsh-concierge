@@ -39,15 +39,7 @@ window.__ModuleLoader__.load({
       return featuresReady === true && features[key] === true
     }
 
-    function featureUpdate(patch) {
-      let changed = false
-      for (const key of ['look', 'prompts', 'perf']) {
-        if (typeof patch[key] === 'boolean' && features[key] !== patch[key]) {
-          features[key] = patch[key]
-          changed = true
-        }
-      }
-      if (!changed) return
+    function notifyFeatureListeners() {
       for (const listener of [...featureListeners]) {
         try {
           listener()
@@ -57,6 +49,28 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function featureUpdate(patch) {
+      let changed = false
+      for (const key of ['look', 'prompts', 'perf']) {
+        if (typeof patch[key] === 'boolean' && features[key] !== patch[key]) {
+          features[key] = patch[key]
+          changed = true
+        }
+      }
+      if (changed) notifyFeatureListeners()
+      return changed
+    }
+
+    function useFeaturesReady() {
+      const [ready, setReady] = React.useState(featuresReady)
+      React.useEffect(() => {
+        const listener = () => setReady(featuresReady)
+        featureListeners.add(listener)
+        return () => featureListeners.delete(listener)
+      }, [])
+      return ready
+    }
+
     let featuresRetryTimer = 0
 
     async function loadFeatures(attempt = 0) {
@@ -64,8 +78,10 @@ window.__ModuleLoader__.load({
         const response = await fetch(`${API}/features`, { cache: 'no-store' })
         const body = await response.json().catch(() => null)
         if (!response.ok || !body || body.ok !== true) throw new Error('features unavailable')
+        const wasReady = featuresReady
         featuresReady = true
-        featureUpdate(body)
+        const changed = featureUpdate(body)
+        if (!wasReady && !changed) notifyFeatureListeners()
       } catch {
         // 读不到就保持全关（不偷偷开），但不能因为一次启动抖动整个会话都当关闭：
         // 过几秒自动重试几次，宿主起来后功能自己恢复。
@@ -86,8 +102,10 @@ window.__ModuleLoader__.load({
       if (!response.ok || !body || body.ok === false) {
         throw new Error(body && body.error ? body.error : `HTTP ${response.status}`)
       }
+      const wasReady = featuresReady
       featuresReady = true
-      featureUpdate(body)
+      const changed = featureUpdate(body)
+      if (!wasReady && !changed) notifyFeatureListeners()
       return body
     }
 
@@ -14392,12 +14410,24 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
       const [on, setOn] = React.useState(featureOn(featureKey))
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState('')
+      const ready = useFeaturesReady()
 
       React.useEffect(() => {
         const listener = () => setOn(featureOn(featureKey))
         featureListeners.add(listener)
         return () => featureListeners.delete(listener)
       }, [featureKey])
+
+      if (!ready) {
+        return h('section', { className: 'uc-card uc-feature-master', 'data-loading': '1' },
+          h('div', { className: 'uc-card-head' },
+            h('div', { className: 'uc-card-title' }, t('featureMasterTitle')),
+          ),
+          h('div', { className: 'uc-perf' },
+            h('p', { className: 'uc-note uc-muted' }, t('loading')),
+          ),
+        )
+      }
 
       const toggle = async () => {
         if (busy) return
@@ -14435,12 +14465,19 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
     function FeaturePage(props) {
       const { t, featureKey, children } = props
       const [on, setOn] = React.useState(featureOn(featureKey))
+      const ready = useFeaturesReady()
 
       React.useEffect(() => {
         const listener = () => setOn(featureOn(featureKey))
         featureListeners.add(listener)
         return () => featureListeners.delete(listener)
       }, [featureKey])
+
+      if (!ready) {
+        return h('div', { className: 'uc-stack uc-feature-page', 'data-loading': '1' },
+          h('p', { className: 'uc-note uc-muted' }, t('loading')),
+        )
+      }
 
       // 不要写 ...children：只传一个元素时 children 是那个元素本身（不是数组），
       // 展开就会抛「Spread syntax requires ...iterable[Symbol.iterator] to be a function」。
@@ -14459,6 +14496,8 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
       const { t, settingRow, switchControl } = props
 
       const [config, setConfig] = React.useState(null)
+
+      const [imageLoaded, setImageLoaded] = React.useState(false)
 
       const [draft, setDraft] = React.useState({ enabled: false, baseUrl: '', model: '', size: '', quality: 'auto', saveDir: '', key: '' })
 
@@ -14519,6 +14558,8 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 
           setNotice({ kind: 'err', text: promptsErrorText(error) })
 
+        } finally {
+          setImageLoaded(true)
         }
 
       }, [])
@@ -14773,11 +14814,11 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 
           h('div', { className: 'uc-perf' },
 
-            settingRow(t('imgEnabled'), t('imgEnabledHint'), switchControl(draft.enabled, () => {
-
-              setDraft((prev) => ({ ...prev, enabled: !prev.enabled }))
-
-            }, Boolean(busy))),
+            settingRow(t('imgEnabled'), t('imgEnabledHint'), imageLoaded
+              ? switchControl(draft.enabled, () => {
+                  setDraft((prev) => ({ ...prev, enabled: !prev.enabled }))
+                }, Boolean(busy))
+              : h('span', { className: 'uc-note uc-muted' }, t('loading'))),
 
           ),
 
@@ -15375,13 +15416,9 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         
                   h('div', { className: 'uc-perf' },
         
-                    settingRow(t('boostSwitch'), t('boostHint'), switchControl(
-        
-                      Boolean(boostState && boostState.enabled),
-        
-                      toggleBoost,
-        
-                    )),
+                    settingRow(t('boostSwitch'), t('boostHint'), boostLoaded
+                      ? switchControl(Boolean(boostState && boostState.enabled), toggleBoost)
+                      : h('span', { className: 'uc-note uc-muted' }, t('loading'))),
         
                     h('p', { className: 'uc-perf-hint' },
         
@@ -16043,10 +16080,9 @@ function SafeModeCard(props) {
                     h('div', { className: 'uc-card-title' }, t('safetyTitle')),
                   ),
                   h('div', { className: 'uc-perf' },
-                    settingRow(t('safeModeAuto'), t('safeModeAutoHint'), switchControl(
-                      Boolean(tokenState && tokenState.safeModeAuto),
-                      toggleSafeModeAuto,
-                    )),
+                    settingRow(t('safeModeAuto'), t('safeModeAutoHint'), tokenState
+                      ? switchControl(Boolean(tokenState.safeModeAuto), toggleSafeModeAuto)
+                      : h('span', { className: 'uc-note uc-muted' }, t('loading'))),
                   ),
                 )
   )
@@ -16070,19 +16106,19 @@ function UpdateSettingsCard(props) {
     
                   h('div', { className: 'uc-perf' },
     
-                    settingRow(t('auto'), t('autoHint'), switchControl(autoUpdate === true, toggleAutoUpdate, autoLoaded === false)),
+                    settingRow(t('auto'), t('autoHint'), autoLoaded === false
+                      ? h('span', { className: 'uc-note uc-muted' }, t('loading'))
+                      : switchControl(autoUpdate === true, toggleAutoUpdate, false)),
     
                     // 正式版 / 开发版官方设置里已经有了，这里只补它没有的那一个：
                     // 开 = 去内部测试版查，关 = 回到官方默认。同一件事不摆两个入口。
-                    settingRow(t('updateChannel'), t('updateChannelHint'), switchControl(
-    
-                      channelState.value === 'develop',
-    
-                      () => changeChannel(channelState.value === 'develop' ? 'auto' : 'develop'),
-    
-                      channelState.busy,
-    
-                    )),
+                    settingRow(t('updateChannel'), t('updateChannelHint'), channelState.loaded === false
+                      ? h('span', { className: 'uc-note uc-muted' }, t('loading'))
+                      : switchControl(
+                          channelState.value === 'develop',
+                          () => changeChannel(channelState.value === 'develop' ? 'auto' : 'develop'),
+                          channelState.busy,
+                        )),
     
                     channelState.error
     
@@ -16120,7 +16156,9 @@ function StartupCard(props) {
                     settingRow(
                       t('autostartTitle'),
                       supported ? t('autostartHint') : t('autostartUnsupported'),
-                      switchControl(Boolean(autostartState.enabled), toggleAutostart, disabled),
+                      autostartState.loaded === false
+                        ? h('span', { className: 'uc-note uc-muted' }, t('loading'))
+                        : switchControl(Boolean(autostartState.enabled), toggleAutostart, disabled),
                     ),
                     autostartState.error
                       ? h('p', { className: 'uc-note uc-note-warn', role: 'alert' }, autostartState.error)
@@ -17874,6 +17912,8 @@ function UninstallDialog(props) {
 
       const [boostState, setBoostState] = React.useState(null)
 
+      const [boostLoaded, setBoostLoaded] = React.useState(false)
+
       const [boostBusy, setBoostBusy] = React.useState(false)
 
       // Batch updates set busy to each row name in turn, so the batch button
@@ -17896,6 +17936,8 @@ function UninstallDialog(props) {
 
           /* ignore */
 
+        } finally {
+          setBoostLoaded(true)
         }
 
       }, [])
@@ -18967,7 +19009,7 @@ function UninstallDialog(props) {
       }, [restarting, t])
 
       // 开机自启动：后端读/写 Windows 当前用户的 Run 项。
-      const [autostartState, setAutostartState] = React.useState({ enabled: false, supported: true, busy: false, error: '' })
+      const [autostartState, setAutostartState] = React.useState({ enabled: false, supported: true, busy: false, error: '', loaded: false })
 
       React.useEffect(() => {
         let alive = true
@@ -18976,12 +19018,12 @@ function UninstallDialog(props) {
           .then((body) => {
             if (!alive || !body) return
             if (body.ok) {
-              setAutostartState((prev) => ({ ...prev, enabled: Boolean(body.enabled), supported: body.supported !== false }))
+              setAutostartState((prev) => ({ ...prev, enabled: Boolean(body.enabled), supported: body.supported !== false, loaded: true }))
             } else if (body.error) {
-              setAutostartState((prev) => ({ ...prev, error: body.error }))
+              setAutostartState((prev) => ({ ...prev, error: body.error, loaded: true }))
             }
           })
-          .catch(() => {})
+          .catch(() => { if (alive) setAutostartState((prev) => ({ ...prev, loaded: true })) })
         return () => {
           alive = false
         }
@@ -19008,17 +19050,20 @@ function UninstallDialog(props) {
       }
 
       // 更新通道：auto 表示不覆盖，按应用自己的 app-update.yml 走。
-      const [channelState, setChannelState] = React.useState({ value: 'auto', busy: false, error: '' })
+      const [channelState, setChannelState] = React.useState({ value: 'auto', busy: false, error: '', loaded: false })
 
       React.useEffect(() => {
         let alive = true
         fetch(`${API}/update-channel`, { cache: 'no-store' })
           .then((response) => response.json())
           .then((body) => {
-            if (!alive || !body || !body.ok) return
-            setChannelState((prev) => ({ ...prev, value: body.channel || 'auto' }))
+            if (!alive || !body || !body.ok) {
+              if (alive) setChannelState((prev) => ({ ...prev, loaded: true }))
+              return
+            }
+            setChannelState((prev) => ({ ...prev, value: body.channel || 'auto', loaded: true }))
           })
-          .catch(() => {})
+          .catch(() => { if (alive) setChannelState((prev) => ({ ...prev, loaded: true })) })
         return () => {
           alive = false
         }

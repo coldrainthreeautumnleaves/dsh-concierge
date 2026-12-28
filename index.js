@@ -1064,6 +1064,8 @@ export function apply(ctx) {
         row.updateAvailable
         && !row.ignored
         && row.enabled !== false
+        // 插件市场由插件管理器手动维护；自动更新中途重启会把市场自己卸掉。
+        && row.name !== 'dshmarket'
         && !restartPending.has(row.name)
         && !(state.autoFailures.get(row.name) && state.autoFailures.get(row.name).nextAt > now)
       ))

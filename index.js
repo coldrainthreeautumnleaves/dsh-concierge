@@ -862,6 +862,14 @@ async function writeSafeModeScripts(force = false) {
   }
 }
 
+function autoFailureList(state) {
+  return Array.from(state.autoFailures.entries()).map(([name, row]) => ({
+    name,
+    failures: row.failures,
+    nextAt: row.nextAt,
+  }))
+}
+
 export function apply(ctx) {
 
   /* ------------------------------------------------------------ 数据目录迁移 --
@@ -1045,12 +1053,6 @@ export function apply(ctx) {
 
   // 宿主侧定时检查：不依赖任何页面开着。启动 90 秒后先跑一次（避开启动高峰），
   // 之后每 30 分钟一次。
-  const autoFailureList = (state) => Array.from(state.autoFailures.entries()).map(([name, row]) => ({
-    name,
-    failures: row.failures,
-    nextAt: row.nextAt,
-  }))
-
   const autoTick = async () => {
     if (!state.autoEnabled || state.autoBusy) return
     state.autoBusy = true
@@ -5460,7 +5462,7 @@ async function readPending() {
   } catch {
     /* no pending record */
   }
-  return { disabled: [], failed: [] }
+  return { disabled: [], failed: [], names: [] }
 }
 
 /**

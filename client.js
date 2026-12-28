@@ -15159,7 +15159,7 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
     }
 
     function PerfTab(props) {
-      const { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl } = props
+      const { perf, perfSnapshot, boostState, boostLoaded, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl } = props
       return [
         /* 总开关不在这里：由外面单独渲染，否则一关会把自己也藏起来。 */
         h('section', { className: 'uc-card' },
@@ -19661,7 +19661,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         tab === 'perf'
           ? h(FeaturePage, { t, featureKey: 'perf', key: 'perf-page' },
-              h(PerfTab, { perf, perfSnapshot, boostState, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl }))
+              h(PerfTab, { perf, perfSnapshot, boostState, boostLoaded, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl }))
           : null,
 
 

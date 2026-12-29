@@ -8393,6 +8393,8 @@ function applyLook() {
 
       weScanning: '正在扫描壁纸库…',
 
+      weRefresh: '刷新列表',
+
       weEmpty: '库里没有找到壁纸。',
 
       weNoLibrary: '没找到 Wallpaper Engine 的创意工坊目录。',
@@ -9298,6 +9300,8 @@ function applyLook() {
       weHide: 'Hide Wallpaper Engine',
 
       weScanning: 'Scanning the wallpaper library...',
+
+      weRefresh: 'Refresh list',
 
       weEmpty: 'No wallpapers found in the library.',
 
@@ -11232,6 +11236,9 @@ html[data-dsh-glass-scheme="dark"] .uc-card::after {
 /* 这四条原来被塞进 BANNER_CSS（按需挂载的横幅样式表），
    没横幅时整段不在 DOM 里，所以它们一直没生效。放回主样式表。 */
 .uc-stack { display: flex; flex-direction: column; gap: var(--uc-sp-3); }
+/* 标签页保持挂载：display:contents 让子卡片仍按原来的方式排；hidden 时彻底藏起来。 */
+.uc-tabpane { display: contents; }
+.uc-tabpane[hidden] { display: none !important; }
 /* hidden 属性必须真的藏住：浏览器默认的 [hidden] { display: none } 权重最低，
    会被上面那条 display: flex 覆盖，于是 hidden 形同虚设。这里补一条压住它。 */
 .uc-stack[hidden] { display: none !important; }
@@ -16389,7 +16396,7 @@ function WallpaperEnginePanel(props) {
     
                               setWeOpen(next)
     
-                              if (next && !weList) void loadWe()
+                              if (next) void loadWe()
     
                             },
     
@@ -16463,6 +16470,16 @@ function WallpaperEnginePanel(props) {
                             : null,
     
                           weOpen
+                            ? h('div', { className: 'uc-we-actions', style: { display: 'flex', gap: '8px', alignItems: 'center', padding: '4px 0' } },
+                                h('button', {
+                                  type: 'button',
+                                  className: 'uc-btn',
+                                  disabled: weBusy,
+                                  onClick: () => { void loadWe() },
+                                }, weBusy ? t('weScanning') : t('weRefresh')),
+                              )
+                            : null,
+                          weOpen
     
                             ? (weBusy || !weList
     
@@ -16476,9 +16493,9 @@ function WallpaperEnginePanel(props) {
     
                                           // 正在用的那张：视频型比 media，静态型比 preview
     
-                                          const active = Boolean(look.wall && look.wall.src) &&
-    
-                                            (item.playable ? look.wall.src === item.media : look.wall.src === item.preview)
+                                          const active = Boolean(look.wall) && (item.scene
+                                            ? look.wall.mode === 'scene' && String(look.wall.sceneId || '') === String(item.id)
+                                            : Boolean(look.wall.src) && (item.playable ? look.wall.src === item.media : look.wall.src === item.preview))
     
                                           return h('button', {
     
@@ -17418,6 +17435,10 @@ function UninstallDialog(props) {
 }
 
 
+function TabPane(props) {
+  return h('div', { className: 'uc-tabpane', hidden: !props.active }, props.children)
+}
+
     function UpdateCenter(props) {
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -17441,6 +17462,10 @@ function UninstallDialog(props) {
       const [filter, setFilter] = React.useState('all')
 
       const [tab, setTab] = React.useState('update')
+
+      // 已经打开过的标签页保持挂载，切回来不再重建整页、重新拉一遍数据。
+      const visitedTabs = React.useRef(new Set(['update']))
+      visitedTabs.current.add(tab)
 
       // 外部插件注册/撤销标签时重渲染。注册表是模块级的，React 看不到它变了。
       const [, bumpExtTabs] = React.useReducer((n) => n + 1, 0)
@@ -17737,29 +17762,65 @@ function UninstallDialog(props) {
 
       const [weBusy, setWeBusy] = React.useState(false)
 
+      const weReqRef = React.useRef(0)
+
+      const weRefreshTimer = React.useRef(0)
+
       const loadWe = async () => {
+
+        const seq = ++weReqRef.current
 
         setWeBusy(true)
 
         try {
 
-          const response = await fetch(`${API}/wallpaper-engine/list`)
+          const response = await fetch(`${API}/wallpaper-engine/list`, { cache: 'no-store' })
 
           const payload = await response.json()
 
+          if (seq !== weReqRef.current) return
+
           setWeList(payload && payload.ok ? payload : { ok: false, items: [] })
 
+          // 后台解主图要几秒：列表里标了 stillPending 就过一会儿再拉一次，拿到最新缩略图。
+
+          if (weRefreshTimer.current) clearTimeout(weRefreshTimer.current)
+
+          weRefreshTimer.current = 0
+
+          if (payload && payload.ok && Array.isArray(payload.items) && payload.items.some((item) => item.stillPending)) {
+
+            weRefreshTimer.current = setTimeout(() => {
+
+              weRefreshTimer.current = 0
+
+              void loadWe()
+
+            }, 4000)
+
+          }
+
         } catch (error) {
+
+          if (seq !== weReqRef.current) return
 
           setWeList({ ok: false, items: [], error: error && error.message ? error.message : String(error) })
 
         } finally {
 
-          setWeBusy(false)
+          if (seq === weReqRef.current) setWeBusy(false)
 
         }
 
       }
+
+      React.useEffect(() => () => {
+
+        weReqRef.current += 1
+
+        if (weRefreshTimer.current) clearTimeout(weRefreshTimer.current)
+
+      }, [])
 
       // 选一张 WE 壁纸：video 型直接播那个 mp4，其余把预览图当静态背景
 
@@ -19563,14 +19624,16 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           : null,
 
-        app && tab === 'update' ? h(UpdateHero, { t, app, appNew, appNext, desktopPhase, appDismissed, setAppDismissed }) : null,
+        visitedTabs.current.has('update') ? h(TabPane, { key: 'pane-update', active: tab === 'update' },
+
+        app ? h(UpdateHero, { t, app, appNew, appNext, desktopPhase, appDismissed, setAppDismissed }) : null,
 
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
-        tab === 'update' ? h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }) : null,
-        tab === 'update' ? h(StartupCard, { t, autostartState, toggleAutostart }) : null,
-        tab === 'update' ? h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel }) : null,
+        h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }),
+        h(StartupCard, { t, autostartState, toggleAutostart }),
+        h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel }),
 
-        tab === 'prompts' ? h(PromptsPanel, { t, locale: loc, settingRow, switchControl }) : tab === 'update' ? h('div', { className: 'uc-toolbar' },
+        h('div', { className: 'uc-toolbar' },
 
           h('button', {
 
@@ -19608,21 +19671,26 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
             : null,
 
-        ) : null,
+        ),
 
         // 刷新 / 重启是「更新没生效」时的补救手段，不是常规路径，收进折叠区。
 
         // 用原生 details/summary：自带展开语义和键盘操作，不用自己写状态。
 
-        tab === 'update' ? h(MaintenanceCard, { t, reloadUi, restarting, restartNow }) : null,
+        h(MaintenanceCard, { t, reloadUi, restarting, restartNow }),
 
         // 「更新」页只列有更新的那几行；全量列表在「插件」页。
 
-        data && tab === 'update' && updatable > 0 ? h(PendingUpdatesCard, { t, rows, updatable, active, busy, updateOne, isIgnoredRow }) : null,
+        data && updatable > 0 ? h(PendingUpdatesCard, { t, rows, updatable, active, busy, updateOne, isIgnoredRow }) : null,
 
-        tab === 'look'
+        ) : null,
 
-          ? h(FeatureMasterRow, {
+        visitedTabs.current.has('prompts') ? h(TabPane, { key: 'pane-prompts', active: tab === 'prompts' },
+          h(PromptsPanel, { t, locale: loc, settingRow, switchControl })
+        ) : null,
+
+        visitedTabs.current.has('look') ? h(TabPane, { key: 'pane-look', active: tab === 'look' },
+          h(FeatureMasterRow, {
               key: 'look-master',
               t,
               settingRow,
@@ -19630,25 +19698,26 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
               featureKey: 'look',
               title: t('featuresLook'),
               hint: t('featuresLookHint'),
-            })
+            }),
+          h(LookPanel, { t, lookSnapshot, grainRef, colorRefs, transparencyRef, wallDraft, setWallDraft, applyWallDraft, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, applyWe, fmtBytes }),
+          h(FeaturePage, { t, featureKey: 'look', key: 'look-typer' }, h(TyperPanel, { t, typerSnapshot, setTyperSnapshot, typerSpeedRef, typerSettleTimer }))
+        ) : null,
 
-          : null,
-
-        tab === 'look' ? h(LookPanel, { t, lookSnapshot, grainRef, colorRefs, transparencyRef, wallDraft, setWallDraft, applyWallDraft, weOpen, setWeOpen, weList, loadWe, weNotice, setWeNotice, weBusy, weDetect, wallFileRef, applyWe, fmtBytes }) : null,
-
-        data && tab === 'plugins' ? h(PluginsListCard, { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion, isIgnoredRow }) : null,
-
-        data && tab === 'plugins' ? h(SourcesCard, { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow }) : null,
-
-        tab === 'plugins' ? h(NpmInstallCard, { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow }) : null,
-
-        data && tab === 'plugins' ? h(TokenCard, { t, tokenState, tokenInput, setTokenInput, saveToken, clearingToken, clearToken }) : null,
-
-        tab === 'plugins' ? h(FoldersCard, { t, openFolder }) : null,
+        visitedTabs.current.has('plugins') ? h(TabPane, { key: 'pane-plugins', active: tab === 'plugins' },
+          data ? h(PluginsListCard, { t, filter, setFilter, query, setQuery, visible, rows, groups, active, busy, updatable, updateOne, openRollback, toggleRow, setUninstallTarget, extraOpen, setExtraOpen, uninstallRow, openLog, setOpenLog, rollbackName, rollbackLoading, rollbackError, rollbackData, installVersion, isIgnoredRow }) : null,
+          data ? h(SourcesCard, { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow }) : null,
+          h(NpmInstallCard, { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow }),
+          data ? h(TokenCard, { t, tokenState, tokenInput, setTokenInput, saveToken, clearingToken, clearToken }) : null,
+          h(FoldersCard, { t, openFolder })
+        ) : null,
 
         // 总开关露在外面：包进 FeaturePage 的话，一关就把开关自己也藏了，再也打不开。
-        tab === 'image' ? h(ImagePanel, { t, settingRow, switchControl }) : tab === 'perf'
-          ? h(FeatureMasterRow, {
+        visitedTabs.current.has('image') ? h(TabPane, { key: 'pane-image', active: tab === 'image' },
+          h(ImagePanel, { t, settingRow, switchControl })
+        ) : null,
+
+        visitedTabs.current.has('perf') ? h(TabPane, { key: 'pane-perf', active: tab === 'perf' },
+          h(FeatureMasterRow, {
               key: 'perf-master',
               t,
               settingRow,
@@ -19656,27 +19725,17 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
               featureKey: 'perf',
               title: t('featuresPerf'),
               hint: t('featuresPerfHint'),
-            })
-          : null,
-
-        tab === 'perf'
-          ? h(FeaturePage, { t, featureKey: 'perf', key: 'perf-page' },
+            }),
+          h(FeaturePage, { t, featureKey: 'perf', key: 'perf-page' },
               h(PerfTab, { perf, perfSnapshot, boostState, boostLoaded, boostBusy, boostTimeout, toggleBoost, t, settingRow, switchControl }))
-          : null,
-
-
-
-
-        tab === 'look' ? h(FeaturePage, { t, featureKey: 'look', key: 'look-typer' }, h(TyperPanel, { t, typerSnapshot, setTyperSnapshot, typerSpeedRef, typerSettleTimer })) : null,
-
-
-
-
+        ) : null,
 
         // 外部插件注册的标签页：内容由插件自己往 host 里画。
         // 没注册任何标签时这一段什么都不渲染。
         extTabs.map((entry) => (
-          tab === entry.key ? h(ExtTabPanel, { key: entry.key, spec: entry }) : null
+          visitedTabs.current.has(entry.key) ? h(TabPane, { key: 'pane-ext-' + entry.key, active: tab === entry.key },
+            h(ExtTabPanel, { key: entry.key, spec: entry })
+          ) : null
         )),
 
         h('footer', { className: 'uc-foot' },

@@ -4379,9 +4379,10 @@ async function listWeWallpapers() {
     const mediaOk = Boolean(mediaInfo && mediaInfo.isFile())
     const previewName = String(project.preview || '')
     const preview = wePathInside(dir, previewName)
-    const previewOk = preview && WALLPAPER_TYPES[path.extname(previewName).toLowerCase()]
-      ? Boolean((await statOf(preview).catch(() => null) || {}).isFile?.())
-      : false
+    const previewInfo = preview && WALLPAPER_TYPES[path.extname(previewName).toLowerCase()]
+      ? await statOf(preview).catch(() => null)
+      : null
+    const previewOk = Boolean(previewInfo && previewInfo.isFile())
     // 分清「能动」和「只有静态图」。
     // project.json 里没有这个字段，但 WE 自己给了信号：只有壁纸真的会动时，
     // 它才生成动图封面（preview.gif）；静态壁纸的封面是 jpg/png。
@@ -4394,9 +4395,15 @@ async function listWeWallpapers() {
     // scene.pkg 解出来的静态主图：有就当静态壁纸用（capability 变 static，
     // preview 指过去）；没有就先照原样返回，后台排队去解，下次刷新就能看到。
     let still = ''
+    let stillInfo = null
+    let stillPending = false
     if (type === 'scene' && animated) {
       still = await weStillFile(entry.name)
-      if (!still) weQueueStill(entry.name, dir)
+      if (still) stillInfo = await statOf(still).catch(() => null)
+      if (!still) {
+        stillPending = true
+        weQueueStill(entry.name, dir)
+      }
     }
     // Scene 型：真能渲染的前提是盘上有场景载荷 —— scene.pkg，或者松散工程
     // （project.json 的 file 指向 scene.json 且那个文件真的在）。两者都没有就只剩
@@ -4427,6 +4434,9 @@ async function listWeWallpapers() {
       // 有解出来的静态主图就用它；没有才退回 WE 自己那张封面。
       preview: still || (previewOk ? preview : ''),
       still,
+      stillPending,
+      // 缩略图 URL 带版本号：主图刚解出来 / 壁纸更新后立刻换 URL，不被 1 小时缓存挡住。
+      rev: Math.round(Math.max(stillInfo?.mtimeMs || 0, previewInfo?.mtimeMs || 0)),
     })
   }
   // 能动的排前面，其余按标题
@@ -5159,11 +5169,12 @@ async function handleWeList(request, response) {
         scene: item.scene,
         sceneBytes: item.sceneBytes,
         // 缩略图走插件路由；视频文件本身走已有的 /wallpaper?path=
-        thumb: item.preview ? `${ROUTE}/wallpaper-engine/thumb?id=${encodeURIComponent(item.id)}` : '',
+        thumb: item.preview ? `${ROUTE}/wallpaper-engine/thumb?id=${encodeURIComponent(item.id)}${item.rev ? '&v=' + item.rev : ''}` : '',
         // scene 型没有视频，客户端拿预览图的绝对路径当静态背景
         preview: item.preview,
         // 从 scene.pkg 解出来的静态主图（解不出来就是空串，客户端照旧用 preview 兜底）
         still: item.still,
+        stillPending: Boolean(item.stillPending),
         media: item.media,
         bytes: item.bytes,
       })),

@@ -17436,7 +17436,11 @@ function UninstallDialog(props) {
 
 
 function TabPane(props) {
-  return h('div', { className: 'uc-tabpane', hidden: !props.active }, props.children)
+  const cached = React.useRef(null)
+  // 隐藏时复用上次渲染的同一组元素引用，React 会跳过整棵子树的重渲染；
+  // 切回来时才用新的 props.children，让数据/状态正常更新。
+  if (props.active) cached.current = props.children
+  return h('div', { className: 'uc-tabpane', hidden: !props.active }, props.active ? props.children : (cached.current || props.children))
 }
 
     function UpdateCenter(props) {

@@ -4401,8 +4401,9 @@ async function listWeWallpapers() {
       still = await weStillFile(entry.name)
       if (still) stillInfo = await statOf(still).catch(() => null)
       if (!still) {
-        stillPending = true
         weQueueStill(entry.name, dir)
+        // 已经失败过的不要反复触发客户端刷新（4 秒一轮会一直拉列表）。
+        stillPending = !weStillFailed.has(entry.name)
       }
     }
     // Scene 型：真能渲染的前提是盘上有场景载荷 —— scene.pkg，或者松散工程

@@ -5762,8 +5762,6 @@ window.addEventListener('resize', () => {
 
       }
 
-      if (perfListeners.size > 0) startFloatingWatch()
-
     }
 
     // 设置行：标题和说明各带一个 id，开关通过 aria-labelledby / aria-describedby 指过来。
@@ -18089,11 +18087,15 @@ function TabPane(props) {
 
       }, [])
 
-      // 浮层诊断只在「性能」标签页打开时跑，切走立刻断开；不跟着设置页一直监听整页 DOM。
+      // 浮层诊断只在「性能」标签页打开且性能总开关开着时跑，切走立刻断开；不跟着设置页一直监听整页 DOM。
       React.useEffect(() => {
-        if (tab === 'perf') startFloatingWatch()
-        else stopFloatingWatch()
-        return () => { stopFloatingWatch() }
+        const sync = () => {
+          if (tab === 'perf' && featureOn('perf')) startFloatingWatch()
+          else stopFloatingWatch()
+        }
+        featureListeners.add(sync)
+        sync()
+        return () => { featureListeners.delete(sync); stopFloatingWatch() }
       }, [tab])
 
       React.useEffect(() => {

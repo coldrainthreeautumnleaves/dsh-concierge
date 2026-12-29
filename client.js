@@ -18081,17 +18081,20 @@ function TabPane(props) {
 
         perfListeners.add(listener)
 
-        startFloatingWatch()
-
         return () => {
 
           perfListeners.delete(listener)
 
-          if (!perfListeners.size) stopFloatingWatch()
-
         }
 
       }, [])
+
+      // 浮层诊断只在「性能」标签页打开时跑，切走立刻断开；不跟着设置页一直监听整页 DOM。
+      React.useEffect(() => {
+        if (tab === 'perf') startFloatingWatch()
+        else stopFloatingWatch()
+        return () => { stopFloatingWatch() }
+      }, [tab])
 
       React.useEffect(() => {
 

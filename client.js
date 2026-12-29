@@ -16394,8 +16394,6 @@ function WallpaperEnginePanel(props) {
     
                               setWeOpen(next)
     
-                              if (next) void loadWe()
-    
                             },
     
                           }, weOpen ? t('weHide') : t('wePick')),
@@ -17823,6 +17821,12 @@ function TabPane(props) {
         if (weRefreshTimer.current) clearTimeout(weRefreshTimer.current)
 
       }, [])
+
+      // 标签页保持挂载后 weOpen 不会重置：每次回到「外观」或重新展开面板都重新扫一次，
+      // 这样新加的本地壁纸和刚解出来的主图才会出现在列表里。
+      React.useEffect(() => {
+        if (tab === 'look' && weOpen) void loadWe()
+      }, [tab, weOpen])
 
       // 选一张 WE 壁纸：video 型直接播那个 mp4，其余把预览图当静态背景
 

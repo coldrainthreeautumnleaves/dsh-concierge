@@ -1033,6 +1033,7 @@ export function apply(ctx) {
   // 自动更新的开关存在磁盘上：以前它只是页面里的一个 localStorage 标志，
   // 宿主完全不知道——所以「自动更新」必须等你打开更新页才发生。
   const autoFile = path.join(homedir(), '.dsh', 'update-center', 'auto.json')
+  const autoLastFile = path.join(homedir(), '.dsh', 'update-center', 'auto-last.json')
   const readAuto = async () => {
     try {
       const parsed = JSON.parse(await readFile(autoFile, 'utf8'))
@@ -1051,6 +1052,30 @@ export function apply(ctx) {
     return state.autoEnabled
   }
   void readAuto()
+
+  // 上一次自动更新的结果也要落盘：更新插件时插件管理器会重挂本插件，
+  // 内存里的 state 会被清空，只靠 state.lastAuto 界面会变回「还没跑过」。
+  const readAutoLast = async () => {
+    try {
+      const parsed = JSON.parse(await readFile(autoLastFile, 'utf8'))
+      if (parsed && typeof parsed.at === 'number' && Array.isArray(parsed.results)
+        && (!state.lastAuto || parsed.at > state.lastAuto.at)) {
+        state.lastAuto = parsed
+      }
+    } catch {
+      /* no persisted result yet */
+    }
+  }
+  const writeAutoLast = async () => {
+    try {
+      if (!state.lastAuto) return
+      await mkdir(path.dirname(autoLastFile), { recursive: true })
+      await writeFile(autoLastFile, JSON.stringify(state.lastAuto), 'utf8')
+    } catch {
+      /* best effort */
+    }
+  }
+  void readAutoLast()
 
   // 宿主侧定时检查：不依赖任何页面开着。启动 90 秒后先跑一次（避开启动高峰），
   // 之后每 30 分钟一次。
@@ -1085,6 +1110,7 @@ export function apply(ctx) {
       if (!rows.length) {
         state.lastAuto = { at: Date.now(), results: [] }
         syncAutoStatus(state)
+        await writeAutoLast()
         appendAutoLog('done: nothing to update')
         return
       }
@@ -1118,6 +1144,7 @@ export function apply(ctx) {
       }
       state.lastAuto = { at: Date.now(), results }
       syncAutoStatus(state)
+      await writeAutoLast()
       appendAutoLog('done: ' + (results.map((row) => `${row.name} ${row.ok ? 'ok' : 'failed: ' + row.error}`).join('; ') || 'no results'))
     } catch (error) {
       appendAutoLog('error: ' + messageOf(error))
@@ -1142,6 +1169,7 @@ export function apply(ctx) {
       path: `${ROUTE}/auto`,
       handler: withGuard(ctx, async (request, response) => {
         if (request.method === 'GET') {
+          await readAutoLast()
           return sendNodeJson(response, { ok: true, enabled: state.autoEnabled, lastAuto: state.lastAuto, autoFailures: autoFailureList(state) }, 200)
         }
         if (request.method !== 'POST') {

@@ -8088,6 +8088,8 @@ function applyLook() {
 
       autoLastNone: '上次自动更新：{time}，没有需要更新的插件',
 
+      autoLastRun: '上次自动更新：{time}',
+
       autoLastDone: '上次自动更新：{time}，更新了 {n} 个插件',
 
       autoLastFailed: '失败：{list}',
@@ -9009,6 +9011,8 @@ function applyLook() {
       autoHint: 'Install new versions after a check',
 
       autoLastNone: 'Last auto-update: {time}, nothing to update',
+
+      autoLastRun: 'Last auto-update: {time}',
 
       autoLastDone: 'Last auto-update: {time}, {n} plugin(s) updated',
 
@@ -12446,7 +12450,9 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
       const time = relativeTime(last.at, t)
       const base = results.length === 0
         ? t('autoLastNone', { time })
-        : t('autoLastDone', { time, n: okCount })
+        : (okCount === 0 && failed.length > 0)
+          ? t('autoLastRun', { time })
+          : t('autoLastDone', { time, n: okCount })
       return failed.length
         ? `${base} · ${t('autoLastFailed', { list: failed.map((row) => `${row.name}${row.error ? `（${row.error}）` : ''}`).join('；') })}`
         : base

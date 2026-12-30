@@ -1087,6 +1087,29 @@ export function apply(ctx) {
     data.autoFailures = autoFailureList(state)
   }
 
+  // A scan right after wake-up can run before the network is back: every registry
+  // lookup errors and nothing looks updatable. Retry soon (2/4/8 min) instead of
+  // waiting a full 30-minute round.
+  let autoRetryTimer = null
+  let autoRetryCount = 0
+  const clearAutoRetry = () => {
+    if (autoRetryTimer) {
+      clearTimeout(autoRetryTimer)
+      autoRetryTimer = null
+    }
+  }
+  const scheduleAutoRetry = (reason) => {
+    if (autoRetryTimer || autoRetryCount >= 3) return
+    autoRetryCount += 1
+    const delay = Math.min(10 * 60 * 1000, 2 * 60 * 1000 * Math.pow(2, autoRetryCount - 1))
+    appendAutoLog(`retry in ${Math.round(delay / 1000)}s (${autoRetryCount}/3): ${reason}`)
+    autoRetryTimer = setTimeout(() => {
+      autoRetryTimer = null
+      void autoTick()
+    }, delay)
+    if (typeof autoRetryTimer.unref === 'function') autoRetryTimer.unref()
+  }
+
   const autoTick = async () => {
     if (!state.autoEnabled || state.autoBusy) return
     state.autoBusy = true
@@ -1096,6 +1119,19 @@ export function apply(ctx) {
       // cannot hide a newer version from the background updater.
       const data = await getStatus(ctx, state, true, { authoritative: true })
       const now = Date.now()
+      const pluginRows = Array.isArray(data.plugins) ? data.plugins : []
+      const errored = pluginRows.filter((row) => row && row.error)
+      const errorResults = errored.map((row) => ({ name: row.name, ok: false, error: String(row.error) }))
+      if (errored.length > 0) {
+        appendAutoLog('errors: ' + errored.map((row) => `${row.name}: ${row.error}`).join('; '))
+        scheduleAutoRetry('scan errors')
+      } else if (pluginRows.length === 0) {
+        appendAutoLog('errors: pluginManager returned no plugins')
+        scheduleAutoRetry('no plugins')
+      } else {
+        autoRetryCount = 0
+        clearAutoRetry()
+      }
       const restartPending = new Set(Array.isArray(data.pending && data.pending.names) ? data.pending.names : [])
       const rows = (data.plugins || []).filter((row) => (
         row.updateAvailable
@@ -1108,10 +1144,10 @@ export function apply(ctx) {
       ))
       appendAutoLog('updatable: ' + (rows.map((row) => `${row.name} ${row.version} -> ${row.latest}`).join(', ') || 'none'))
       if (!rows.length) {
-        state.lastAuto = { at: Date.now(), results: [] }
+        state.lastAuto = { at: Date.now(), results: errorResults }
         syncAutoStatus(state)
         await writeAutoLast()
-        appendAutoLog('done: nothing to update')
+        appendAutoLog('done: nothing to update' + (errorResults.length ? ' (scan errors)' : ''))
         return
       }
       const results = []
@@ -1142,12 +1178,13 @@ export function apply(ctx) {
           error: result && result.error ? String(result.error) : null,
         })
       }
-      state.lastAuto = { at: Date.now(), results }
+      state.lastAuto = { at: Date.now(), results: results.concat(errorResults) }
       syncAutoStatus(state)
       await writeAutoLast()
       appendAutoLog('done: ' + (results.map((row) => `${row.name} ${row.ok ? 'ok' : 'failed: ' + row.error}`).join('; ') || 'no results'))
     } catch (error) {
       appendAutoLog('error: ' + messageOf(error))
+      scheduleAutoRetry('exception')
     } finally {
       state.autoBusy = false
     }
@@ -1159,6 +1196,7 @@ export function apply(ctx) {
     return () => {
       clearTimeout(first)
       clearInterval(loop)
+      clearAutoRetry()
       state.autoTimer = null
     }
   }, 'dsh-concierge: auto update loop')

@@ -1054,6 +1054,14 @@ export function apply(ctx) {
 
   // 宿主侧定时检查：不依赖任何页面开着。启动 90 秒后先跑一次（避开启动高峰），
   // 之后每 30 分钟一次。
+  /** The cached scan snapshot was taken before the run finished; refresh its auto fields in place. */
+  const syncAutoStatus = (state) => {
+    const data = state.cache && state.cache.data
+    if (!data) return
+    data.lastAuto = state.lastAuto
+    data.autoFailures = autoFailureList(state)
+  }
+
   const autoTick = async () => {
     if (!state.autoEnabled || state.autoBusy) return
     state.autoBusy = true
@@ -1076,6 +1084,7 @@ export function apply(ctx) {
       appendAutoLog('updatable: ' + (rows.map((row) => `${row.name} ${row.version} -> ${row.latest}`).join(', ') || 'none'))
       if (!rows.length) {
         state.lastAuto = { at: Date.now(), results: [] }
+        syncAutoStatus(state)
         appendAutoLog('done: nothing to update')
         return
       }
@@ -1108,6 +1117,7 @@ export function apply(ctx) {
         })
       }
       state.lastAuto = { at: Date.now(), results }
+      syncAutoStatus(state)
       appendAutoLog('done: ' + (results.map((row) => `${row.name} ${row.ok ? 'ok' : 'failed: ' + row.error}`).join('; ') || 'no results'))
     } catch (error) {
       appendAutoLog('error: ' + messageOf(error))

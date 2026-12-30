@@ -17598,14 +17598,37 @@ function TabPane(props) {
       // 宿主保存的开关是唯一真相源；先读出来，再允许用户切换。
       const [autoUpdate, setAutoUpdate] = React.useState(null)
 
+      const [autoInfo, setAutoInfo] = React.useState(null)
+
+      const refreshAutoInfo = React.useCallback(() => {
+        fetch(`${API}/auto`, { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((body) => {
+            if (!body || body.ok === false) return
+            setAutoUpdate(body.enabled === true)
+            setAutoInfo({
+              lastAuto: body.lastAuto || null,
+              autoFailures: Array.isArray(body.autoFailures) ? body.autoFailures : [],
+            })
+          })
+          .catch(() => {})
+      }, [])
+
       React.useEffect(() => {
         let cancelled = false
         fetch(`${API}/auto`, { cache: 'no-store' })
           .then((response) => response.json())
           .then((body) => {
             if (cancelled) return
-            if (body && body.ok !== false) setAutoUpdate(body.enabled === true)
-            else setAutoUpdate(false)
+            if (body && body.ok !== false) {
+              setAutoUpdate(body.enabled === true)
+              setAutoInfo({
+                lastAuto: body.lastAuto || null,
+                autoFailures: Array.isArray(body.autoFailures) ? body.autoFailures : [],
+              })
+            } else {
+              setAutoUpdate(false)
+            }
           })
           .catch(() => { if (!cancelled) setAutoUpdate(false) })
         return () => { cancelled = true }
@@ -19241,7 +19264,9 @@ function TabPane(props) {
             throw new Error((body && body.error) || `HTTP ${response.status}`)
           }
           setAutoUpdate(body.enabled === true)
-          if (body.enabled === true) setTimeout(() => { void load(false) }, 15000)
+          if (body.enabled === true) {
+            setTimeout(() => { void load(false); refreshAutoInfo() }, 15000)
+          }
         } catch (error) {
           setAutoUpdate(!next)
           setNotice({ kind: 'err', text: (error && error.message) || String(error) })
@@ -19707,7 +19732,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
         h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }),
         h(StartupCard, { t, autostartState, toggleAutostart }),
-        h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel, autoInfo: { lastAuto: data ? data.lastAuto : null, autoFailures: data ? data.autoFailures : [] } }),
+        h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel, autoInfo: autoInfo || { lastAuto: data ? data.lastAuto : null, autoFailures: data ? data.autoFailures : [] } }),
 
         h('div', { className: 'uc-toolbar' },
 

@@ -8086,6 +8086,14 @@ function applyLook() {
 
       autoHint: '发现新版本时自动安装',
 
+      autoLastNone: '上次自动更新：{time}，没有需要更新的插件',
+
+      autoLastDone: '上次自动更新：{time}，更新了 {n} 个插件',
+
+      autoLastFailed: '失败：{list}',
+
+      autoNeverRan: '还没跑过自动更新（开启后立即检查，之后每 30 分钟一次）',
+
       updateChannel: '更新通道',
 
       updateChannelHint: '正式版和开发版请在上面的官方「更新通道」里选。这里只补一个官方没给的：内部测试版',
@@ -8999,6 +9007,14 @@ function applyLook() {
       auto: 'Auto-update',
 
       autoHint: 'Install new versions after a check',
+
+      autoLastNone: 'Last auto-update: {time}, nothing to update',
+
+      autoLastDone: 'Last auto-update: {time}, {n} plugin(s) updated',
+
+      autoLastFailed: 'failed: {list}',
+
+      autoNeverRan: 'Auto-update has not run yet (starts immediately when enabled, then every 30 minutes)',
 
       updateChannel: 'Update channel',
 
@@ -12418,6 +12434,22 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
 
       return label === key ? phase : label
 
+    }
+
+    /** One-line summary of the host's last background auto-update run. */
+    function autoLastSummary(t, info) {
+      const last = info && info.lastAuto
+      if (!last || !last.at) return t('autoNeverRan')
+      const results = Array.isArray(last.results) ? last.results : []
+      const okCount = results.filter((row) => row && row.ok).length
+      const failed = results.filter((row) => row && !row.ok)
+      const time = relativeTime(last.at, t)
+      const base = results.length === 0
+        ? t('autoLastNone', { time })
+        : t('autoLastDone', { time, n: okCount })
+      return failed.length
+        ? `${base} · ${t('autoLastFailed', { list: failed.map((row) => `${row.name}${row.error ? `（${row.error}）` : ''}`).join('；') })}`
+        : base
     }
 
     function relativeTime(ts, t) {
@@ -16118,7 +16150,7 @@ function SafeModeCard(props) {
  * 从 UpdateCenter 里抽出来的独立组件。
  */
 function UpdateSettingsCard(props) {
-  const { t, autoUpdate, autoLoaded, toggleAutoUpdate, channelState, changeChannel } = props
+  const { t, autoUpdate, autoLoaded, toggleAutoUpdate, channelState, changeChannel, autoInfo } = props
   return (
               h('section', { className: 'uc-card' },
     
@@ -16133,6 +16165,10 @@ function UpdateSettingsCard(props) {
                     settingRow(t('auto'), t('autoHint'), autoLoaded === false
                       ? h('span', { className: 'uc-note uc-muted' }, t('loading'))
                       : switchControl(autoUpdate === true, toggleAutoUpdate, false)),
+
+                    autoUpdate === true
+                      ? h('p', { className: 'uc-note' }, autoLastSummary(t, autoInfo))
+                      : null,
     
                     // 正式版 / 开发版官方设置里已经有了，这里只补它没有的那一个：
                     // 开 = 去内部测试版查，关 = 回到官方默认。同一件事不摆两个入口。
@@ -19205,6 +19241,7 @@ function TabPane(props) {
             throw new Error((body && body.error) || `HTTP ${response.status}`)
           }
           setAutoUpdate(body.enabled === true)
+          if (body.enabled === true) setTimeout(() => { void load(false) }, 15000)
         } catch (error) {
           setAutoUpdate(!next)
           setNotice({ kind: 'err', text: (error && error.message) || String(error) })
@@ -19670,7 +19707,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
         // 安全模式挪到更新页：它管的是「启动失败时怎么办」，和更新/重启是同一件事。
         h(SafeModeCard, { t, tokenState, toggleSafeModeAuto }),
         h(StartupCard, { t, autostartState, toggleAutostart }),
-        h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel }),
+        h(UpdateSettingsCard, { t, autoUpdate, autoLoaded: autoUpdate !== null, toggleAutoUpdate, channelState, changeChannel, autoInfo: { lastAuto: data ? data.lastAuto : null, autoFailures: data ? data.autoFailures : [] } }),
 
         h('div', { className: 'uc-toolbar' },
 

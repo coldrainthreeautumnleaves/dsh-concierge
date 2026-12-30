@@ -30,7 +30,7 @@ const globals = new Set([
   "CSS", "getComputedStyle", "matchMedia", "Intl", "RegExp", "Symbol", "Proxy", "Reflect",
   // 模块级函数（client.js 顶层定义的）
   "settingRow", "switchControl", "renderRow", "ignoreMap", "setIgnore",
-  "relativeTime", "messageOf", "error", "showToast", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate", "dynamicWallpapersAllowed", "typer", "saveTyperPrefs", "typerUpdate", "FeaturePage", "look", "saveLookPrefs", "applyGrain", "scheduleFullLookApply", "PaletteCard", "LOOK_FONT_STEPS", "isGlassSkin", "applyTransparencyOnly", "applyWindowCorners", "applyWallpaper", "WallpaperEnginePanel", "transparency", "edgeGlass", "squareWindow", "brand", "palette", "wall", "wallDynamic", "phaseLabel", "DESKTOP_UPDATES",
+  "relativeTime", "messageOf", "error", "showToast", "locale", "activeLocale", "useLocaleRevision", "localizedText", "applyPalette", "scheduleLookSave", "applyLook", "lookUpdate", "dynamicWallpapersAllowed", "typer", "saveTyperPrefs", "typerUpdate", "FeaturePage", "look", "saveLookPrefs", "applyGrain", "scheduleFullLookApply", "PaletteCard", "LOOK_FONT_STEPS", "isGlassSkin", "applyTransparencyOnly", "applyWindowCorners", "applyWallpaper", "WallpaperEnginePanel", "transparency", "edgeGlass", "squareWindow", "brand", "palette", "wall", "wallDynamic", "phaseLabel", "autoLastSummary", "DESKTOP_UPDATES",
   "features", "featureOn", "featureUpdate", "featureListeners", "loadFeatures",
   "EXT_TABS", "BASE_TABS", "API", "NS", "CSS", "STYLE",
   // 常见属性名

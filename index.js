@@ -2990,22 +2990,58 @@ async function handleWallpaper(request, response) {
 const WE_APP_ID = '431960'
 const WE_MEDIA = /\.(mp4|webm|mov)$/i
 
-function weLibraryCandidates() {
-  const roots = []
-  for (const drive of ['C', 'D', 'E', 'F', 'G']) {
-    roots.push(`${drive}:\\SteamLibrary\\steamapps\\workshop\\content\\${WE_APP_ID}`)
-    roots.push(`${drive}:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\${WE_APP_ID}`)
-    roots.push(`${drive}:\\Steam\\steamapps\\workshop\\content\\${WE_APP_ID}`)
+async function weLibraryCandidates() {
+  const roots = new Set()
+  const addLibrary = (libRoot) => {
+    if (typeof libRoot !== 'string' || !libRoot) return
+    roots.add(path.join(libRoot, 'steamapps', 'workshop', 'content', WE_APP_ID))
   }
-  return roots
+  for (const drive of ['C', 'D', 'E', 'F', 'G', 'H']) {
+    for (const name of ['SteamLibrary', 'Steam', 'STM']) {
+      roots.add(`${drive}:\\${name}\\steamapps\\workshop\\content\\${WE_APP_ID}`)
+    }
+    roots.add(`${drive}:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\${WE_APP_ID}`)
+    roots.add(`${drive}:\\Program Files\\Steam\\steamapps\\workshop\\content\\${WE_APP_ID}`)
+  }
+  // Steam 可以装在任何盘、任何目录名下（Steam / STM / SteamLibrary…），
+  // 每个库自己的 steamapps/libraryfolders.vdf 里还会列出别的盘上的库。
+  // 只认几个写死的路径会漏掉后装的库（比如 D:\STM）。
+  for (const drive of ['C', 'D', 'E', 'F', 'G', 'H']) {
+    const base = `${drive}:\\`
+    const entries = await readdir(base, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (!/steam|stm/i.test(entry.name)) continue
+      const root = path.join(base, entry.name)
+      addLibrary(root)
+      const vdf = await readFile(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8').catch(() => '')
+      for (const match of vdf.matchAll(/"path"\s+"([^"]+)"/g)) {
+        addLibrary(match[1].replace(/\\\\/g, '\\'))
+      }
+    }
+  }
+  return [...roots]
 }
 
-async function findWeLibrary() {
-  for (const candidate of weLibraryCandidates()) {
+async function weLibraries() {
+  const out = []
+  for (const candidate of await weLibraryCandidates()) {
     const info = await statOf(candidate).catch(() => null)
-    if (info && info.isDirectory()) return candidate
+    if (info && info.isDirectory() && !out.includes(candidate)) out.push(candidate)
   }
-  return null
+  return out
+}
+
+// 壁纸可能装在多个 Steam 库里（比如 D:\Program Files (x86)\Steam 和 D:\STM 各有一批）。
+// 按 id 找到真正有 project.json 的那个目录，缩略图 / 场景文件路由才不会只认第一个库。
+async function findWeProjectDir(id) {
+  if (!/^\d+$/.test(String(id || ''))) return ''
+  for (const library of await weLibraries()) {
+    const dir = path.join(library, id)
+    const project = await readWeProject(dir)
+    if (project) return dir
+  }
+  return ''
 }
 
 async function readWeProject(dir) {
@@ -4348,12 +4384,19 @@ function wePathInside(dir, name) {
 }
 
 async function listWeWallpapers() {
-  const library = await findWeLibrary()
-  if (!library) return { library: null, items: [] }
-  const entries = await readdir(library, { withFileTypes: true }).catch(() => [])
+  const libraries = await weLibraries()
+  if (!libraries.length) return { library: null, items: [] }
+  const entries = []
+  for (const library of libraries) {
+    for (const entry of await readdir(library, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory()) entries.push({ entry, library })
+    }
+  }
   const items = []
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
+  const seen = new Set()
+  for (const { entry, library } of entries) {
+    if (seen.has(entry.name)) continue
+    seen.add(entry.name)
     const dir = path.join(library, entry.name)
     const project = await readWeProject(dir)
     if (!project) continue
@@ -4399,7 +4442,17 @@ async function listWeWallpapers() {
     let stillPending = false
     if (type === 'scene' && animated) {
       still = await weStillFile(entry.name)
-      if (still) stillInfo = await statOf(still).catch(() => null)
+      if (still) {
+        stillInfo = await statOf(still).catch(() => null)
+        // 缓存的主图比 scene.pkg 还旧 ⇒ 壁纸内容换过了，旧的别再拿来当缩略图。
+        const pkgStat = await statOf(path.join(dir, 'scene.pkg')).catch(() => null)
+        if (pkgStat && stillInfo && pkgStat.mtimeMs > stillInfo.mtimeMs) {
+          await rm(still, { force: true }).catch(() => {})
+          still = ''
+          stillInfo = null
+          weStillFailed.delete(entry.name)
+        }
+      }
       if (!still) {
         weQueueStill(entry.name, dir)
         // 已经失败过的不要反复触发客户端刷新（4 秒一轮会一直拉列表）。
@@ -4442,7 +4495,7 @@ async function listWeWallpapers() {
   }
   // 能动的排前面，其余按标题
   items.sort((a, b) => (a.playable === b.playable ? a.title.localeCompare(b.title) : a.playable ? -1 : 1))
-  return { library, items }
+  return { library: libraries[0], libraries, items }
 }
 
 /* ------------------------------------------- WebWallGL 场景壁纸渲染 --
@@ -4979,13 +5032,12 @@ async function handleWeSceneFiles(request, response) {
       response.end('bad id')
       return
     }
-    const library = await findWeLibrary()
-    if (!library) {
+    const dir = await findWeProjectDir(id)
+    if (!dir) {
       response.statusCode = 404
-      response.end('no library')
+      response.end('not found')
       return
     }
-    const dir = path.join(library, id)
     const target = path.resolve(dir, subpath)
     // 围栏两层，缺一不可：
     //   a) 字面路径必须落在壁纸目录里（resolve + startsWith，挡 .. 与绝对路径）；
@@ -5194,13 +5246,12 @@ async function handleWeThumb(request, response) {
       response.end('bad id')
       return
     }
-    const library = await findWeLibrary()
-    if (!library) {
+    const dir = await findWeProjectDir(id)
+    if (!dir) {
       response.statusCode = 404
-      response.end('no library')
+      response.end('not found')
       return
     }
-    const dir = path.join(library, id)
     const project = await readWeProject(dir)
     if (!project) {
       response.statusCode = 404

@@ -16397,6 +16397,14 @@ function WallpaperEnginePanel(props) {
                             },
     
                           }, weOpen ? t('weHide') : t('wePick')),
+                          weOpen
+                            ? h('button', {
+                                type: 'button',
+                                className: 'uc-btn',
+                                disabled: weBusy,
+                                onClick: () => { void loadWe() },
+                              }, weBusy ? t('weScanning') : t('weRefresh'))
+                            : null,
                           h('span', { className: 'uc-we-gap', 'aria-hidden': 'true' }),
     
                           // 选本地文件当壁纸。
@@ -16465,16 +16473,6 @@ function WallpaperEnginePanel(props) {
                               }, h('span', null, weNotice.text))
                             : null,
     
-                          weOpen
-                            ? h('div', { className: 'uc-we-actions', style: { display: 'flex', gap: '8px', alignItems: 'center', padding: '4px 0' } },
-                                h('button', {
-                                  type: 'button',
-                                  className: 'uc-btn',
-                                  disabled: weBusy,
-                                  onClick: () => { void loadWe() },
-                                }, weBusy ? t('weScanning') : t('weRefresh')),
-                              )
-                            : null,
                           weOpen
     
                             ? (weBusy || !weList
@@ -16549,6 +16547,15 @@ function WallpaperEnginePanel(props) {
     
                                         weList.library ? t('weEmpty') : t('weNoLibrary'))))
     
+                            : null,
+                          weOpen
+                            ? h('div', { style: { padding: '8px 0 0' } },
+                                h('button', {
+                                  type: 'button',
+                                  className: 'uc-btn',
+                                  onClick: () => { setWeOpen(false) },
+                                }, t('weHide')),
+                              )
                             : null,
     
                         )

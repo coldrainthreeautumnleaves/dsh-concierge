@@ -1058,7 +1058,10 @@ export function apply(ctx) {
     if (!state.autoEnabled || state.autoBusy) return
     state.autoBusy = true
     try {
-      const data = await getStatus(ctx, state, true)
+      appendAutoLog('start')
+      // Authoritative: skip the mirror fast path so a stale npmmirror dist-tag
+      // cannot hide a newer version from the background updater.
+      const data = await getStatus(ctx, state, true, { authoritative: true })
       const now = Date.now()
       const restartPending = new Set(Array.isArray(data.pending && data.pending.names) ? data.pending.names : [])
       const rows = (data.plugins || []).filter((row) => (
@@ -1070,7 +1073,12 @@ export function apply(ctx) {
         && !restartPending.has(row.name)
         && !(state.autoFailures.get(row.name) && state.autoFailures.get(row.name).nextAt > now)
       ))
-      if (!rows.length) return
+      appendAutoLog('updatable: ' + (rows.map((row) => `${row.name} ${row.version} -> ${row.latest}`).join(', ') || 'none'))
+      if (!rows.length) {
+        state.lastAuto = { at: Date.now(), results: [] }
+        appendAutoLog('done: nothing to update')
+        return
+      }
       const results = []
       for (const row of rows) {
         if (state.updating.has(row.name)) continue
@@ -1100,8 +1108,9 @@ export function apply(ctx) {
         })
       }
       state.lastAuto = { at: Date.now(), results }
-    } catch {
-      /* 下一轮再试 */
+      appendAutoLog('done: ' + (results.map((row) => `${row.name} ${row.ok ? 'ok' : 'failed: ' + row.error}`).join('; ') || 'no results'))
+    } catch (error) {
+      appendAutoLog('error: ' + messageOf(error))
     } finally {
       state.autoBusy = false
     }
@@ -1137,6 +1146,8 @@ export function apply(ctx) {
             return sendNodeJson(response, { ok: false, error: 'enabled 必须是布尔值' }, 400)
           }
           const enabled = await writeAuto(body.enabled)
+          // Turning the switch on should take effect now, not at the next 30-minute tick.
+          if (enabled) void autoTick()
           return sendNodeJson(response, { ok: true, enabled }, 200)
         } catch (error) {
           return sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
@@ -6144,13 +6155,13 @@ function json(value, status = 200) {
   })
 }
 
-async function getStatus(ctx, state, refresh) {
+async function getStatus(ctx, state, refresh, options) {
   const now = Date.now()
   if (!refresh && state.cache && now - state.cache.at < CACHE_TTL_MS) {
     return state.cache.data
   }
   if (state.inflight) return state.inflight
-  const run = scan(ctx, state)
+  const run = scan(ctx, state, options)
     .then((data) => {
       state.cache = { at: Date.now(), data }
       return data
@@ -6162,7 +6173,7 @@ async function getStatus(ctx, state, refresh) {
   return run
 }
 
-async function scan(ctx, state) {
+async function scan(ctx, state, options) {
   const pm = ctx.get('pluginManager')
 
   let bundles = []
@@ -6179,7 +6190,7 @@ async function scan(ctx, state) {
 
   // The app feed and the plugin lookups do not depend on each other.
   const [plugins, app, sources] = await Promise.all([
-    checkPlugins(pm, bundles).then((rows) => {
+    checkPlugins(pm, bundles, options).then((rows) => {
       if (bundleError) {
         for (const row of rows) row.error = row.error || bundleError
       }
@@ -6351,7 +6362,7 @@ function feedUrl(base, channel) {
 
 /* -------------------------------------------------------------- plugins -- */
 
-async function checkPlugins(pm, bundles) {
+async function checkPlugins(pm, bundles, options) {
   const installed = bundles.filter((bundle) => (
     bundle
     && bundle.availability === 'profile'
@@ -6388,7 +6399,7 @@ async function checkPlugins(pm, bundles) {
         || /^github:/.test(String(row.source || ''))
         || /github\.com[:/]/.test(String(row.source || ''))
       if (bundle.update === 'registry') {
-        await checkRegistry(pm, bundle, row)
+        await checkRegistry(pm, bundle, row, options)
       } else if (looksGit) {
         row.kind = 'git'
         await checkGitHub(bundle, row)
@@ -6415,7 +6426,7 @@ async function checkPlugins(pm, bundles) {
   return rows
 }
 
-async function checkRegistry(pm, bundle, row) {
+async function checkRegistry(pm, bundle, row, options) {
   if (!pm || typeof pm.listVersions !== 'function') {
     row.error = 'pluginManager.listVersions 不可用'
     return
@@ -6423,10 +6434,14 @@ async function checkRegistry(pm, bundle, row) {
 
   // Fast path: if the mirror's dist-tag is not newer than what is installed, there is
   // nothing to resolve, so the slow packument lookup can be skipped entirely.
-  const mirror = await mirrorLatest(bundle.name).catch(() => null)
-  if (mirror && compareVersions(mirror, bundle.version) <= 0) {
-    row.latest = mirror
-    return
+  // The background updater passes { authoritative: true } and always asks the
+  // plugin manager, because a lagging mirror dist-tag would hide a real update.
+  if (!(options && options.authoritative)) {
+    const mirror = await mirrorLatest(bundle.name).catch(() => null)
+    if (mirror && compareVersions(mirror, bundle.version) <= 0) {
+      row.latest = mirror
+      return
+    }
   }
 
   const list = await withTimeout(pm.listVersions(bundle.name), REGISTRY_TIMEOUT_MS, '版本检查超时')
@@ -8851,6 +8866,25 @@ function appendWiringLog(line) {
     writeFileSync(WIRING_LOG_FILE, `${new Date().toISOString()} ${line}\n`, { flag: 'a' })
   } catch {
     /* 写不进日志不影响功能 */
+  }
+}
+
+const AUTO_LOG_FILE = path.join(DATA_DIR, 'auto-update.log')
+const AUTO_LOG_MAX_BYTES = 1_000_000
+
+/** Append one auto-update diagnostic line; failures here never affect the loop. */
+function appendAutoLog(line) {
+  try {
+    if (existsSync(AUTO_LOG_FILE)) {
+      try {
+        if (statSync(AUTO_LOG_FILE).size > AUTO_LOG_MAX_BYTES) writeFileSync(AUTO_LOG_FILE, '')
+      } catch {
+        /* keep appending when the size cannot be read */
+      }
+    }
+    writeFileSync(AUTO_LOG_FILE, `${new Date().toISOString()} ${line}\n`, { flag: 'a' })
+  } catch {
+    /* logging must never break the update loop */
   }
 }
 

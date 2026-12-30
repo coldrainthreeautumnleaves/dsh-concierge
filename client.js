@@ -16,6 +16,13 @@ window.__ModuleLoader__.load({
 
     const React = require('react')
 
+    let ReactDOM = null
+    try {
+      ReactDOM = require('react-dom')
+    } catch {
+      /* react-dom 不在共享模块表里时退回原来的内联渲染 */
+    }
+
     const h = React.createElement
 
     const NS = 'dsh-concierge'
@@ -8185,6 +8192,8 @@ function applyLook() {
 
       phase_downloading: '下载中',
 
+      phase_verifying: '正在校验',
+
       phase_installing: '正在安装',
 
       phase_ready: '已就绪',
@@ -8224,6 +8233,10 @@ function applyLook() {
       bannerPlugins: '{n} 个插件可更新',
 
       downloadingTitle: '正在下载更新',
+
+      verifyingTitle: '正在校验更新',
+
+      readyTitle: '更新已下载，准备安装',
 
       installingTitle: '正在安装更新',
 
@@ -9093,6 +9106,8 @@ function applyLook() {
 
       phase_downloading: 'Downloading',
 
+      phase_verifying: 'Verifying',
+
       phase_installing: 'Installing',
 
       phase_ready: 'Ready',
@@ -9132,6 +9147,10 @@ function applyLook() {
       bannerPlugins: '{n} plugins can update',
 
       downloadingTitle: 'Downloading update',
+
+      verifyingTitle: 'Verifying update',
+
+      readyTitle: 'Update downloaded, preparing to install',
 
       installingTitle: 'Installing update',
 
@@ -20057,6 +20076,20 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
       const t = typeof props.t === 'function' ? props.t : (key) => key
 
+      // DSH 的设置弹窗挂在 body 上（z-index 1000），而本插件注册的 shell.overlay 在
+      // #root 内的宿主浮层里（z-index 20）。横幅留在那里会被设置弹窗整个盖住——
+      // 维护中心里点「更新」看到的更新提示、插件更新结果和本体下载进度都会消失。
+      // 直接挂到 body 上，z-index 9999 才能压过设置弹窗。
+      const renderBanner = (node) => {
+        if (!node || typeof document === 'undefined' || !document.body) return node
+        if (!ReactDOM || typeof ReactDOM.createPortal !== 'function') return node
+        try {
+          return ReactDOM.createPortal(node, document.body)
+        } catch {
+          return node
+        }
+      }
+
       const [state, setState] = React.useState(() => bannerStore.get())
 
       const [actionError, setActionError] = React.useState(null)
@@ -20139,7 +20172,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
       const phase = desktop && desktop.phase
 
-      const busyPhase = phase === 'downloading' || phase === 'installing' || phase === 'starting'
+      const busyPhase = phase === 'downloading' || phase === 'verifying' || phase === 'ready' || phase === 'installing' || phase === 'starting'
 
       if (busyPhase) {
 
@@ -20155,13 +20188,21 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           ? t('downloadingTitle')
 
-          : phase === 'installing'
+          : phase === 'verifying'
 
-            ? t('installingTitle')
+            ? t('verifyingTitle')
 
-            : t('startingTitle')
+            : phase === 'ready'
 
-        return h('div', {
+              ? t('readyTitle')
+
+              : phase === 'installing'
+
+                ? t('installingTitle')
+
+                : t('startingTitle')
+
+        return renderBanner(h('div', {
 
           className: 'uc-banner uc-banner-update uc-banner-progress',
 
@@ -20217,7 +20258,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
           ),
 
-        )
+        ))
 
       }
 
@@ -20230,7 +20271,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
       const failed = isUpdate ? 0 : state.items.filter((item) => !item.ok).length
 
       // 失败时把原因带上，否则只看到「1 个失败」不知道错在哪
-      const failedReason = state.items.filter((item) => !item.ok && item.error).map((item) => item.error).join('；')
+      const failedReason = isUpdate ? '' : state.items.filter((item) => !item.ok && item.error).map((item) => item.error).join('；')
       const detail = isUpdate
 
         ? (state.detail || '')
@@ -20263,7 +20304,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
       const isError = state.kind === 'error'
 
-      return h('div', {
+      return renderBanner(h('div', {
 
         className,
 
@@ -20377,7 +20418,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         ),
 
-      )
+      ))
 
     }
 

@@ -8266,6 +8266,8 @@ function applyLook() {
 
       boostOn: '已开启，排除项已添加（{time}）',
 
+      boostStale: '记录已过期：应用或插件目录变了，排除项需要重新应用。点一下开关即可重新添加（会弹一次 UAC）',
+
       boostOff: '已关闭，排除项已移除',
 
       boostUnknown: '还没设置过：打开开关会弹一次 UAC，确认后生效',
@@ -9189,6 +9191,8 @@ function applyLook() {
       boostHint: 'Add DSH to the Defender exclusions',
 
       boostOn: 'On — exclusions added ({time})',
+
+      boostStale: 'Stale: the app or plugin folder moved; exclusions need to be re-applied. Toggle the switch to re-add them (one UAC prompt)',
 
       boostOff: 'Off — exclusions removed',
 
@@ -15496,11 +15500,15 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         
                             ? t('boostUnknown')
         
-                            : boostState.enabled
+                            : boostState.stale
+
+                              ? t('boostStale')
+
+                              : boostState.enabled
         
-                              ? t('boostOn', { time: boostState.at ? new Date(boostState.at).toLocaleString() : '' })
+                                ? t('boostOn', { time: boostState.at ? new Date(boostState.at).toLocaleString() : '' })
         
-                              : t('boostOff')),
+                                : t('boostOff')),
         
                   ),
         
@@ -18112,7 +18120,9 @@ function TabPane(props) {
 
         if (boostBusy) return
 
-        const next = !(boostState && boostState.enabled)
+        // A stale record (paths moved) means the exclusions were never applied to
+        // the current install, so the first click re-applies instead of turning off.
+        const next = !(boostState && boostState.enabled && !boostState.stale)
 
         setBoostBusy(true)
 

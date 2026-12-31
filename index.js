@@ -651,7 +651,10 @@ async function writeIgnoreMap(map) {
 const SAFE_MODE_PS1 = String.raw`param([switch]$Silent)
 $ErrorActionPreference = 'Stop'
 $profileDir = Join-Path $env:USERPROFILE '.dsh\profiles\desktop'
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe'
+$exe = $env:DSH_NODE_EXECUTABLE
+if (-not $exe) { $exe = (Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path) }
+if (-not $exe) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
+if (-not (Test-Path $exe)) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
 $pkg = Join-Path $profileDir 'package.json'
 $patch = Join-Path $profileDir 'cordis.patch.yml'
 $backupDir = Join-Path $env:USERPROFILE '.dsh\update-center\safe-backup'
@@ -680,7 +683,10 @@ if (-not $Silent) { Read-Host '按回车关闭窗口' }
 const RESTORE_PS1 = String.raw`param([switch]$Silent)
 $ErrorActionPreference = 'Stop'
 $profileDir = Join-Path $env:USERPROFILE '.dsh\profiles\desktop'
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe'
+$exe = $env:DSH_NODE_EXECUTABLE
+if (-not $exe) { $exe = (Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path) }
+if (-not $exe) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
+if (-not (Test-Path $exe)) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
 $backupDir = Join-Path $env:USERPROFILE '.dsh\update-center\safe-backup'
 
 $running = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue
@@ -710,7 +716,10 @@ if (-not $Silent) { Read-Host '按回车关闭窗口' }
 
 const SAFE_LAUNCH_PS1 = String.raw`param([switch]$Silent)
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe'
+$exe = $env:DSH_NODE_EXECUTABLE
+if (-not $exe) { $exe = (Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path) }
+if (-not $exe) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
+if (-not (Test-Path $exe)) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
 $profileDir = Join-Path $env:USERPROFILE '.dsh\profiles\desktop'
 $pkg = Join-Path $profileDir 'package.json'
 $patch = Join-Path $profileDir 'cordis.patch.yml'
@@ -783,7 +792,10 @@ if (-not $Silent) { Read-Host '按回车关闭窗口' }
 
 const PLAIN_LAUNCH_PS1 = String.raw`param([switch]$Silent)
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe'
+$exe = $env:DSH_NODE_EXECUTABLE
+if (-not $exe) { $exe = (Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path) }
+if (-not $exe) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
+if (-not (Test-Path $exe)) { $exe = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\DeepSeek Harness.exe' }
 
 $running = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue
 if ($running) { Write-Host '应用已经在运行。' -ForegroundColor Yellow; if (-not $Silent) { Read-Host '按回车退出' }; exit 0 }
@@ -2296,11 +2308,26 @@ const STARTUP_BOOST_SCRIPT = path.join(SAFE_DIR, 'startup-boost.ps1')
 const STARTUP_BOOST_LAUNCHER = path.join(SAFE_DIR, 'startup-boost-launch.ps1')
 
 function startupBoostPaths() {
-  return [
-    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'DeepSeek Harness'),
-    path.join(homedir(), '.dsh'),
-    path.dirname(PLUGIN_DIR),
-  ].filter(Boolean)
+  const out = []
+  const add = (p) => {
+    if (!p) return
+    try {
+      if (existsSync(p) && !out.includes(p)) out.push(p)
+    } catch {
+      /* ignore */
+    }
+  }
+  // DSH can live anywhere (D:\\dsh, a custom folder, or the default LOCALAPPDATA
+  // location). Prefer the real running executable's folder, then the known defaults.
+  const exe = process.env.DSH_NODE_EXECUTABLE || process.execPath || ''
+  if (exe) add(path.dirname(exe))
+  if (process.env.LOCALAPPDATA) add(path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness'))
+  add(path.join(homedir(), '.dsh'))
+  // The plugin directory (D:\\全局\\.agents\\plugins\\dsh-concierge) and its parent
+  // (the plugins folder) both matter: the link is scanned on every load.
+  add(PLUGIN_DIR)
+  add(path.dirname(PLUGIN_DIR))
+  return out
 }
 
 function buildStartupBoostScript(enabled, ownedPaths = []) {
@@ -2358,7 +2385,19 @@ async function readStartupBoost() {
     // PowerShell's Set-Content -Encoding UTF8 writes a BOM; JSON.parse chokes on it.
     const text = (await readFile(STARTUP_BOOST_FILE, 'utf8')).replace(/^\uFEFF/, '')
     const parsed = JSON.parse(text)
-    return parsed && typeof parsed === 'object' ? parsed : null
+    if (!parsed || typeof parsed !== 'object') return null
+    // The recorded state is only trustworthy while its paths still exist. The app
+    // moved from LOCALAPPDATA to D:\\dsh (and plugins from E:\\ to D:\\), which
+    // silently left a stale "enabled: true" pointing at deleted folders.
+    const wanted = startupBoostPaths()
+    const recorded = Array.isArray(parsed.paths) ? parsed.paths : []
+    const missing = wanted.filter((p) => !recorded.includes(p))
+    const stale = recorded.filter((p) => !wanted.includes(p))
+    if (missing.length > 0 || stale.length > 0) {
+      parsed.stale = true
+      parsed.missingPaths = missing
+    }
+    return parsed
   } catch {
     return null
   }

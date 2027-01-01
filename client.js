@@ -989,8 +989,7 @@ html[data-dsh-glass="1"][data-dsh-wall-video="1"] #dsh-concierge-glass::after {
  *
  * 判断靠 html 上的 data-dsh-wall 系列属性，它们由壁纸切换时写在根节点上。 */
 html[data-dsh-glass="1"][data-dsh-wall-video="1"],
-html[data-dsh-glass="1"][data-dsh-wall-image="1"],
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) {
+html[data-dsh-glass="1"][data-dsh-wall-image="1"] {
   --dsh-concierge-veil: .34;
   --dsh-concierge-veil-2: .18;
 }
@@ -1015,10 +1014,9 @@ html[data-dsh-glass-scheme="dark"][data-dsh-wall-image="1"] {
    正文走。这也正好解释「只有动态壁纸时才有」：这条规则挂在
    [data-dsh-wall-video="1"] 上。 */
 
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [data-conversation-region],
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [data-conversation-region] {
-  /* 不再改 position —— 保持宿主自己的布局。 */
-}
+/* 这条规则不再改 position —— 保持宿主自己的布局。
+   原来带的 :has(#dsh-concierge-glass video) 分支已删：视频在播时
+   data-dsh-wall-video 一定会被设上，热路径上不必再做 :has 子树匹配。 */
 
 /* 视频壁纸下不改文字颜色。
    白纱帘是把画面**提亮**的，那是为了配**深色字** —— 字白就自相矛盾了：
@@ -1042,11 +1040,7 @@ html[data-dsh-glass="1"][data-dsh-glass-scheme="dark"][data-dsh-wall-video="1"] 
 
    所以这里不单方面改字色，交回宿主自己的配色（浅底深字）。 */
 
-html[data-dsh-glass="1"][data-dsh-wall-video="1"] [class*="_sidebarCol"] :is(span, div, p, a, small, time),
-
-html[data-dsh-glass="1"]:has(#dsh-concierge-glass video) [class*="_sidebarCol"] :is(span, div, p, a, small, time) {
-
-}
+/* 这里原来有一条空的 :has(video) 规则，已删。 */
 
 /* 品牌区只退出差值混合，不动颜色。
 
@@ -1579,19 +1573,10 @@ html[data-dsh-glass="1"] [class*="_centerCol"] > * {
 
    和下面的内容各压一层，交界处就是一条横带。 */
 
-html[data-dsh-glass="1"] [class*="_centerCol"]:has([data-conversation-region="chat"]) > *:not(:has([data-conversation-region="chat"])) {
-
-  background: linear-gradient(
-
-    to bottom,
-
-    rgba(var(--dsh-tint-rgb), 0.16) calc(100% - 16px),
-
-    rgba(var(--dsh-tint-rgb), 0) 100%
-
-  ) !important;
-
-}
+/* 原写法在中心列上挂了两层 :has()，会话区每次 DOM 变动都要重新做子树匹配。
+   但实测当前 DSH（0.4.1）的结构是 centerCol 只有一个直接子元素 mainPanel，
+   而会话区在 mainPanel 里面 —— 规则里的 :has(chat) > *:not(:has(chat)) 永远
+   匹配不到任何元素。整条删掉：视觉不变，热路径上少两条 :has()。 */
 
 /* 玻璃皮肤里不要任何「毛玻璃」：
 
@@ -2387,11 +2372,46 @@ function measurePageFps(ms, done) {
   raf = window.requestAnimationFrame(tick)
 }
 
+    /* 动态壁纸是否真的在播（视频在播）。
+     * 上报给宿主：只有视频真的在播时窗口才关掉后台节流（防止系统把正在播的
+     * 壁纸误判为不可见而停掉解码）。静态壁纸、外观关闭、视频暂停或不存在时
+     * 一律恢复后台节流，这样窗口被盖住/最小化后 Chromium 才会真正降频。
+     * 场景壁纸（WebWallGL）由自己的 iframe 在失焦/隐藏时暂停，不需要宿主关节流。 */
+    let wallThrottleLast = null
+    let wallThrottleLastAt = 0
+    let wallThrottleSeq = 0
+    function reportWallThrottle(active) {
+      const next = active === true
+      // 状态没变就不发；但每 20 秒重报一次当前状态 —— 宿主侧状态可能在
+      // 插件重挂/重启后回到默认，不重报就会一直停在「后台节流开着」。
+      if (next === wallThrottleLast && Date.now() - wallThrottleLastAt < 20000) return
+      wallThrottleLast = next
+      wallThrottleLastAt = Date.now()
+      const seq = ++wallThrottleSeq
+      try {
+        fetch(`${API}/throttle`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ active: next }),
+        }).then((response) => response.json()).then((body) => {
+          if (seq !== wallThrottleSeq) return
+          if (!body || body.ok !== true) wallThrottleLast = null
+        }).catch(() => {
+          if (seq === wallThrottleSeq) wallThrottleLast = null
+        })
+      } catch {
+        wallThrottleLast = null
+      }
+    }
+
     function syncWallVideo() {
 
       const node = typeof document !== 'undefined' && document.querySelector('#dsh-concierge-glass video')
 
-      if (!node) return
+      if (!node) {
+        reportWallThrottle(false)
+        return
+      }
 
       if (wallVideoShouldPause()) {
 
@@ -2408,6 +2428,8 @@ function measurePageFps(ms, done) {
         if (played && typeof played.catch === 'function') played.catch(() => {})
 
       }
+
+      reportWallThrottle(Boolean(look.enabled) && isGlassSkin() && !node.paused && look.wall && look.wall.mode === 'video')
 
     }
 
@@ -3354,6 +3376,8 @@ function measurePageFps(ms, done) {
         } catch { /* 忽略 */ }
         video.remove()
         stopFpsProbe()
+        // 视频被拆掉后立刻恢复后台节流，不用等 2 秒看门狗。
+        reportWallThrottle(false)
 
       }
 
@@ -4137,6 +4161,7 @@ window.addEventListener('resize', () => {
         // 全屏壁纸层和磨砂条直接摘出文档，而不是留着用 display:none 藏着。
         const glass = document.getElementById('dsh-concierge-glass')
         if (glass && glass.parentNode) glass.parentNode.removeChild(glass)
+        reportWallThrottle(false)
       }
 
       /* ---- 性能 ---- */
@@ -5582,9 +5607,9 @@ window.addEventListener('resize', () => {
 
       }
 
-      // 什么时候需要帧率：窗口可见，并且（性能面板开着 或 正在流式输出）。
+      // 什么时候需要帧率：窗口可见，并且（性能面板开着 或 自动降档在流式时需要样本）。
 
-      // 面板关着、也没在生成回复时，没有任何东西在动，采样纯属空转。
+      // 面板关着、自动降档也关着时，没人要帧率数字，采样纯属空转。
 
       const wantSampling = () => {
 
@@ -5595,7 +5620,7 @@ window.addEventListener('resize', () => {
 
         if (document.visibilityState === 'hidden') return false
 
-        return perfListeners.size > 0 || Boolean(perf.streaming)
+        return perfListeners.size > 0 || (Boolean(perf.auto) && Boolean(perf.streaming))
 
       }
 
@@ -18180,6 +18205,11 @@ function TabPane(props) {
 
       React.useEffect(() => {
 
+        // 只有性能页真正打开时才需要帧率快照。以前这里无条件订阅：
+        // 设置面板一挂载 perfListeners 就非空，wantSampling() 永远为真，
+        // 120Hz 的 rAF 采样在别的标签页也照跑，还每秒触发整块面板重渲染。
+        if (tab !== 'perf') return undefined
+
         const listener = () => setPerfSnapshot({ ...perf })
 
         perfListeners.add(listener)
@@ -18190,7 +18220,7 @@ function TabPane(props) {
 
         }
 
-      }, [])
+      }, [tab])
 
       // 浮层诊断只在「性能」标签页打开且性能总开关开着时跑，切走立刻断开；不跟着设置页一直监听整页 DOM。
       React.useEffect(() => {

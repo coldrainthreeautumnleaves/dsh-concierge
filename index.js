@@ -1425,6 +1425,16 @@ export function apply(ctx) {
     'dsh-concierge: features route',
   )
 
+  // 动态壁纸在播时才关掉窗口后台节流（见上面的 ctx.effect）。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/throttle`,
+      handler: withGuard(ctx, (request, response) => handleThrottle(request, response)),
+    }),
+    'dsh-concierge: throttle route',
+  )
+
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
@@ -1447,14 +1457,10 @@ export function apply(ctx) {
 
   // CSP 探针：只用来回答一个问题 —— 应用页允不允许同源 iframe。
   // 通过就说明 webwallgl 可以按调研给的 iframe 方案接；不通过就得改成主页面挂 canvas。
-  /* 关掉窗口的后台节流。
-     Chromium 会主动停掉「不可见」视频的解码（Optimize background video
-     playback / ShouldDisableVideoWhenHidden），而 Windows 上的遮挡判定不可靠：
-     窗口被盖住、焦点不在，都可能被标记不可见，壁纸视频就停了。
-     渲染进程没有任何 API 能关掉这个行为，唯一真正的开关在主进程 ——
-     webContents.setBackgroundThrottling(false)。
-     插件的宿主半边就跑在主进程里，所以这里能直接设。
-     只影响 DSH 自己的窗口，不动别的进程。 */
+  /* 后台节流默认保持 Chromium 自己的行为。只有「外观开着 + 动态壁纸
+     真的在播」时才关掉它，防止壁纸被系统误判为不可见而停住。
+     以前这里无条件对所有窗口关掉节流：外观一关、或静态壁纸时，
+     窗口被别的窗口盖住后渲染进程仍然全速跑，白烧 CPU/GPU。 */
   ctx.effect(() => {
     let cancelled = false
     const apply = async () => {
@@ -1463,9 +1469,10 @@ export function apply(ctx) {
         const electron = await import('electron')
         const { BrowserWindow } = electron.default || electron
         if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') return
+        const wanted = wallThrottleOff
         for (const win of BrowserWindow.getAllWindows()) {
           if (win && win.webContents && typeof win.webContents.setBackgroundThrottling === 'function') {
-            win.webContents.setBackgroundThrottling(false)
+            win.webContents.setBackgroundThrottling(!wanted)
           }
 
             // 窗口边框内侧那条 2px 白线（#f3f3f3）是 BrowserWindow 的默认底色。
@@ -1475,18 +1482,35 @@ export function apply(ctx) {
               try { win.setBackgroundColor('#eef1f8') } catch { /* 旧版本没有这个方法就跳过 */ }
             }
         }
+        wallThrottleApplied = wanted
       } catch {
         /* 非 Electron 环境（Web）没有这个能力，忽略 */
       }
     }
+    wallThrottleApplier = () => { void apply() }
     // 插件加载时窗口可能还没建好，延迟补一次
     const timer = setTimeout(apply, 3000)
     void apply()
     return () => {
       cancelled = true
       clearTimeout(timer)
+      wallThrottleApplier = null
+      wallThrottleOff = false
+      wallThrottleApplied = null
+      // 插件卸载时把节流还回去，别让 DSH 停在被我们改过的状态
+      void (async () => {
+        try {
+          const electron = await import('electron')
+          const { BrowserWindow } = electron.default || electron
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (win && win.webContents && typeof win.webContents.setBackgroundThrottling === 'function') {
+              win.webContents.setBackgroundThrottling(true)
+            }
+          }
+        } catch { /* ignore */ }
+      })()
     }
-  }, 'dsh-concierge: disable background throttling')
+  }, 'dsh-concierge: dynamic-wallpaper background throttling')
 
 /* 窗口边框的常驻 watcher。
  *
@@ -2135,7 +2159,25 @@ async function handleFeatures(request, response) {
     }
     const next = await writeFeatures(patch)
     syncConciergeTools()
+    if (next.look !== true) await setWallThrottleActive(false)
     sendNodeJson(response, { ok: true, ...next }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+  }
+}
+
+async function handleThrottle(request, response) {
+  try {
+    if (request.method !== 'POST') {
+      response.statusCode = 405
+      response.setHeader('allow', 'POST')
+      response.end()
+      return
+    }
+    const body = await readNodeJson(request)
+    const active = Boolean(body && body.active === true) && featureOn('look')
+    await setWallThrottleActive(active)
+    sendNodeJson(response, { ok: true, active: wallThrottleOff }, 200)
   } catch (error) {
     sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
   }
@@ -2665,6 +2707,19 @@ const WINDOW_BORDER_COLOR_FILE = path.join(DATA_DIR, 'window-border.txt')
 const WINDOW_BORDER_WATCHER = path.join(PLUGIN_DIR, 'assets', 'window-border-watcher.ps1')
 
 let windowBorderWatcher = null
+
+/* 动态壁纸是否真的在播（由页面通过 /throttle 上报）。
+ * 只有它为 true 时才关闭窗口后台节流，见 apply 里的 ctx.effect。 */
+let wallThrottleOff = false
+let wallThrottleApplied = null
+let wallThrottleApplier = null
+
+function setWallThrottleActive(active) {
+  const next = active === true
+  wallThrottleOff = next
+  if (wallThrottleApplied === next) return
+  if (typeof wallThrottleApplier === 'function') wallThrottleApplier()
+}
 
 /* 杀掉整棵进程树，不只是 PowerShell 本身。
  *

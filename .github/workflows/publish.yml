@@ -189,33 +189,66 @@ jobs:
       # version can reach this point twice. The second run used to fail on npm's
       # "cannot publish over the previously published versions" and leave a red
       # run behind; skip it instead of failing.
+      #
+      # npm does not make a freshly published version visible instantly: it
+      # answers "Your package is being processed and may take a few minutes".
+      # A Release created right after the tag push can therefore run this check
+      # before the version is visible and wrongly think it was never published,
+      # then publish again and hit E409 "Cannot publish over previously staged
+      # version". So poll for a short window before deciding it is absent.
       - name: Skip when this version is already on npm
         id: exists
         run: |
           pkg=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
           base="${pkg##*/}"
-          # The packument is CDN-cached for a few minutes, so a Release created
-          # right after the tag push can still see the previous latest version.
-          # The per-version tarball URL is a fresh path: it answers 200 as soon
-          # as the publish has landed, which closes that duplicate-publish gap.
-          if npm view "$pkg@$version" version >/dev/null 2>&1 \
-            || curl -fsSI "https://registry.npmjs.org/${pkg}/-/${base}-${version}.tgz" >/dev/null 2>&1; then
-            echo "::notice::$pkg@$version is already on npm; nothing to publish"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+          on_npm() {
+            npm view "$pkg@$version" version >/dev/null 2>&1 \
+              || curl -fsSI "https://registry.npmjs.org/${pkg}/-/${base}-${version}.tgz" >/dev/null 2>&1
+          }
+          # Poll for up to ~150s so a duplicate run that lands while npm is
+          # still processing the first publish waits it out instead of
+          # re-publishing and failing with E409.
+          for attempt in $(seq 1 30); do
+            if on_npm; then
+              echo "::notice::$pkg@$version is already on npm; nothing to publish"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            echo "attempt $attempt/30: $pkg@$version not visible on npm yet, waiting..."
+            sleep 5
+          done
 
       # --provenance is not just a nice-to-have here: without it the OIDC
       # exchange does not happen at all and publish fails with ENEEDAUTH,
       # even though the trusted publisher is configured correctly.
+      #
+      # If a concurrent run already staged this exact version, npm answers
+      # E409 "Cannot publish over previously staged version". That is a
+      # duplicate publish, not a real failure: treat it as success so the
+      # second trigger does not leave a red run behind.
       - name: Publish to npm
+        id: publish
         if: steps.exists.outputs.skip != 'true'
         run: |
           channel="${{ steps.dist.outputs.tag }}"
+          set +e
           if [ -n "$channel" ]; then
-            npm publish --access public --provenance --tag "$channel"
+            out=$(npm publish --access public --provenance --tag "$channel" 2>&1)
           else
-            npm publish --access public --provenance
+            out=$(npm publish --access public --provenance 2>&1)
+          fi
+          status=$?
+          echo "$out"
+          if [ $status -ne 0 ]; then
+            if echo "$out" | grep -qE 'E409|Cannot publish over previously (published|staged) version'; then
+              pkg=$(node -p "require('./package.json').name")
+              version=$(node -p "require('./package.json').version")
+              echo "::notice::$pkg@$version already staged on npm; treating as duplicate run"
+              echo "duplicate=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            exit $status
           fi
 
       # Provenance is generated automatically for public repos using

@@ -2372,13 +2372,19 @@ function startupBoostPaths() {
   return out
 }
 
-function buildStartupBoostScript(enabled, ownedPaths = []) {
+function buildStartupBoostScript(enabled, ownedPaths = [], recordedPaths = []) {
   const quote = (s) => `'${String(s).replace(/'/g, "''")}'`
   const quoted = startupBoostPaths().map(quote).join(', ')
   const owned = (Array.isArray(ownedPaths) ? ownedPaths : []).map(quote).join(', ')
+  // Paths that the previous run recorded as enabled. When turning the boost off
+  // we remove any of these that still exist — even if they were already in
+  // Defender before this plugin ran (then `owned` stays empty, and relying on
+  // `owned` alone made the switch impossible to turn off).
+  const recorded = (Array.isArray(recordedPaths) ? recordedPaths : []).map(quote).join(', ')
   return `$ErrorActionPreference = 'Stop'
 $paths = @(${quoted})
 $owned = @(${owned})
+$recorded = @(${recorded})
 $result = [ordered]@{
   ok = $true
   enabled = ${enabled ? '$true' : '$false'}
@@ -2403,7 +2409,7 @@ foreach ($p in $paths) {
       $result.errors += $_.Exception.Message
     }
   } else {
-    if (-not ($owned -contains $p)) { continue }
+    if (-not ($owned -contains $p) -and -not ($recorded -contains $p)) { continue }
     if (-not $present) { $owned = @($owned | Where-Object { $_ -ne $p }); continue }
     try {
       Remove-MpPreference -ExclusionPath $p -ErrorAction Stop
@@ -2467,8 +2473,9 @@ async function handleStartupBoost(request, response) {
     const enabled = body.enabled
     const previousBoost = await readStartupBoost()
     const ownedPaths = previousBoost && Array.isArray(previousBoost.owned) ? previousBoost.owned : []
+    const recordedPaths = previousBoost && Array.isArray(previousBoost.paths) ? previousBoost.paths : []
     await mkdir(SAFE_DIR, { recursive: true })
-    await writeFile(STARTUP_BOOST_SCRIPT, `\uFEFF${buildStartupBoostScript(enabled, ownedPaths)}`, 'utf8')
+    await writeFile(STARTUP_BOOST_SCRIPT, `\uFEFF${buildStartupBoostScript(enabled, ownedPaths, recordedPaths)}`, 'utf8')
     // Elevation lives in its own .ps1: passing the whole Start-Process call as
     // a -Command string got mangled by Node's Windows argument quoting.
     await writeFile(

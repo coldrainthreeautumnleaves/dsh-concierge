@@ -8556,6 +8556,28 @@ function applyLook() {
       tokenDocWhere: '插件从哪里读：环境变量 GITHUB_TOKEN → GH_TOKEN → 本机 ~/.dsh/update-center/settings.json，环境变量优先。保存后立即生效。',
 
       tokenFromEnv: '已从环境变量读取 GITHUB_TOKEN，这里的输入会被环境变量覆盖。',
+      accessTitle: '访问',
+      accessHint: '查看 dsh-concierge 用到的网络线路，并选择 npm 镜像的切换方式。自动模式会先探测，把最快且可达的镜像排在前面；手动模式由你指定优先使用的镜像。当前镜像不可用时会依次尝试其余大厂镜像。',
+      accessModeLabel: '切换方式',
+      accessModeAuto: '自动',
+      accessModeManual: '手动',
+      accessRegistryLabel: 'npm 镜像',
+      accessRegistry_npmjs: 'npm 官方',
+      accessRegistry_aliyun: '阿里云 npmmirror',
+      accessRegistry_tencent: '腾讯云',
+      accessRegistry_huawei: '华为云',
+      accessCurrent: '当前',
+      accessEffective: '当前生效',
+      accessEffectiveNone: '没有可用镜像',
+      accessReprobe: '重新检测',
+      accessProbing: '检测中…',
+      accessReachable: '可达',
+      accessUnreachable: '不可达',
+      accessUntested: '未检测',
+      accessGithubTitle: 'GitHub 官方 API',
+      accessGithubRate: '配额 {remaining}/{limit}',
+      accessGithubAlwaysOfficial: 'GitHub 只直连官方 api.github.com，不使用镜像或第三方加速。',
+      accessScopeNote: '自动/手动切换作用于 dsh-concierge 的插件版本检查、安装与更新；DSH 插件管理器同样配置了这四家 npm 镜像依次回退。其他插件市场使用各自的设置。',
 
       safeModeHint: '快捷方式指向 safe-launch.cmd',
 
@@ -9472,6 +9494,28 @@ function applyLook() {
       tokenDocWhere: 'Where it is read from: GITHUB_TOKEN → GH_TOKEN → ~/.dsh/update-center/settings.json; the environment wins. Saving applies immediately.',
 
       tokenFromEnv: 'GITHUB_TOKEN is set in the environment; it overrides this field.',
+      accessTitle: 'Access',
+      accessHint: 'Network routes used by dsh-concierge, and how the npm mirror is chosen. Auto probes first and puts the fastest reachable mirror first; Manual puts your selected mirror first. If it is unreachable, the other big-vendor mirrors are tried in turn.',
+      accessModeLabel: 'Switch mode',
+      accessModeAuto: 'Auto',
+      accessModeManual: 'Manual',
+      accessRegistryLabel: 'npm mirror',
+      accessRegistry_npmjs: 'npm official',
+      accessRegistry_aliyun: 'Alibaba Cloud npmmirror',
+      accessRegistry_tencent: 'Tencent Cloud',
+      accessRegistry_huawei: 'Huawei Cloud',
+      accessCurrent: 'Current',
+      accessEffective: 'Active',
+      accessEffectiveNone: 'No reachable mirror',
+      accessReprobe: 'Probe again',
+      accessProbing: 'Probing…',
+      accessReachable: 'Reachable',
+      accessUnreachable: 'Unreachable',
+      accessUntested: 'Not probed',
+      accessGithubTitle: 'GitHub official API',
+      accessGithubRate: 'Quota {remaining}/{limit}',
+      accessGithubAlwaysOfficial: 'GitHub is only reached through the official api.github.com; no mirrors or third-party proxies are used.',
+      accessScopeNote: 'Auto/Manual applies to dsh-concierge plugin version checks, installs and updates; DSH\'s plugin manager is likewise configured to fall back across these four npm registries. Other marketplaces keep their own settings.',
 
       safeModeHint: 'Shortcut → safe-launch.cmd',
 
@@ -12168,6 +12212,31 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
       color-mix(in srgb, #8b5cf6 3%, var(--dsw-alias-settings-card-fill)) 50%,
       color-mix(in srgb, var(--uc-brand) 8%, var(--dsw-alias-settings-card-fill)) 100%);
 }
+
+/* 访问卡片：官方 GitHub API 与大厂 npm 镜像的状态、切换方式 */
+.uc-access { padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 12px; }
+.uc-access-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.uc-access-hint { margin: 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-secondary); }
+.uc-access-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.uc-access-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.uc-access-label { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-secondary); }
+.uc-access-field .uc-select { width: 100%; box-sizing: border-box; }
+.uc-access-effective { font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-primary); }
+.uc-access-list { display: flex; flex-direction: column; border: var(--uc-hairline) solid var(--uc-sep); border-radius: var(--uc-r-control); overflow: hidden; }
+.uc-access-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: var(--uc-hairline) solid var(--uc-sep); }
+.uc-access-row:last-child { border-bottom: none; }
+.uc-access-row-on { background: color-mix(in srgb, var(--uc-accent) 6%, transparent); }
+.uc-access-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.uc-access-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--uc-fs-body); line-height: var(--uc-lh-body); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.uc-access-url { font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.uc-access-status { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.uc-access-status .uc-chip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 20px; }
+.uc-access-github { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.uc-access-github .uc-access-row { border: var(--uc-hairline) solid var(--uc-sep); border-radius: var(--uc-r-control); }
+.uc-access-note { margin: 0; font-size: var(--uc-fs-small); line-height: var(--uc-lh-small); color: var(--dsw-alias-label-tertiary); }
+.uc-access .uc-notice-inline { margin: 0; }
+@media (max-width: 720px) { .uc-access-controls { grid-template-columns: 1fr; } }
+
 `
 
     // A corner toast, not a centered bar: the centered version covered the
@@ -15566,6 +15635,100 @@ function FoldersCard(props) {
  *
  * 从 UpdateCenter 里抽出来的独立组件。
  */
+function AccessCard(props) {
+  const { t, accessState, accessBusy, accessError, changeAccessMode, changeAccessRegistry, reprobeAccess } = props
+  const state = accessState
+  const registries = state && Array.isArray(state.registries) ? state.registries : []
+  const github = state ? state.github : null
+  const effective = state ? state.effective : null
+  const probeChip = (probe) => {
+    if (!probe) return h('span', { className: 'uc-chip' }, t('accessUntested'))
+    if (probe.ok) return h('span', { className: 'uc-chip uc-chip-ok' }, `${t('accessReachable')} · ${probe.ms} ms`)
+    return h('span', { className: 'uc-chip uc-chip-err', title: probe.error || '' }, `${t('accessUnreachable')}${probe.error ? ' · ' + probe.error : ''}`)
+  }
+  return (
+    h('section', { className: 'uc-card' },
+      h('div', { className: 'uc-card-head' },
+        h('div', { className: 'uc-card-title' }, t('accessTitle')),
+        h('div', { className: 'uc-access-head' },
+          state ? h('span', { className: 'uc-chip' }, state.mode === 'auto' ? t('accessModeAuto') : t('accessModeManual')) : null,
+          h('button', {
+            type: 'button',
+            className: 'uc-btn uc-btn-ghost',
+            disabled: accessBusy,
+            onClick: reprobeAccess,
+          }, accessBusy ? t('accessProbing') : t('accessReprobe')),
+        ),
+      ),
+      h('div', { className: 'uc-access' },
+        h('p', { className: 'uc-access-hint' }, t('accessHint')),
+        accessError ? h('div', { className: 'uc-notice uc-notice-err uc-notice-inline', role: 'alert' }, accessError) : null,
+        h('div', { className: 'uc-access-controls' },
+          h('label', { className: 'uc-access-field' },
+            h('span', { className: 'uc-access-label' }, t('accessModeLabel')),
+            h('select', {
+              className: 'uc-select',
+              value: state ? state.mode : 'auto',
+              disabled: accessBusy || !state,
+              onChange: (event) => changeAccessMode(event.target.value),
+            },
+              h('option', { value: 'auto' }, t('accessModeAuto')),
+              h('option', { value: 'manual' }, t('accessModeManual')),
+            ),
+          ),
+          h('label', { className: 'uc-access-field' },
+            h('span', { className: 'uc-access-label' }, t('accessRegistryLabel')),
+            h('select', {
+              className: 'uc-select',
+              value: state ? state.registry : '',
+              disabled: accessBusy || !state || state.mode !== 'manual',
+              onChange: (event) => changeAccessRegistry(event.target.value),
+            },
+              registries.map((item) => h('option', { key: item.id, value: item.id }, t('accessRegistry_' + item.id))),
+            ),
+          ),
+        ),
+        state && state.mode === 'auto'
+          ? h('div', { className: 'uc-access-effective' }, `${t('accessEffective')}：${effective ? t('accessRegistry_' + effective) : t('accessEffectiveNone')}`)
+          : null,
+        h('div', { className: 'uc-access-list' },
+          registries.map((item) => h('div', {
+            key: item.id,
+            className: 'uc-access-row' + (effective === item.id ? ' uc-access-row-on' : ''),
+          },
+            h('div', { className: 'uc-access-main' },
+              h('div', { className: 'uc-access-name' },
+                t('accessRegistry_' + item.id),
+                effective === item.id ? h('span', { className: 'uc-chip uc-chip-ok' }, t('accessCurrent')) : null,
+              ),
+              h('div', { className: 'uc-access-url' }, item.base),
+            ),
+            h('div', { className: 'uc-access-status' }, probeChip(item.probe)),
+          )),
+        ),
+        github ? h('div', { className: 'uc-access-github' },
+          h('div', { className: 'uc-access-row' },
+            h('div', { className: 'uc-access-main' },
+              h('div', { className: 'uc-access-name' },
+                t('accessGithubTitle'),
+                probeChip(github),
+              ),
+              h('div', { className: 'uc-access-url' }, 'https://api.github.com'),
+            ),
+            h('div', { className: 'uc-access-status' },
+              github.ok && github.limit !== null && github.limit !== undefined
+                ? h('span', { className: 'uc-chip' }, t('accessGithubRate', { remaining: github.remaining, limit: github.limit }))
+                : (github.error ? h('span', { className: 'uc-chip uc-chip-err' }, github.error) : null),
+            ),
+          ),
+          h('p', { className: 'uc-access-hint' }, t('accessGithubAlwaysOfficial')),
+        ) : null,
+        h('p', { className: 'uc-access-note' }, t('accessScopeNote')),
+      ),
+    )
+  )
+}
+
 function TokenCard(props) {
   const { t, tokenState, tokenInput, setTokenInput, saveToken, clearingToken, clearToken } = props
   return (
@@ -17509,6 +17672,9 @@ function TabPane(props) {
       const [tokenInput, setTokenInput] = React.useState('')
 
       const [tokenState, setTokenState] = React.useState(null)
+      const [accessState, setAccessState] = React.useState(null)
+      const [accessBusy, setAccessBusy] = React.useState(false)
+      const [accessError, setAccessError] = React.useState('')
 
       const [npmSpec, setNpmSpec] = React.useState('')
 
@@ -18892,6 +19058,68 @@ function TabPane(props) {
 
       }, [loadTokenState])
 
+      const loadAccessState = React.useCallback(async () => {
+        setAccessBusy(true)
+        setAccessError('')
+        try {
+          const response = await fetch(`${API}/access`, { cache: 'no-store' })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body || body.ok === false) {
+            setAccessError(body && body.error ? body.error : `HTTP ${response.status}`)
+          } else {
+            setAccessState(body)
+          }
+        } catch (error) {
+          setAccessError(error && error.message ? error.message : String(error))
+        } finally {
+          setAccessBusy(false)
+        }
+      }, [])
+
+      React.useEffect(() => {
+        void loadAccessState()
+      }, [loadAccessState])
+
+      const postAccess = React.useCallback(async (payload) => {
+        setAccessBusy(true)
+        setAccessError('')
+        try {
+          const response = await fetch(`${API}/access`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body || body.ok === false) {
+            const message = body && body.error ? body.error : `HTTP ${response.status}`
+            setAccessError(message)
+            setNotice({ kind: 'err', text: message })
+          } else {
+            setAccessState(body)
+          }
+        } catch (error) {
+          const message = error && error.message ? error.message : String(error)
+          setAccessError(message)
+          setNotice({ kind: 'err', text: message })
+        } finally {
+          setAccessBusy(false)
+        }
+      }, [])
+
+      const changeAccessMode = React.useCallback((mode) => {
+        if (!accessState || mode === accessState.mode) return
+        void postAccess({ mode })
+      }, [accessState, postAccess])
+
+      const changeAccessRegistry = React.useCallback((registry) => {
+        if (!accessState || registry === accessState.registry) return
+        void postAccess({ registry })
+      }, [accessState, postAccess])
+
+      const reprobeAccess = React.useCallback(() => {
+        void postAccess({ probe: true })
+      }, [postAccess])
+
       const saveToken = React.useCallback(async () => {
 
         setNotice(null)
@@ -19769,6 +19997,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
           data ? h(SourcesCard, { t, gitUrl, setGitUrl, addSource, addingSource, data, sourceBusy, installSource, loadGuide, removingSource, removeSource, guideRepo, guideLoading, guideData, restarting, restartNow }) : null,
           h(NpmInstallCard, { t, npmSpec, setNpmSpec, installingNpm, npmNotice, installNpm, restarting, restartNow }),
           data ? h(TokenCard, { t, tokenState, tokenInput, setTokenInput, saveToken, clearingToken, clearToken }) : null,
+          h(AccessCard, { t, accessState, accessBusy, accessError, changeAccessMode, changeAccessRegistry, reprobeAccess }),
           h(FoldersCard, { t, openFolder })
         ) : null,
 

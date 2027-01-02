@@ -57,7 +57,6 @@ const CACHE_TTL_MS = 5 * 60 * 1000
 const FETCH_TIMEOUT_MS = 8_000
 const CONCURRENCY = 32
 const REGISTRY_TIMEOUT_MS = 6_000
-const MIRROR_BASE = 'https://registry.npmmirror.com'
 const GITHUB_API = 'https://api.github.com'
 const GITHUB_RELEASES = 'https://github.com/deepseek-ai/deepseek-harness/releases'
 // Names whose last update asked for a restart; checked once on the next Host start.
@@ -82,6 +81,19 @@ const IGNORE_FILE = path.join(SAFE_DIR, 'ignore.json')
 // $DSH_HOME/llm-deepseek/files-v3.json）。这里照做。
 const DSH_HOME = process.env.DSH_HOME || path.join(homedir(), '.dsh')
 const DATA_DIR = path.join(DSH_HOME, 'dsh-concierge')
+
+// 访问设置：dsh-concierge 的 npm 请求走哪个大厂镜像（官方 npm / 阿里 / 腾讯 / 华为）。
+// 只允许这四家；GitHub 接口固定走官方 api.github.com，不接第三方加速站。
+const ACCESS_FILE = path.join(DATA_DIR, 'access.json')
+const ACCESS_PROBE_TTL_MS = 5 * 60 * 1000
+const ACCESS_PROBE_TIMEOUT_MS = 7_000
+const ACCESS_REGISTRIES = Object.freeze([
+  Object.freeze({ id: 'npmjs', name: 'npm 官方', base: 'https://registry.npmjs.org' }),
+  Object.freeze({ id: 'aliyun', name: '阿里云 npmmirror', base: 'https://registry.npmmirror.com' }),
+  Object.freeze({ id: 'tencent', name: '腾讯云 npm', base: 'https://mirrors.cloud.tencent.com/npm' }),
+  Object.freeze({ id: 'huawei', name: '华为云 npm', base: 'https://mirrors.huaweicloud.com/repository/npm' }),
+])
+const ACCESS_DEFAULT = Object.freeze({ mode: 'auto', registry: 'aliyun' })
 
 // 老位置：只在迁移时用一次。
 const LEGACY_DATA_DIR = path.join(DSH_HOME, 'profiles', 'desktop', 'data', 'dsh-concierge')
@@ -1396,6 +1408,16 @@ export function apply(ctx) {
     'dsh-concierge: settings route',
   )
 
+  // 访问状态与自动/手动切换。GET 读状态并（必要时）探测；POST 保存或强制重测。
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/access`,
+      handler: withGuard(ctx, (request, response) => handleAccess(request, response)),
+    }),
+    'dsh-concierge: access route',
+  )
+
   // 开机自启动：GET 读 Windows 注册表 Run 项，POST { enabled } 写入/移除。
   ctx.effect(
     () => ctx.webServer.register({
@@ -2178,6 +2200,46 @@ async function handleThrottle(request, response) {
     const active = Boolean(body && body.active === true) && featureOn('look')
     await setWallThrottleActive(active)
     sendNodeJson(response, { ok: true, active: wallThrottleOff }, 200)
+  } catch (error) {
+    sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
+  }
+}
+
+async function handleAccess(request, response) {
+  try {
+    if (request.method === 'GET') {
+      sendNodeJson(response, await getAccessSnapshot(false), 200)
+      return
+    }
+    if (request.method !== 'POST') {
+      response.statusCode = 405
+      response.setHeader('allow', 'GET, POST')
+      response.end()
+      return
+    }
+    const body = await readNodeJson(request)
+    if (body && body.probe === true) {
+      sendNodeJson(response, await getAccessSnapshot(true), 200)
+      return
+    }
+    const current = await readAccessConfig()
+    const next = { mode: current.mode, registry: current.registry }
+    if (body && body.mode !== undefined) {
+      if (body.mode !== 'auto' && body.mode !== 'manual') {
+        sendNodeJson(response, { ok: false, error: 'mode 必须是 auto 或 manual' }, 400)
+        return
+      }
+      next.mode = body.mode
+    }
+    if (body && body.registry !== undefined) {
+      if (!accessRegistry(body.registry)) {
+        sendNodeJson(response, { ok: false, error: '未知的 npm 镜像' }, 400)
+        return
+      }
+      next.registry = body.registry
+    }
+    await writeAccessConfig(next)
+    sendNodeJson(response, await getAccessSnapshot(false), 200)
   } catch (error) {
     sendNodeJson(response, { ok: false, error: messageOf(error) }, 500)
   }
@@ -3062,7 +3124,7 @@ async function handleInstallNpm(ctx, state, request, response) {
       const latest = await mirrorLatest(pkgName).catch(() => null)
       if (latest) target = `${pkgName}@${latest}`
     }
-    const result = await pm.installBundle(target, {})
+    const result = await pm.installBundle(target, await accessRegistryOptionForPm())
     state.cache = null
     const application = result && result.application
     const failed = application === 'failed' || application === 'cancelled'
@@ -5718,7 +5780,7 @@ async function handleInstallGit(ctx, state, request, response) {
       sendNodeJson(response, { ok: false, error: 'pluginManager 服务不可用' }, 400)
       return
     }
-    const result = await pm.installBundle(spec, {})
+    const result = await pm.installBundle(spec, await accessRegistryOptionForPm())
     state.cache = null
     const application = result && result.application
     const failed = application === 'failed' || application === 'cancelled'
@@ -5967,38 +6029,30 @@ async function listVersions(ctx, state, name) {
   }
 
   // The manager only lists versions newer than the installed one, so read the
-  // full published list from the mirror's abbreviated packument instead.
+  // full published list from the selected registry's abbreviated packument instead.
   try {
     const path = String(name).replace('/', '%2F')
-    const response = await fetchWithTimeout(
-      `${MIRROR_BASE}/${path}`,
-      { headers: { accept: 'application/vnd.npm.install-v1+json' } },
-      8000,
-    )
-    if (response.ok) {
-      const body = await response.json().catch(() => null)
-      const published = body && body.versions && typeof body.versions === 'object' ? Object.keys(body.versions) : []
-      if (published.length > 0) {
-        const sorted = published.sort((a, b) => compareVersions(b, a))
-        return {
-          ok: true,
-          current,
-          versions: sorted.slice(0, 100).map((version) => ({
-            version,
-            incompatible: false,
-            deprecated: body.versions[version] && body.versions[version].deprecated
-              ? String(body.versions[version].deprecated)
-              : null,
-          })),
-        }
+    const body = await fetchAccessPackument(path, 'application/vnd.npm.install-v1+json')
+    const published = body && body.versions && typeof body.versions === 'object' ? Object.keys(body.versions) : []
+    if (published.length > 0) {
+      const sorted = published.sort((a, b) => compareVersions(b, a))
+      return {
+        ok: true,
+        current,
+        versions: sorted.slice(0, 100).map((version) => ({
+          version,
+          incompatible: false,
+          deprecated: body.versions[version] && body.versions[version].deprecated
+            ? String(body.versions[version].deprecated)
+            : null,
+        })),
       }
     }
   } catch {
     /* fall through to the manager */
   }
-
   if (typeof pm.listVersions === 'function') {
-    const list = await withTimeout(pm.listVersions(name), REGISTRY_TIMEOUT_MS, '版本检查超时')
+    const list = await listVersionsWithAccess(pm, name)
     if (list.status === 'listed' && Array.isArray(list.versions)) {
       return {
         ok: true,
@@ -6060,11 +6114,13 @@ async function installVersion(ctx, state, body) {
     if (bundle.update !== 'registry') return { ok: false, error: '本地安装的插件没有可回退的版本' }
 
     const previous = bundle.version
+    const registryOption = await accessRegistryOptionForPm()
     const restorePrevious = async () => {
       try {
         const restored = await pm.installBundle(`${name}@${previous}`, {
           saveExact: true,
           expected: { name, version: previous },
+          ...registryOption,
         })
         const app = restored && restored.application
         return app !== 'failed' && app !== 'cancelled'
@@ -6089,6 +6145,7 @@ async function installVersion(ctx, state, body) {
       const result = await pm.installBundle(`${name}@${version}`, {
         saveExact: true,
         expected: { name, version },
+        ...registryOption,
       })
       state.cache = null
       const application = result && result.application
@@ -6122,13 +6179,14 @@ async function installGitVersion(ctx, state, bundle, version, body) {
   if (!spec) return { ok: false, error: '缺少 Git 安装地址' }
   const pm = ctx.get('pluginManager')
   if (!pm) return { ok: false, error: 'pluginManager 服务不可用' }
+  const registryOption = await accessRegistryOptionForPm()
 
   const previous = bundle.version
   const previousSpec = bundle.source || (bundle.installTarget && bundle.installTarget.spec) || null
   const restorePrevious = async () => {
     if (!previousSpec) return false
     try {
-      const restored = await pm.installBundle(previousSpec, { expected: { name, version: previous } })
+      const restored = await pm.installBundle(previousSpec, { expected: { name, version: previous }, ...registryOption })
       const app = restored && restored.application
       return app !== 'failed' && app !== 'cancelled'
     } catch {
@@ -6146,7 +6204,7 @@ async function installGitVersion(ctx, state, bundle, version, body) {
       return { ok: false, error: '移除失败' }
     }
     try {
-      const result = await pm.installBundle(spec, { expected: { name, version } })
+      const result = await pm.installBundle(spec, { expected: { name, version }, ...registryOption })
       state.cache = null
       const application = result && result.application
       if (application === 'failed' || application === 'cancelled') {
@@ -6629,7 +6687,7 @@ async function checkRegistry(pm, bundle, row, options) {
     }
   }
 
-  const list = await withTimeout(pm.listVersions(bundle.name), REGISTRY_TIMEOUT_MS, '版本检查超时')
+  const list = await listVersionsWithAccess(pm, bundle.name)
   if (list.status === 'listed' && Array.isArray(list.versions) && list.versions.length > 0) {
     const compatible = list.versions.filter((item) => !item.incompatible)
     const newest = compatible[0] || list.versions[0]
@@ -7022,12 +7080,13 @@ async function runUpdate(ctx, state, name) {
   if (!bundle) return { ok: false, error: `未安装 ${name}` }
 
   try {
+    const registryOption = await accessRegistryOptionForPm()
     let result
     if (bundle.update === 'registry') {
-      result = await pm.updateBundle(name, target.version)
+      result = await pm.updateBundle(name, target.version, registryOption)
     } else if (bundle.update === 'git' && target.spec) {
       try {
-        result = await pm.updateBundle(name, target.version, { spec: target.spec })
+        result = await pm.updateBundle(name, target.version, { spec: target.spec, ...registryOption })
       } catch (error) {
         // A Git install may refuse a foreign spec form; reinstall from the pinned spec.
         const fallback = await reinstallFromSpec(ctx, state, bundle, target.spec, target.version)
@@ -7061,6 +7120,7 @@ async function runUpdate(ctx, state, name) {
 async function reinstallFromSpec(ctx, state, bundle, spec, version) {
   const pm = ctx.get('pluginManager')
   if (!pm) return { ok: false, error: 'pluginManager 服务不可用' }
+  const registryOption = await accessRegistryOptionForPm()
   try {
     const removed = await pm.removeBundle(bundle.name)
     if (removed && (removed.application === 'failed' || removed.application === 'cancelled')) {
@@ -7068,7 +7128,7 @@ async function reinstallFromSpec(ctx, state, bundle, spec, version) {
       return { ok: false, error: '移除失败' }
     }
     try {
-      const result = await pm.installBundle(spec, { expected: { name: bundle.name, version } })
+      const result = await pm.installBundle(spec, { expected: { name: bundle.name, version }, ...registryOption })
       state.cache = null
       const application = result && result.application
       if (application === 'failed' || application === 'cancelled') {
@@ -7076,7 +7136,7 @@ async function reinstallFromSpec(ctx, state, bundle, spec, version) {
         let restored = false
         if (previousSpec) {
           try {
-            const restoredResult = await pm.installBundle(previousSpec, { expected: { name: bundle.name, version: bundle.version } })
+            const restoredResult = await pm.installBundle(previousSpec, { expected: { name: bundle.name, version: bundle.version }, ...registryOption })
             const restoredApp = restoredResult && restoredResult.application
             restored = restoredApp !== 'failed' && restoredApp !== 'cancelled'
           } catch {
@@ -7095,7 +7155,7 @@ async function reinstallFromSpec(ctx, state, bundle, spec, version) {
       const previousSpec = bundle.source || (bundle.installTarget && bundle.installTarget.spec) || null
       if (previousSpec) {
         try {
-          await pm.installBundle(previousSpec, { expected: { name: bundle.name, version: bundle.version } })
+          await pm.installBundle(previousSpec, { expected: { name: bundle.name, version: bundle.version }, ...registryOption })
         } catch {
           /* restore failed; report the original error */
         }
@@ -7220,14 +7280,218 @@ function fetchWithTimeout(url, init = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   return fetch(url, { redirect: 'follow', ...init, signal })
 }
 
-// A dist-tag request is a few hundred bytes; the npm packument is ~150 KB and takes
-// seconds. The mirror answers in tens of milliseconds from mainland networks.
+/* -------------------------------------------------------------- access -- */
+
+function accessRegistry(id) {
+  return ACCESS_REGISTRIES.find((entry) => entry.id === id) || null
+}
+
+async function readAccessConfig() {
+  const saved = await readStore(ACCESS_FILE, { ...ACCESS_DEFAULT })
+  const mode = saved && saved.mode === 'manual' ? 'manual' : 'auto'
+  const registry = saved && accessRegistry(saved.registry) ? saved.registry : ACCESS_DEFAULT.registry
+  return { mode, registry }
+}
+
+async function writeAccessConfig(next) {
+  return withStoreLock(ACCESS_FILE, async () => {
+    await writeStore(ACCESS_FILE, { mode: next.mode, registry: next.registry })
+    return next
+  })
+}
+
+const accessNpmState = { at: 0, data: null, inflight: null }
+const accessGithubState = { at: 0, data: null, inflight: null }
+
+async function probeNpmRegistry(entry) {
+  const startedAt = Date.now()
+  try {
+    const response = await fetchWithTimeout(
+      `${entry.base}/dsh-concierge/latest`,
+      { headers: { accept: 'application/json', 'cache-control': 'no-cache' } },
+      ACCESS_PROBE_TIMEOUT_MS,
+    )
+    const ms = Date.now() - startedAt
+    if (!response.ok) return { ok: false, ms, status: response.status, error: 'HTTP ' + response.status }
+    const body = await response.json().catch(() => null)
+    return {
+      ok: true,
+      ms,
+      status: response.status,
+      version: body && typeof body.version === 'string' ? body.version : null,
+    }
+  } catch (error) {
+    return { ok: false, ms: Date.now() - startedAt, error: messageOf(error) }
+  }
+}
+
+async function probeGithubAccess() {
+  const startedAt = Date.now()
+  try {
+    const response = await fetchWithTimeout(
+      `${GITHUB_API}/rate_limit`,
+      { headers: githubHeaders() },
+      ACCESS_PROBE_TIMEOUT_MS,
+    )
+    const ms = Date.now() - startedAt
+    if (!response.ok) return { ok: false, ms, status: response.status, error: 'HTTP ' + response.status }
+    const body = await response.json().catch(() => null)
+    const core = body && body.resources && body.resources.core ? body.resources.core : null
+    return {
+      ok: true,
+      ms,
+      status: response.status,
+      limit: core && typeof core.limit === 'number' ? core.limit : null,
+      remaining: core && typeof core.remaining === 'number' ? core.remaining : null,
+      resetAt: core && typeof core.reset === 'number' ? core.reset : null,
+    }
+  } catch (error) {
+    return { ok: false, ms: Date.now() - startedAt, error: messageOf(error) }
+  }
+}
+
+function getNpmProbe(force) {
+  if (!force && accessNpmState.data && Date.now() - accessNpmState.at < ACCESS_PROBE_TTL_MS) {
+    return Promise.resolve(accessNpmState.data)
+  }
+  if (accessNpmState.inflight) return accessNpmState.inflight
+  accessNpmState.inflight = Promise.all(
+    ACCESS_REGISTRIES.map(async (entry) => [entry.id, await probeNpmRegistry(entry)]),
+  ).then((entries) => {
+    const data = Object.fromEntries(entries)
+    accessNpmState.at = Date.now()
+    accessNpmState.data = data
+    return data
+  }).finally(() => {
+    accessNpmState.inflight = null
+  })
+  return accessNpmState.inflight
+}
+
+function getGithubProbe(force) {
+  if (!force && accessGithubState.data && Date.now() - accessGithubState.at < ACCESS_PROBE_TTL_MS) {
+    return Promise.resolve(accessGithubState.data)
+  }
+  if (accessGithubState.inflight) return accessGithubState.inflight
+  accessGithubState.inflight = probeGithubAccess().then((data) => {
+    accessGithubState.at = Date.now()
+    accessGithubState.data = data
+    return data
+  }).finally(() => {
+    accessGithubState.inflight = null
+  })
+  return accessGithubState.inflight
+}
+
+async function getAccessSnapshot(force) {
+  const [config, npm, github] = await Promise.all([
+    readAccessConfig(),
+    getNpmProbe(force),
+    getGithubProbe(force),
+  ])
+  const registries = ACCESS_REGISTRIES.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    base: entry.base,
+    probe: npm[entry.id] || null,
+  }))
+  const reachable = registries
+    .filter((entry) => entry.probe && entry.probe.ok)
+    .sort((a, b) => a.probe.ms - b.probe.ms)
+  const effective = config.mode === 'manual'
+    ? config.registry
+    : (reachable.length > 0 ? reachable[0].id : null)
+  return {
+    ok: true,
+    mode: config.mode,
+    registry: config.registry,
+    effective,
+    registries,
+    github,
+    probeAt: Math.max(accessNpmState.at, accessGithubState.at),
+  }
+}
+
+// 当前模式下的镜像顺序：手动模式只有所选的那一个；自动模式可用的按耗时从快到慢，其余排后面。
+async function accessRegistryOrder() {
+  const config = await readAccessConfig()
+  if (config.mode === 'manual') {
+    // 手动：用户指定的镜像优先，后面仍按固定顺序保留其余大厂镜像做回退。
+    const first = accessRegistry(config.registry)
+    const rest = ACCESS_REGISTRIES.filter((entry) => entry !== first)
+    return first ? [first, ...rest] : rest
+  }
+  const probe = await getNpmProbe(false).catch(() => null)
+  const reachable = ACCESS_REGISTRIES
+    .filter((entry) => probe && probe[entry.id] && probe[entry.id].ok)
+    .sort((a, b) => probe[a.id].ms - probe[b.id].ms)
+  return [...reachable, ...ACCESS_REGISTRIES.filter((entry) => !reachable.includes(entry))]
+}
+
+async function accessRegistryOptionForPm() {
+  const order = await accessRegistryOrder()
+  return order.length > 0 ? { registry: order[0].base + '/' } : {}
+}
+
+async function listVersionsWithAccess(pm, name) {
+  const order = await accessRegistryOrder()
+  let lastResult = null
+  let lastError = null
+  for (const entry of order) {
+    try {
+      const list = await withTimeout(
+        pm.listVersions(name, { registry: entry.base + '/' }),
+        REGISTRY_TIMEOUT_MS,
+        '版本检查超时',
+      )
+      if (list && list.status === 'listed') return list
+      if (list && list.status === 'refused' && list.problem === 'not-updatable') return list
+      lastResult = list
+    } catch (error) {
+      lastError = error
+    }
+    if (order.length === 1) break
+  }
+  if (lastResult) return lastResult
+  throw lastError || new Error('无法读取版本列表')
+}
+
+async function fetchAccessPackument(path, accept) {
+  const order = await accessRegistryOrder()
+  for (const entry of order) {
+    try {
+      const response = await fetchWithTimeout(
+        `${entry.base}/${path}`,
+        { headers: { accept } },
+        8000,
+      )
+      if (!response.ok) continue
+      return await response.json().catch(() => null)
+    } catch {
+      /* 尝试下一个候选镜像 */
+    }
+  }
+  return null
+}
+
 async function mirrorLatest(name) {
   const path = String(name || '').replace('/', '%2F')
-  const response = await fetchWithTimeout(`${MIRROR_BASE}/${path}/latest`, { headers: { accept: 'application/json' } }, 6000)
-  if (!response.ok) return null
-  const body = await response.json().catch(() => null)
-  return body && typeof body.version === 'string' ? body.version : null
+  const order = await accessRegistryOrder()
+  for (const entry of order) {
+    try {
+      const response = await fetchWithTimeout(
+        `${entry.base}/${path}/latest`,
+        { headers: { accept: 'application/json' } },
+        6000,
+      )
+      if (!response.ok) continue
+      const body = await response.json().catch(() => null)
+      if (body && typeof body.version === 'string') return body.version
+    } catch {
+      /* 尝试下一个候选镜像 */
+    }
+  }
+  return null
 }
 
 // "@scope/name@1.2.3" / "name@1.2.3" / "name" → { name, version }

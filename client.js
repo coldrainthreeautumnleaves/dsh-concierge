@@ -4056,6 +4056,27 @@ window.addEventListener('resize', () => {
 
     }
 
+    // DSH 的 shell.overlay 层是弹窗的顶层，但布局只给了 z-index: 20；dshmarket 主页
+    // 标题栏在自己的容器里用 z-index: 30，会把市场标题/链接画到「DSH控制台」等
+    // shell 弹窗之上，正好压住弹窗的关闭键并抢走点击。把 shell.overlay 抬到 1320
+    // （低于维护中心自己的 2000 弹窗），让 shell 弹窗始终盖住主内容，且不依赖
+    // 外观开关是否打开。
+    function installOverlayRaiseCss() {
+
+      if (typeof document === 'undefined' || !document.head) return
+
+      if (document.getElementById('dsh-concierge-overlay-css')) return
+
+      const style = document.createElement('style')
+
+      style.id = 'dsh-concierge-overlay-css'
+
+      style.textContent = '[data-shell-overlay]{z-index:1320 !important;}'
+
+      document.head.appendChild(style)
+
+    }
+
     /* 功能总开关的唯一出口。
      *
      * 三个功能各自的「挂上去」和「撤下来」都在这里配对写好，别处不要再零散地
@@ -21076,6 +21097,8 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
         void loadFeatures().then(() => applyFeatureState())
 
         installComposerCss()
+
+        installOverlayRaiseCss()
 
         lookCtx = ctx
 

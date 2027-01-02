@@ -5558,15 +5558,23 @@ async function handleSources(state, request, response) {
   }
 }
 
+// 读 GitHub 仓库根目录的 package.json。
+//
+// 走 GitHub 官方 REST API（contents 接口），不走 raw.githubusercontent.com：raw 在这里
+// 直连经常 ECONNRESET，而 api.github.com 直连可用；第三方加速站时好时坏，不用。
+// 用 githubHeaders() 带上已配置的 token（有则 5000 次/时，无则 60 次/时）。
 async function repoPackageName(repo) {
   try {
     const response = await fetchWithTimeout(
-      `https://raw.githubusercontent.com/${repo}/HEAD/package.json`,
-      { headers: { 'user-agent': 'dsh-concierge' } },
+      `${GITHUB_API}/repos/${repo}/contents/package.json`,
+      { headers: githubHeaders() },
       8000,
     )
     if (!response.ok) return null
-    const pkg = await response.json().catch(() => null)
+    const file = await response.json().catch(() => null)
+    if (!file || typeof file.content !== 'string' || file.encoding !== 'base64') return null
+    const raw = Buffer.from(file.content.replace(/\s+/g, ''), 'base64').toString('utf8')
+    const pkg = JSON.parse(raw)
     return pkg && typeof pkg.name === 'string' ? pkg.name : null
   } catch {
     return null

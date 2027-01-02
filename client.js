@@ -243,16 +243,6 @@ window.__ModuleLoader__.load({
 
       forced: false,
 
-      // Off by default. Skipping offscreen rows with content-visibility makes
-      // Chromium re-estimate row heights as they scroll back into view, which
-      // reads as the chat jumping or flashing while scrolling up. Turn it on
-      // only if long chats are too heavy to render and scrolling is smooth.
-      offscreen: false,
-
-      // Skip offscreen rows only while the sidebar animates its width.
-
-      resizeShield: true,
-
       // Opt-in: make the sidebar collapse instant instead of animated.
 
       noAnim: false,
@@ -275,7 +265,7 @@ window.__ModuleLoader__.load({
 
     const longTaskLog = []
 
-    // v2: the older key remembered long/offscreen modes that are now opt-in.
+    // v2: the older key remembered auto/long modes that are now opt-in.
 
     const PERF_STORAGE_KEY = 'dsh-concierge:perf:v2'
 
@@ -283,7 +273,7 @@ window.__ModuleLoader__.load({
     // 是为了让「默认关闭」不被历史存档里的旧 true 劫持（见 readPerfPrefs）。
     const PERF_TOGGLES_KEY = 'dsh-concierge:perf:toggles:v1'
 
-    const PERF_TOGGLE_NAMES = ['auto', 'longPref', 'offscreen']
+    const PERF_TOGGLE_NAMES = ['auto', 'longPref']
 
     function readPerfToggles() {
 
@@ -357,36 +347,6 @@ html[data-dsh-perf="long"] [data-slot="conversation.chat.flow"] * {
 
 }
 
-/* The transcript is not virtualized, so every re-render, keystroke, menu open
-
-   or sidebar frame re-lays out the whole conversation. Skipping offscreen rows
-
-   bounds that cost to what is actually on screen. contain-intrinsic-size: auto
-
-   reuses each row's last real height, so the scroll position does not jump. */
-
-html[data-dsh-offscreen="1"] [data-slot="conversation.chat.flow"] > * {
-
-  content-visibility: auto;
-
-  contain-intrinsic-size: auto 120px;
-
-}
-
-/* The sidebar animates its width for 0.3s ([data-animating] is the app's own
-
-   marker); the same rule covers it, this keeps it explicit for the no-scan case. */
-
-[data-animating] [data-slot="conversation.chat.flow"] > *,
-
-html[data-dsh-resizing="1"] [data-slot="conversation.chat.flow"] > * {
-
-  content-visibility: auto;
-
-  contain-intrinsic-size: auto 120px;
-
-}
-
 /* The sidebar itself is cheap to lay out but expensive to repaint while it
 
    changes width; isolating it keeps that work off the conversation. */
@@ -394,32 +354,6 @@ html[data-dsh-resizing="1"] [data-slot="conversation.chat.flow"] > * {
 [data-animating] [data-dsh-sidebar] {
 
   contain: layout paint;
-
-}
-
-/* dsh-better-sidebar compatibility: its explorer and task lists are not
-
-   virtualized either, so skip offscreen rows there too. It follows the same
-
-   switch as the chat rows, so turning "Skip offscreen rows" off disables this
-
-   as well. The selectors are its own stable attributes, so nothing happens
-
-   when the plugin is not installed. */
-
-html[data-dsh-offscreen="1"] [data-dsh-better-sidebar] [class*="_explorerRow"] {
-
-  content-visibility: auto;
-
-  contain-intrinsic-size: auto 28px;
-
-}
-
-html[data-dsh-offscreen="1"] [data-dsh-better-sidebar] [role="treeitem"] {
-
-  content-visibility: auto;
-
-  contain-intrinsic-size: auto 26px;
 
 }
 
@@ -4020,17 +3954,17 @@ window.addEventListener('resize', () => {
 
     }
 
-    // Pure CSS offscreen skipping: no layout reads, no per-row bookkeeping.
 
-    function applyOffscreen() {
 
-      if (typeof document === 'undefined') return
 
-      if (featureOn('perf') && perf.offscreen) document.documentElement.dataset.dshOffscreen = '1'
 
-      else delete document.documentElement.dataset.dshOffscreen
 
-    }
+
+
+
+
+
+
 
     function installPerfCss() {
 
@@ -4169,14 +4103,14 @@ window.addEventListener('resize', () => {
         installPerfCss()
         startLongTasks()
         startPerfMonitor()
-        installResizeShield()
+
       } else {
         removePerfCss()
         stopLongTasks()
         stopPerfMonitor()
       }
       applyNoAnim()
-      applyOffscreen()
+
       applyPerfMode()
 
       // 开关变了之后要让页面重渲染：外观页的 disabled 条件读 lookSnapshot.enabled，
@@ -4213,18 +4147,26 @@ window.addEventListener('resize', () => {
 
         const parsed = JSON.parse(raw)
 
-        // `auto` / `long` / `offscreen` 三项改成了「默认关闭」，为的是修滚动
+        // `auto` / `long` 两项改成了「默认关闭」，为的是修滚动
+
         // 抽搐。旧版本会把它们写进 dsh-concierge:perf:v2，而这份存档只要用户
+
         // 动过任何一个性能设置就会整个保存一次，于是旧存档里的 true 会在每次
+
         // 启动时把默认值覆盖回去——表现就是「改了默认也没用」。
+
         //
-        // 所以这三项不再从这个总存档里恢复，改为只认用户**手动打开**时单独
+
+        // 所以这两项不再从这个总存档里恢复，改为只认用户**手动打开**时单独
+
         // 记下的那份（PERF_TOGGLES_KEY）。这样默认值不会被历史存档劫持，
+
         // 用户主动打开的选择又能跨启动保留。
+
 
         if (typeof parsed.forced === 'boolean') perf.forced = parsed.forced
 
-        if (typeof parsed.resizeShield === 'boolean') perf.resizeShield = parsed.resizeShield
+
 
         if (typeof parsed.noAnim === 'boolean') perf.noAnim = parsed.noAnim
 
@@ -4252,9 +4194,9 @@ window.addEventListener('resize', () => {
 
           forced: perf.forced,
 
-          offscreen: perf.offscreen,
 
-          resizeShield: perf.resizeShield,
+
+
 
           noAnim: perf.noAnim,
 
@@ -4262,7 +4204,7 @@ window.addEventListener('resize', () => {
 
         }))
 
-        // 顺手把三个降档开关写进它们自己的存档。放在这里而不是各个开关的
+        // 顺手把两个降档开关写进它们自己的存档。放在这里而不是各个开关的
         // 回调里，是因为回调漏掉一处就等于那个开关永远记不住；保存函数是所有
         // 性能设置共同的出口，接在这里不会漏。
         writePerfToggles()
@@ -5304,85 +5246,7 @@ window.addEventListener('resize', () => {
 
     }
 
-    // Sidebar collapse animates the chat column width; during that window only
-
-    // the rows on screen need laying out.
-
-    let resizeShieldInstalled = false
-
     let frostWired = false
-
-    let resizeShieldTimer = 0
-
-    let resizeShieldObserver = null
-
-    let resizeShieldRetry = 0
-
-    function installResizeShield() {
-
-      if (resizeShieldInstalled || typeof ResizeObserver !== 'function') return
-
-      resizeShieldInstalled = true
-
-      let lastWidth = 0
-
-      const attach = () => {
-
-        const region = document.querySelector('[data-conversation-region]')
-
-        if (!region) return false
-
-        lastWidth = region.getBoundingClientRect().width
-
-        resizeShieldObserver = new ResizeObserver((entries) => {
-
-          if (!perf.resizeShield) return
-
-          const entry = entries[0]
-
-          const width = entry && entry.contentRect ? entry.contentRect.width : 0
-
-          if (!width || Math.abs(width - lastWidth) < 6) return
-
-          lastWidth = width
-
-          applyFrostLayer()
-
-          document.documentElement.dataset.dshResizing = '1'
-
-          clearTimeout(resizeShieldTimer)
-
-          resizeShieldTimer = setTimeout(() => {
-
-            delete document.documentElement.dataset.dshResizing
-
-          }, 600)
-
-        })
-
-        resizeShieldObserver.observe(region)
-
-        return true
-
-      }
-
-      if (!attach()) {
-
-        resizeShieldRetry = setInterval(() => {
-
-          if (attach()) {
-
-            clearInterval(resizeShieldRetry)
-
-            resizeShieldRetry = 0
-
-          }
-
-        }, 2000)
-
-      }
-
-    }
 
     // 长任务观察器：可以启动也可以停。以前它无条件常驻，用户关掉性能页也还在观察。
     let longTaskObserver = null
@@ -5765,20 +5629,6 @@ window.addEventListener('resize', () => {
         clearTimeout(diagTimer)
 
         stopFloatingWatch()
-
-        if (resizeShieldObserver && typeof resizeShieldObserver.disconnect === 'function') resizeShieldObserver.disconnect()
-
-        resizeShieldObserver = null
-
-        if (resizeShieldRetry) {
-
-          clearInterval(resizeShieldRetry)
-
-          resizeShieldRetry = 0
-
-        }
-
-        resizeShieldInstalled = false
 
         if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
 
@@ -7448,6 +7298,70 @@ function applyLook() {
 
     }
 
+    /* 选中聊天文本时先别重绘。
+
+     *
+
+     * Electron 只在 selectionText 非空时给原生右键菜单加「复制」。打字机每 60ms
+
+     * 给流式正文换一次文本、节流门也会成批重绘，选区会在右键落下之前就被冲掉。
+
+     * 只要对话区里有未折叠的选区（或正按着鼠标拖选），就把渲染按在上一帧不动；
+
+     * 选区一松开，下一帧再补上最新内容。 */
+
+    let chatPointerDown = false
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+
+      document.addEventListener('pointerdown', (event) => {
+
+        if (event.button !== 0) return
+
+        const target = event.target
+
+        chatPointerDown = Boolean(target && typeof target.closest === 'function' && target.closest('[data-slot="conversation.chat.flow"], [data-conversation-region="chat"]'))
+
+      }, true)
+
+      const releaseChatPointer = () => { chatPointerDown = false }
+
+      document.addEventListener('pointerup', releaseChatPointer, true)
+
+      document.addEventListener('pointercancel', releaseChatPointer, true)
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('blur', releaseChatPointer)
+
+    }
+
+    function chatTextGestureActive() {
+
+      if (chatPointerDown) return true
+
+      if (typeof document === 'undefined' || typeof document.getSelection !== 'function') return false
+
+      try {
+
+        const selection = document.getSelection()
+
+        if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false
+
+        const node = selection.anchorNode
+
+        const element = node ? (node.nodeType === 1 ? node : node.parentElement) : null
+
+        if (!element || typeof element.closest !== 'function') return false
+
+        return Boolean(element.closest('[data-slot="conversation.chat.flow"], [data-conversation-region="chat"]'))
+
+      } catch {
+
+        return false
+
+      }
+
+    }
+
     function useTypewriter(text, active, speed) {
 
       const initial = typeof text === 'string' ? text.length : 0
@@ -7620,6 +7534,52 @@ function applyLook() {
 
         }, [])
 
+        const frozen = chatTextGestureActive()
+
+        React.useEffect(() => {
+
+          if (!frozen) return undefined
+
+          const wake = () => { if (!chatTextGestureActive()) forceRender() }
+
+          document.addEventListener('selectionchange', wake)
+
+          window.addEventListener('pointerup', wake, true)
+
+          window.addEventListener('pointercancel', wake, true)
+
+          window.addEventListener('keyup', wake, true)
+
+          return () => {
+
+            document.removeEventListener('selectionchange', wake)
+
+            window.removeEventListener('pointerup', wake, true)
+
+            window.removeEventListener('pointercancel', wake, true)
+
+            window.removeEventListener('keyup', wake, true)
+
+          }
+
+        }, [frozen])
+
+        if (frozen) {
+
+          const state = gate.current
+
+          if (state.timer) {
+
+            clearTimeout(state.timer)
+
+            state.timer = 0
+
+          }
+
+          return h(MemoInner, state.props === null ? props : state.props)
+
+        }
+
         let nextProps = props
 
         if (active && shown < target.length) {
@@ -7696,6 +7656,8 @@ function applyLook() {
               const fire = () => {
 
                 state.timer = 0
+
+                if (chatTextGestureActive()) return
 
                 const pending = state.latest
 
@@ -8323,19 +8285,11 @@ function applyLook() {
 
       perfTip1: '收起还卡 → 开「收起不做动画」',
 
-      perfTip2: '滚动跳或闪 → 关「屏幕外行跳过」',
-
       perfTip3: '接管侧边栏渲染的插件会加重掉帧',
-
-      perfResize: '侧边栏收起优化',
-
-      perfResizeHint: '收起侧边栏时只重排可见行',
 
       perfNoAnim: '收起不做动画',
 
       perfNoAnimHint: '去掉滑动动画，瞬间完成',
-
-      perfOffscreen: '屏幕外行跳过',
 
       perfHint: '帧率 5 秒平均，长任务看最近 10 秒。',
 
@@ -8623,8 +8577,6 @@ function applyLook() {
 
       perfForcedHint: '始终精简，不看帧率',
 
-      perfOffscreenHint: '跳过屏幕外行的渲染',
-
       typerEnabledHint: '流式文字逐字显示',
 
       tabUpdate: '更新',
@@ -8910,7 +8862,7 @@ function applyLook() {
 
       featuresPerf: '性能',
 
-      featuresPerfHint: '帧率面板、降级模式、屏幕外行跳过、收起动画优化。关掉后不采样、不降级、不观察长任务。',
+      featuresPerfHint: '帧率面板、降级模式、收起动画优化。关掉后不采样、不降级、不观察长任务。',
 
       featuresSaved: '已保存，立刻生效',
 
@@ -9249,19 +9201,11 @@ function applyLook() {
 
       perfTip1: 'Still stutters → turn on "No collapse animation"',
 
-      perfTip2: 'Scroll jumps or flashes → turn off "Skip offscreen rows"',
-
       perfTip3: 'Sidebar-takeover plugins make it worse',
-
-      perfResize: 'Sidebar resize shield',
-
-      perfResizeHint: 'Visible rows only during the animation',
 
       perfNoAnim: 'No collapse animation',
 
       perfNoAnimHint: 'Drop the slide, collapse instantly',
-
-      perfOffscreen: 'Skip offscreen rows',
 
       perfHint: 'FPS is a 5s average; long tasks cover 10s.',
 
@@ -9549,8 +9493,6 @@ function applyLook() {
 
       perfForcedHint: 'Always lite, ignore FPS',
 
-      perfOffscreenHint: 'Skip offscreen rows',
-
       typerEnabledHint: 'Reveal streaming text gradually',
 
       tabUpdate: 'Update',
@@ -9836,7 +9778,7 @@ function applyLook() {
 
       featuresPerf: 'Performance',
 
-      featuresPerfHint: 'FPS panel, degrade modes, offscreen row skipping, collapse animation tuning. Off stops sampling, degrading and long-task observation.',
+      featuresPerfHint: 'FPS panel, degrade modes, collapse animation tuning. Off stops sampling, degrading and long-task observation.',
 
       featuresSaved: 'Saved, active now',
 
@@ -15407,18 +15349,6 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
         
                     }, !featureOn('perf'))),
         
-                    settingRow(t('perfResize'), t('perfResizeHint'), switchControl(perfSnapshot.resizeShield, () => {
-        
-                      if (!featureOn('perf')) return
-        
-                      perf.resizeShield = !perf.resizeShield
-        
-                      savePerfPrefs()
-        
-                      perfUpdate({})
-        
-                    }, !featureOn('perf'))),
-        
                     settingRow(t('perfNoAnim'), t('perfNoAnimHint'), switchControl(perfSnapshot.noAnim, () => {
         
                       if (!featureOn('perf')) return
@@ -15428,20 +15358,6 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
                       savePerfPrefs()
         
                       applyNoAnim()
-        
-                      perfUpdate({})
-        
-                    }, !featureOn('perf'))),
-        
-                    settingRow(t('perfOffscreen'), t('perfOffscreenHint'), switchControl(perfSnapshot.offscreen, () => {
-        
-                      if (!featureOn('perf')) return
-        
-                      perf.offscreen = !perf.offscreen
-        
-                      savePerfPrefs()
-        
-                      applyOffscreen()
         
                       perfUpdate({})
         
@@ -15484,8 +15400,6 @@ html[data-dsh-glass-scheme="dark"] .uc-root select:not([multiple]) {
                       h('ul', { className: 'uc-hintbox-list' },
         
                         h('li', null, t('perfTip1')),
-        
-                        h('li', null, t('perfTip2')),
         
                         h('li', null, t('perfTip3')),
         
@@ -20948,7 +20862,7 @@ const BASE_TABS = ['update', 'plugins', 'look', 'prompts', 'image', 'perf']
 
         applyNoAnim()
 
-        applyOffscreen()
+
 
         // 性能监控（长任务、诊断、采样）归「性能」总开关管，由 applyFeatureState() 启停。
 
